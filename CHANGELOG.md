@@ -1,5 +1,10 @@
 # Changelog
 
+## v8.4 — 2026-12-06
+- Switched `_ARGV` to `os.fsencode(a) + b'\x00'` (`.cast('b')`) and `___fopen_r` to `open(bytes(bs), 'rb')`, supporting UTF-8/Cyrillic and arbitrary raw-byte filenames and arguments without `latin1` encoding errors.
+- Made plain `char` consistently **signed** (`int8`, `-128..127`, matching x86-64 `gcc`) everywhere: `_ARGV` (`memoryview.cast('b')`), string literals (`_str(b"...")` with `\xHH` escaping), `char` local narrowing (`_i8`), and `\xHH` escapes in char/string literals. All three codecs (`palic89_typed`, `palic89_codec`, `pyr53`) are unaffected (they use `unsigned char *` for byte buffers).
+- Bumped `__OTCC_PY_VERSION__` to `840` (`__OTCC_PY__ = 8`). Added `tests/argv_utf8.c`, `tests/char_sign.c`, and `tests/test_argv_utf8.py` to `check.sh`.
+
 ## v8.3 — 2026-12-06
 - Added `--pedantic` CLI flag (warnings-only, separate from `--trap`): moved the `'f' called twice` unsequenced-call heuristic behind `--pedantic` so pure expressions like `iabs(a) + iabs(b)` stay silent by default while `--pedantic --Werror` still catches `in_u8() | (in_u8() << 8)`.
 - Kept unsequenced variable modification/access warnings (`a[i] = i++`, `i = i++ + 1`) enabled by default (always UB in C, zero false positives).

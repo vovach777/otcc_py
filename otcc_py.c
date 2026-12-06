@@ -448,20 +448,28 @@ void emit_indent() {
 }
 
 void e_py_string() {
+    e_s6('_', 's', 't', 'r', '(', 'b');
     ech('"');
     int i = 0;
     while (i < str_len) {
-        int c = str_buf[i];
+        int c = str_buf[i] & 255;
         if (c == 10) { ech('\\'); ech('n'); }
         else if (c == 9) { ech('\\'); ech('t'); }
         else if (c == 13) { ech('\\'); ech('r'); }
-        else if (c == 0) { ech('\\'); ech('x'); ech('0'); ech('0'); }
         else if (c == '\\') { ech('\\'); ech('\\'); }
         else if (c == '"') { ech('\\'); ech('"'); }
-        else ech(c);
+        else if (c < 32 || c >= 127) {
+            int hi = (c >> 4) & 15;
+            int lo = c & 15;
+            ech('\\'); ech('x');
+            ech(hi < 10 ? ('0' + hi) : ('a' + hi - 10));
+            ech(lo < 10 ? ('0' + lo) : ('a' + lo - 10));
+        } else {
+            ech(c);
+        }
         i++;
     }
-    ech('"');
+    ech('"'); ech(')');
 }
 
 /* --- Lexer --- */
@@ -497,6 +505,14 @@ int parse_esc() {
     if (c == 't') return 9;
     if (c == 'r') return 13;
     if (c == '0') return 0;
+    if (c == 'x') {
+        int v = 0;
+        while (src_pos < src_len && is_hex(src[src_pos])) {
+            v = v * 16 + hex_val(src[src_pos]);
+            src_pos++;
+        }
+        return v & 255;
+    }
     return c;
 }
 
@@ -867,6 +883,7 @@ void next_tok() {
             src_pos++;
         }
         if (src[src_pos] == '\'') src_pos++;
+        if (v >= 128 && v < 256) v = v - 256;
         tok = 1;
         tok_num = v;
         tok_is_uns = 0;
@@ -1308,7 +1325,7 @@ int parse_primary() {
         int s = epos;
         e_py_string();
         eend();
-        expr_is_ptr = 1;
+        expr_is_ptr = 2;
         expr_is_u32 = 0;
         expr_sz = str_len + 1;
         next_tok();
@@ -2296,6 +2313,8 @@ int parse_assign() {
                         ech(','); ech(' ');
                         e_fmt_tok(lpk);
                         ech(')');
+                    } else if (lpk == 0 && get_sym_bt(name) == 2) {
+                        e_s4('_', 'i', '8', '('); ecopy(rhs); ech(')');
                     } else if (lpk == 0 && ru) {
                         e_s4('_', 'i', '3', '2'); ech('('); ecopy(rhs); ech(')');
                     } else {
@@ -2457,6 +2476,8 @@ void emit_expr_stmt_body() {
             if (op == '=') {
                 if (lpk >= 1 && lpk <= 6 && expr_is_ptr != lpk) {
                     printf(" = _cast("); print_ebuf(rhs); printf(", "); print_fmt_tok(lpk); putchar(')');
+                } else if (lpk == 0 && get_sym_bt(name) == 2) {
+                    printf(" = _i8("); print_ebuf(rhs); putchar(')');
                 } else if (lpk == 0 && ru) {
                     printf(" = _i32("); print_ebuf(rhs); putchar(')');
                 } else {
@@ -2597,6 +2618,11 @@ void parse_local_decl() {
                 print_ebuf(init);
                 printf(", ");
                 print_fmt_tok(pk);
+                putchar(')');
+                nl();
+            } else if (pk == 0 && bt == 2) {
+                printf(" = _i8(");
+                print_ebuf(init);
                 putchar(')');
                 nl();
             } else if (pk == 0 && iu) {
@@ -3121,7 +3147,13 @@ void emit_runtime() {
     printf("_INLEN = 0\n");
     printf("_IPOS = 0\n");
     printf("_OUT = bytearray()\n");
-    printf("_ARGV = [memoryview(bytearray(a.encode('latin1') + b'\\x00')) for a in sys.argv]\n\n");
+    printf("_ARGV = [memoryview(bytearray(os.fsencode(a) + b'\\x00')).cast('b') for a in sys.argv]\n\n");
+
+    printf("def _str(b):\n");
+    printf("    return memoryview(b + b'\\x00').cast('b')\n\n");
+
+    printf("def _i8(v):\n");
+    printf("    return ((v & 255) ^ 128) - 128\n\n");
 
     printf("_LIVE = {}\n\n");
 
@@ -3329,10 +3361,10 @@ void emit_runtime() {
     printf("    bs = bytearray()\n");
     printf("    i = 0\n");
     printf("    while p[i] != 0:\n");
-    printf("        bs.append(p[i])\n");
+    printf("        bs.append(p[i] & 255)\n");
     printf("        i += 1\n");
     printf("    try:\n");
-    printf("        return open(bs.decode('latin1'), 'rb')\n");
+    printf("        return open(bytes(bs), 'rb')\n");
     printf("    except OSError:\n");
     printf("        return 0\n\n");
 
@@ -3358,6 +3390,8 @@ void emit_runtime() {
     printf("    return bs.decode('latin1')\n\n");
 
     printf("def _fmt_c(fmt, args):\n");
+    printf("    if not isinstance(fmt, str):\n");
+    printf("        fmt = _cstr(fmt)\n");
     printf("    ai = 0\n");
     printf("    i = 0\n");
     printf("    n = len(fmt)\n");
@@ -3470,7 +3504,7 @@ void emit_runtime() {
     printf("    if isinstance(rc, int) and rc != 0:\n");
     printf("        sys.exit(rc)\n");
     printf("    _check_leaks()\n\n");
-    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
 }
 
 int main(int argc, char **argv) {
@@ -3552,7 +3586,7 @@ int main(int argc, char **argv) {
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
     pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
     pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 830);
+    def_mac(m2, 840);
 
     int m3 = pool_len;
     pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;
