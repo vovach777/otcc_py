@@ -181,9 +181,8 @@ int fse_nc_peek(unsigned char *src, int slen, int ip, int bc) {
     int b2 = (ip + 2 < slen) ? src[ip + 2] : 0;
     int b3 = (ip + 3 < slen) ? src[ip + 3] : 0;
     int lo = b0 | (b1 << 8) | (b2 << 16);
-    int v = (lo >> bc) | ((b3 << (24 - bc)) & 16777215);
-    if (bc == 0) v = lo | ((b3 & 127) << 24);
-    return v;
+    if (bc == 0) return lo | ((b3 & 127) << 24);
+    return (lo >> bc) | ((b3 << (24 - bc)) & 16777215);
 }
 
 int fse_read_ncount(short *norm, int *max_sym_out, int *tl_out, unsigned char *src, int src_len) {

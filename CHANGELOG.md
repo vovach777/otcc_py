@@ -1,5 +1,13 @@
 # Changelog
 
+## v8 — 2026-12-06
+- Implemented full C89 §3.3.3 `sizeof` grammar: `sizeof unary-expression` without parentheses (`sizeof *q`, `sizeof c + 1`, `sizeof *q * n`, `sizeof buf / sizeof buf[0]`) and `sizeof (type-name)` (`sizeof (int) * n` parsed as `(sizeof(int)) * n`).
+- Added `<<=` and `>>=` compound shift assignment operators.
+- Added `--trap` CLI flag (analog of `gcc -ftrapv` / UBSan for signed `int`): checks signed non-pointer `+`, `-`, `*`, `/`, `<<`, unary `-`, `++`, `--`, `+=`, `-=`, `*=`, `/=`, `<<=` via `_chk32()` without touching `u32` expressions, bitwise ops, comparisons, or constants; reports `file.c:line: in func(): runtime error: signed integer overflow` (exit 1); zero overhead when `--trap` is off.
+- Fixed a real signed left-shift UB caught by `--trap` in `examples/pyr53/fse4_mini.c:184` (`fse_nc_peek`: `b3 << 24` when `bc == 0` and `b3 >= 128`).
+- Bumped predefined dialect macros to `__OTCC_PY__ = 8` and `__OTCC_PY_VERSION__ = 800`.
+- Added `sizeof_unary.c`, `trap_ok.c`, `trap_add.c`, `trap_mul.c`, `trap_shl.c`, `trap_inc.c` to `tests/diag/` and `tests/test_diag.py`; added `-a 14` partial decode check and `--trap` runs on all three codecs (`palic89_typed`, `palic89_codec`, modular `pyr53`) to `check.sh`.
+
 ## v7 — 2026-12-06
 - Replaced silent `# SYNTAX_ERROR` comments with real compile errors (`file:line: error: ...` on stderr, exit code 1) and added `--src <name>` / positional input file CLI support.
 - Added per-module C line mapping (`_CFILE`, `_LBASE`, `_LMAP`) and `_run_main` runtime error reporting in C terms (`file.c:line: in func(): runtime error: ...`) across both standalone and split-runtime modular builds, pinpointing the deepest compiled C frame (skipping `otcc_rt.py`) and reporting released `memoryview` as `use-after-free`.

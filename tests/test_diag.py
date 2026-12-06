@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify v7 diagnostics & dialect rules (tests/diag/*)."""
+"""Verify v7/v8 diagnostics, dialect rules, C89 sizeof unary, and --trap (tests/diag/*)."""
 import os, subprocess, sys, tempfile
 
 ROOT = os.getcwd()
@@ -11,6 +11,7 @@ GCC_MATCH_TESTS = [
     "casts.c",
     "local_array.c",
     "sizeof_expr.c",
+    "sizeof_unary.c",
     "unsigned_mem_wrap.c",
     "u32_arith.c",
 ]
@@ -26,6 +27,13 @@ COMPILE_ERR_TESTS = [
 RUNTIME_ERR_TESTS = [
     ("stack_uar.c", "stack_uar.c:10: in main(): runtime error: use-after-free"),
     ("unsigned_mem_trap.c", "unsigned_mem_trap.c:5: in main(): runtime error: value out of range for typed memory"),
+]
+
+TRAP_ERR_TESTS = [
+    ("trap_add.c", "trap_add.c:4: in main(): runtime error: signed integer overflow"),
+    ("trap_mul.c", "trap_mul.c:1: in f(): runtime error: signed integer overflow"),
+    ("trap_shl.c", "trap_shl.c:4: in main(): runtime error: signed integer overflow"),
+    ("trap_inc.c", "trap_inc.c:5: in main(): runtime error: signed integer overflow"),
 ]
 
 with tempfile.TemporaryDirectory() as td:
@@ -66,6 +74,40 @@ with tempfile.TemporaryDirectory() as td:
         assert r.returncode != 0, f"{name}: expected runtime error, got rc=0"
         assert needle in r.stderr, f"{name}: missing {needle!r} in stderr:\n{r.stderr}"
         print(f"   {name} runtime error ok")
+
+    # trap_ok.c: matches gcc both plain and with --trap
+    cpath = os.path.join(DIAG, "trap_ok.c")
+    binpath = os.path.join(td, "trap_ok.bin")
+    subprocess.run(["gcc", "-O2", "-w", cpath, "-o", binpath], check=True)
+    g_ok = subprocess.run([binpath], capture_output=True, text=True, check=True).stdout
+    for flags in ([], ["--trap"]):
+        cp = subprocess.run([sys.executable, STAGE1, "--src", "trap_ok.c"] + flags,
+                            input=open(cpath).read(), capture_output=True, text=True, check=True)
+        pypath = os.path.join(td, "trap_ok.py")
+        open(pypath, "w").write(cp.stdout)
+        r = subprocess.run([sys.executable, pypath], capture_output=True, text=True, check=True)
+        assert r.stdout == g_ok and r.stderr == "", f"trap_ok {flags}: {r.stdout!r} != {g_ok!r}"
+    print("   trap_ok.c (plain + --trap) == gcc ok")
+
+    # trap_add/mul/shl/inc: plain exits 0 (bigint), --trap traps at exact C line
+    for name, needle in TRAP_ERR_TESTS:
+        cpath = os.path.join(DIAG, name)
+        csrc = open(cpath).read()
+        cp0 = subprocess.run([sys.executable, STAGE1, "--src", name],
+                             input=csrc, capture_output=True, text=True, check=True)
+        py0 = os.path.join(td, name + ".0.py")
+        open(py0, "w").write(cp0.stdout)
+        r0 = subprocess.run([sys.executable, py0], capture_output=True, text=True)
+        assert r0.returncode == 0, f"{name} plain failed: {r0.stderr}"
+
+        cp1 = subprocess.run([sys.executable, STAGE1, "--trap", "--src", name],
+                             input=csrc, capture_output=True, text=True, check=True)
+        py1 = os.path.join(td, name + ".1.py")
+        open(py1, "w").write(cp1.stdout)
+        r1 = subprocess.run([sys.executable, py1], capture_output=True, text=True)
+        assert r1.returncode == 1, f"{name} --trap expected rc=1, got {r1.returncode}"
+        assert needle in r1.stderr, f"{name} --trap: missing {needle!r} in stderr:\n{r1.stderr}"
+        print(f"   {name} --trap ok")
 
     # Extra dialect checks: long long compile error + division by zero C runtime error
     cp_ll = subprocess.run([sys.executable, STAGE1, "--src", "ll.c"],

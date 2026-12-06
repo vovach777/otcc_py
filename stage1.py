@@ -66,6 +66,11 @@ def _u32(v):
 def _i32(v):
     return ((v & 4294967295) ^ 2147483648) - 2147483648
 
+def _chk32(v):
+    if v < -2147483648 or v > 2147483647:
+        raise OverflowError('signed integer overflow')
+    return v
+
 def _cdiv(a, b):
     if a >= 0 and b > 0:
         return a // b
@@ -323,6 +328,8 @@ def _run_main(fn, nparams):
                 msg = f'value out of range for typed memory ({e})'
         elif isinstance(e, ZeroDivisionError):
             msg = 'integer division by zero'
+        elif isinstance(e, OverflowError):
+            msg = 'signed integer overflow'
         else:
             msg = str(e)
         sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
@@ -332,7 +339,7 @@ def _run_main(fn, nparams):
         sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']
+__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = sys._getframe().f_lineno
@@ -397,8 +404,9 @@ expr_is_ptr = 0
 expr_is_u32 = 0
 expr_sz = 0
 in_sizeof = 0
+opt_trap = 0
 def pool_eq(a, b):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while 1:
         if (pool[(a + i)] != pool[(b + i)]):
@@ -409,7 +417,7 @@ def pool_eq(a, b):
     return 0
 
 def pool_eq_lit(a, c0, c1, c2, c3, c4, c5, c6, c7):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (pool[a] != c0):
         return 0
     if (c0 == 0):
@@ -447,17 +455,17 @@ def pool_eq_lit(a, c0, c1, c2, c3, c4, c5, c6, c7):
     return 1
 
 def ech(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     ebuf[epos] = c
     epos += 1
 
 def eend():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     ebuf[epos] = 0
     epos += 1
 
 def ecopy(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (ebuf[(off + i)] != 0):
         ebuf[epos] = ebuf[(off + i)]
@@ -465,7 +473,7 @@ def ecopy(off):
         i += 1
 
 def epool(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (pool[(off + i)] != 0):
         ebuf[epos] = pool[(off + i)]
@@ -473,7 +481,7 @@ def epool(off):
         i += 1
 
 def e_int(v):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (v < 0):
         ech(45)
         v = (-v)
@@ -482,13 +490,13 @@ def e_int(v):
     ech((48 + (_cmod(v, 10))))
 
 def e_s2(c0, c1):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     ech(c0)
     if c1:
         ech(c1)
 
 def e_s4(c0, c1, c2, c3):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     ech(c0)
     if c1:
         ech(c1)
@@ -498,7 +506,7 @@ def e_s4(c0, c1, c2, c3):
         ech(c3)
 
 def e_s6(c0, c1, c2, c3, c4, c5):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     ech(c0)
     if c1:
         ech(c1)
@@ -512,21 +520,21 @@ def e_s6(c0, c1, c2, c3, c4, c5):
         ech(c5)
 
 def print_ebuf(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (ebuf[(off + i)] != 0):
         _putchar(ebuf[(off + i)])
         i += 1
 
 def print_pool(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (pool[(off + i)] != 0):
         _putchar(pool[(off + i)])
         i += 1
 
 def is_py_kw(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if pool_eq_lit(off, 105, 110, 0, 0, 0, 0, 0, 0):
         return 1
     if pool_eq_lit(off, 105, 115, 0, 0, 0, 0, 0, 0):
@@ -572,7 +580,7 @@ def is_py_kw(off):
     return 0
 
 def find_ext(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (i < n_ext):
         if pool_eq(ext_name[i], name_off):
@@ -581,31 +589,31 @@ def find_ext(name_off):
     return (-1)
 
 def nl():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     _putchar(10)
     out_line += 1
 
 def rec_line(c_ln):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((n_lmap < 32760) and ((1 if ((n_lmap == 0) or (lmap_c[(n_lmap - 1)] != c_ln)) else 0))) else 0):
         lmap_py[n_lmap] = (out_line + 1)
         lmap_c[n_lmap] = c_ln
         n_lmap += 1
 
 def err_str(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = off
     while (pool[i] != 0):
         _fprintf(stderr, "%c", pool[i])
         i += 1
 
 def err_loc():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     err_str(cur_file)
     _fprintf(stderr, ":%d: error: ", src_line)
 
 def err_tok_name(t):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (t == 0):
         _fprintf(stderr, "EOF")
     elif (t == 1):
@@ -658,7 +666,7 @@ def err_tok_name(t):
         _fprintf(stderr, "token(%d)", t)
 
 def add_ext(name_off, mod_off, is_ptr, bt):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (find_ext(name_off) >= 0):
         return
     ext_name[n_ext] = name_off
@@ -668,7 +676,7 @@ def add_ext(name_off, mod_off, is_ptr, bt):
     n_ext += 1
 
 def ensure_mod_import(mod_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (i < n_imp):
         if pool_eq(imp_mod[i], mod_off):
@@ -681,7 +689,7 @@ def ensure_mod_import(mod_off):
     nl()
 
 def e_py_ident(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((find_loc(off) < 0) and (find_glb(off) < 0)) else 0):
         ei = find_ext(off)
         if (ei >= 0):
@@ -693,7 +701,7 @@ def e_py_ident(off):
     epool(off)
 
 def print_py_ident(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((find_loc(off) < 0) and (find_glb(off) < 0)) else 0):
         ei = find_ext(off)
         if (ei >= 0):
@@ -704,14 +712,14 @@ def print_py_ident(off):
     print_pool(off)
 
 def emit_indent():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (i < indent):
         _printf("    ")
         i += 1
 
 def e_py_string():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     ech(34)
     i = 0
     while (i < str_len):
@@ -742,7 +750,7 @@ def e_py_string():
     ech(34)
 
 def is_alpha(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((c >= 97) and (c <= 122)) else 0):
         return 1
     if (1 if ((c >= 65) and (c <= 90)) else 0):
@@ -752,13 +760,13 @@ def is_alpha(c):
     return 0
 
 def is_digit(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((c >= 48) and (c <= 57)) else 0):
         return 1
     return 0
 
 def is_hex(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((c >= 48) and (c <= 57)) else 0):
         return 1
     if (1 if ((c >= 97) and (c <= 102)) else 0):
@@ -768,7 +776,7 @@ def is_hex(c):
     return 0
 
 def hex_val(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((c >= 48) and (c <= 57)) else 0):
         return (c - 48)
     if (1 if ((c >= 97) and (c <= 102)) else 0):
@@ -776,7 +784,7 @@ def hex_val(c):
     return ((c - 65) + 10)
 
 def parse_esc():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     c = src[src_pos]
     src_pos += 1
     if (c == 110):
@@ -790,7 +798,7 @@ def parse_esc():
     return c
 
 def find_mac(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (i < n_mac):
         if pool_eq(mac_name[i], name_off):
@@ -799,14 +807,14 @@ def find_mac(name_off):
     return (-1)
 
 def is_mac_def(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = find_mac(name_off)
     if (1 if ((i >= 0) and mac_def[i]) else 0):
         return 1
     return 0
 
 def def_mac(name_off, val):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = find_mac(name_off)
     if (i >= 0):
         mac_val[i] = val
@@ -818,18 +826,18 @@ def def_mac(name_off, val):
     n_mac += 1
 
 def undef_mac(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = find_mac(name_off)
     if (i >= 0):
         mac_def[i] = 0
 
 def pp_skip_hspace():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     while (1 if ((src_pos < src_len) and ((1 if ((src[src_pos] == 32) or (src[src_pos] == 9)) else 0))) else 0):
         src_pos += 1
 
 def pp_skip_line():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     while (1 if ((src_pos < src_len) and (src[src_pos] != 10)) else 0):
         src_pos += 1
     if (src_pos < src_len):
@@ -837,7 +845,7 @@ def pp_skip_line():
         src_pos += 1
 
 def pp_read_ident():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     start = pool_len
     while (1 if ((src_pos < src_len) and ((1 if (is_alpha(src[src_pos]) or is_digit(src[src_pos])) else 0))) else 0):
         pool[pool_len] = src[src_pos]
@@ -848,7 +856,7 @@ def pp_read_ident():
     return start
 
 def pp_read_atom():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     pp_skip_hspace()
     if (1 if ((1 if ((src_pos >= src_len) or (src[src_pos] == 10)) else 0) or (src[src_pos] == 13)) else 0):
         return 0
@@ -879,7 +887,7 @@ def pp_read_atom():
     return 0
 
 def pp_eval_if():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     lhs = pp_read_atom()
     pp_skip_hspace()
     if (1 if ((1 if ((src_pos >= src_len) or (src[src_pos] == 10)) else 0) or (src[src_pos] == 13)) else 0):
@@ -909,7 +917,7 @@ def pp_eval_if():
     return (lhs != 0)
 
 def handle_pp():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     src_pos += 1
     pp_skip_hspace()
     dir = pp_read_ident()
@@ -954,7 +962,7 @@ def handle_pp():
             pp_skip_hspace()
             if (1 if ((src_pos < src_len) and (src[src_pos] == 34)) else 0):
                 src_pos += 1
-                fname = _cast(_malloc(256, 582), 'B')
+                fname = _cast(_malloc(256, 583), 'B')
                 fl = 0
                 while (1 if ((1 if ((src_pos < src_len) and (src[src_pos] != 34)) else 0) and (fl < 250)) else 0):
                     fname[fl] = src[src_pos]
@@ -987,9 +995,9 @@ def handle_pp():
                 pool[pool_len] = 0
                 pool_len += 1
                 fp = _cast(___fopen_r(fname), _I32)
-                _free(fname, 621)
+                _free(fname, 622)
                 if (fp != 0):
-                    hbuf = _cast(_malloc((65536 * 4), 623), _I32)
+                    hbuf = _cast(_malloc((65536 * 4), 624), _I32)
                     hlen = 0
                     while (hlen < 65530):
                         ch = ___fgetc(fp)
@@ -1036,12 +1044,12 @@ def handle_pp():
                         tok_num_str = s_nstr
                         in_hdr_mod = s_hdr
                         cur_file = s_cfile
-                    _free(hbuf, 656)
+                    _free(hbuf, 657)
                 return
     pp_skip_line()
 
 def is_mem_fn(a):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if pool_eq_lit(a, 109, 97, 108, 108, 111, 99, 0, 0):
         return 1
     if pool_eq_lit(a, 99, 97, 108, 108, 111, 99, 0, 0):
@@ -1051,7 +1059,7 @@ def is_mem_fn(a):
     return 0
 
 def is_bitwidth(a):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((pool[a] != 95) or (pool[(a + 1)] != 95)) else 0):
         return 0
     if (1 if ((1 if ((pool[(a + 2)] != 98) or (pool[(a + 3)] != 105)) else 0) or (pool[(a + 4)] != 116)) else 0):
@@ -1063,7 +1071,7 @@ def is_bitwidth(a):
     return 1
 
 def next_tok():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     while 1:
         while (1 if ((src_pos < src_len) and ((1 if ((1 if ((1 if ((src[src_pos] == 32) or (src[src_pos] == 9)) else 0) or (src[src_pos] == 13)) else 0) or (src[src_pos] == 10)) else 0))) else 0):
             if (src[src_pos] == 10):
@@ -1261,6 +1269,17 @@ def next_tok():
         src_pos += 2
         tok = 25
         return
+    c3 = 0
+    if ((src_pos + 2) < src_len):
+        c3 = src[(src_pos + 2)]
+    if (1 if ((1 if ((c == 60) and (c2 == 60)) else 0) and (c3 == 61)) else 0):
+        src_pos += 3
+        tok = 35
+        return
+    if (1 if ((1 if ((c == 62) and (c2 == 62)) else 0) and (c3 == 61)) else 0):
+        src_pos += 3
+        tok = 36
+        return
     if (1 if ((c == 60) and (c2 == 60)) else 0):
         src_pos += 2
         tok = 26
@@ -1301,7 +1320,7 @@ def next_tok():
     tok = c
 
 def expect(ch):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (tok != ch):
         err_loc()
         _fprintf(stderr, "expected ")
@@ -1313,7 +1332,7 @@ def expect(ch):
     next_tok()
 
 def is_type_tok(t):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((t == 10) or (t == 11)) else 0):
         return 1
     if (1 if ((t >= 130) and (t <= 133)) else 0):
@@ -1323,7 +1342,7 @@ def is_type_tok(t):
     return 0
 
 def bt_size(bt):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((bt == 2) or (bt == 3)) else 0):
         return 1
     if (1 if ((bt == 4) or (bt == 5)) else 0):
@@ -1331,7 +1350,7 @@ def bt_size(bt):
     return 4
 
 def parse_base_type():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     is_uns = 0
     kind = 0
     l_cnt = 0
@@ -1360,7 +1379,7 @@ def parse_base_type():
     return (6 if is_uns else 1)
 
 def check_unsigned_scalar(name, bt, pk, arr_n):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (1 if ((1 if ((pk == 0) and (arr_n == 0)) else 0) and ((1 if ((1 if ((bt == 3) or (bt == 5)) else 0) or (bt == 6)) else 0))) else 0):
         err_loc()
         _fprintf(stderr, "unsigned scalar '")
@@ -1369,7 +1388,7 @@ def check_unsigned_scalar(name, bt, pk, arr_n):
         err_count += 1
 
 def e_fmt_tok(bt):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (bt == 2):
         ech(39)
         ech(98)
@@ -1392,7 +1411,7 @@ def e_fmt_tok(bt):
         e_s4(95, 73, 51, 50)
 
 def print_fmt_tok(bt):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (bt == 2):
         _printf("'b'")
     elif (bt == 3):
@@ -1407,7 +1426,7 @@ def print_fmt_tok(bt):
         _printf("_I32")
 
 def find_loc(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = (n_loc - 1)
     while (i >= 0):
         if pool_eq(loc_name[i], name_off):
@@ -1416,7 +1435,7 @@ def find_loc(name_off):
     return (-1)
 
 def find_glb(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = (n_glb - 1)
     while (i >= 0):
         if pool_eq(glb_name[i], name_off):
@@ -1425,7 +1444,7 @@ def find_glb(name_off):
     return (-1)
 
 def add_loc(name_off, is_ptr, bt, arr_n, is_esc):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     loc_name[n_loc] = name_off
     loc_ptr[n_loc] = is_ptr
     loc_bt[n_loc] = bt
@@ -1434,7 +1453,7 @@ def add_loc(name_off, is_ptr, bt, arr_n, is_esc):
     n_loc += 1
 
 def is_esc_name(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (i < n_esc):
         if pool_eq(esc_name[i], name_off):
@@ -1443,14 +1462,14 @@ def is_esc_name(name_off):
     return 0
 
 def is_loc_esc(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     idx = find_loc(name_off)
     if (idx >= 0):
         return loc_esc[idx]
     return 0
 
 def get_sym_bt(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     idx = find_loc(name_off)
     if (idx >= 0):
         return loc_bt[idx]
@@ -1463,7 +1482,7 @@ def get_sym_bt(name_off):
     return 1
 
 def get_sym_arr(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     idx = find_loc(name_off)
     if (idx >= 0):
         return loc_arr[idx]
@@ -1473,7 +1492,7 @@ def get_sym_arr(name_off):
     return 0
 
 def scan_fn_body():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     n_esc = 0
     fn_has_stack = 0
     p = src_pos
@@ -1574,7 +1593,7 @@ def scan_fn_body():
         p += 1
 
 def reg_fn(name_off, ret_kind):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     i = 0
     while (i < n_fn):
         if pool_eq(fn_name[i], name_off):
@@ -1586,7 +1605,7 @@ def reg_fn(name_off, ret_kind):
     n_fn += 1
 
 def get_fn_ret(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if pool_eq_lit(name_off, 109, 97, 108, 108, 111, 99, 0, 0):
         return 7
     if pool_eq_lit(name_off, 99, 97, 108, 108, 111, 99, 0, 0):
@@ -1607,7 +1626,7 @@ def get_fn_ret(name_off):
     return 0
 
 def is_sym_ptr(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     idx = find_loc(name_off)
     if (idx >= 0):
         return loc_ptr[idx]
@@ -1620,7 +1639,7 @@ def is_sym_ptr(name_off):
     return 0
 
 def is_builtin_fn(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if pool_eq_lit(name_off, 103, 101, 116, 99, 104, 97, 114, 0):
         return 1
     if pool_eq_lit(name_off, 112, 117, 116, 99, 104, 97, 114, 0):
@@ -1654,7 +1673,7 @@ def is_builtin_fn(name_off):
     return 0
 
 def parse_primary():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (tok == 1):
         s = epos
         if (tok_num_str >= 0):
@@ -1711,7 +1730,7 @@ def parse_primary():
         next_tok()
         if (tok == 40):
             next_tok()
-            args = _cast(_malloc((32 * 4), 1218), _I32)
+            args = _cast(_malloc((32 * 4), 1223), _I32)
             nargs = 0
             if (tok != 41):
                 while 1:
@@ -1733,7 +1752,7 @@ def parse_primary():
                 e_s6(116, 95, 108, 101, 110, 103)
                 e_s4(116, 104, 40, 41)
                 eend()
-                _free(args, 1239)
+                _free(args, 1244)
                 expr_is_ptr = 0
                 expr_is_u32 = 0
                 expr_sz = 4
@@ -1759,7 +1778,7 @@ def parse_primary():
                 e_int(src_line)
             ech(41)
             eend()
-            _free(args, 1265)
+            _free(args, 1270)
             expr_is_ptr = get_fn_ret(name)
             expr_is_u32 = 0
             expr_sz = (8 if expr_is_ptr else 4)
@@ -1768,6 +1787,7 @@ def parse_primary():
             is_inc = ((tok == 28))
             next_tok()
             s = epos
+            do_t = (1 if ((1 if (opt_trap and (is_sym_ptr(name) == 0)) else 0)) else 0)
             if is_loc_esc(name):
                 e_s6(95, 97, 105, 110, 99, 40)
                 e_py_ident(name)
@@ -1779,6 +1799,22 @@ def parse_primary():
                     ech(45)
                     ech(49)
                 ech(41)
+            elif do_t:
+                ech(40)
+                ech(40)
+                e_py_ident(name)
+                e_s4(32, 58, 61, 32)
+                e_s6(95, 99, 104, 107, 51, 50)
+                ech(40)
+                e_py_ident(name)
+                if is_inc:
+                    e_s6(32, 43, 32, 49, 41, 41)
+                else:
+                    e_s6(32, 45, 32, 49, 41, 41)
+                if is_inc:
+                    e_s6(32, 45, 32, 49, 41, 0)
+                else:
+                    e_s6(32, 43, 32, 49, 41, 0)
             else:
                 ech(40)
                 ech(40)
@@ -1871,29 +1907,50 @@ def parse_primary():
     return 0
 
 def parse_unary():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (tok == 134):
         next_tok()
-        expect(40)
         sz = 4
-        if is_type_tok(tok):
-            bt = parse_base_type()
-            is_p = 0
-            while (tok == 42):
-                is_p = 1
-                next_tok()
-            if is_p:
-                sz = 8
+        if (tok == 40):
+            saved_pos = src_pos
+            saved_line = src_line
+            saved_pool = pool_len
+            saved_uns = tok_is_uns
+            saved_nstr = tok_num_str
+            next_tok()
+            if is_type_tok(tok):
+                bt = parse_base_type()
+                is_p = 0
+                while (tok == 42):
+                    is_p = 1
+                    next_tok()
+                    if (tok == 137):
+                        next_tok()
+                expect(41)
+                if is_p:
+                    sz = 8
+                else:
+                    sz = bt_size(bt)
             else:
-                sz = bt_size(bt)
+                src_pos = saved_pos
+                src_line = saved_line
+                pool_len = saved_pool
+                tok_is_uns = saved_uns
+                tok_num_str = saved_nstr
+                tok = 40
+                saved_epos = epos
+                in_sizeof += 1
+                parse_unary()
+                sz = expr_sz
+                in_sizeof -= 1
+                epos = saved_epos
         else:
             saved_epos = epos
             in_sizeof += 1
-            parse_expr()
+            parse_unary()
             sz = expr_sz
             in_sizeof -= 1
             epos = saved_epos
-        expect(41)
         s = epos
         e_int(sz)
         eend()
@@ -2043,6 +2100,12 @@ def parse_unary():
             ech(45)
             ecopy(a)
             ech(41)
+        elif opt_trap:
+            e_s6(95, 99, 104, 107, 51, 50)
+            ech(40)
+            ech(45)
+            ecopy(a)
+            ech(41)
         else:
             ech(40)
             ech(45)
@@ -2126,6 +2189,19 @@ def parse_unary():
             else:
                 ech(49)
             ech(41)
+        elif (1 if (opt_trap and (is_sym_ptr(name) == 0)) else 0):
+            ech(40)
+            e_py_ident(name)
+            e_s4(32, 58, 61, 32)
+            e_s6(95, 99, 104, 107, 51, 50)
+            ech(40)
+            e_py_ident(name)
+            if is_inc:
+                e_s4(32, 43, 32, 49)
+            else:
+                e_s4(32, 45, 32, 49)
+            ech(41)
+            ech(41)
         else:
             ech(40)
             e_py_ident(name)
@@ -2144,7 +2220,7 @@ def parse_unary():
     return parse_primary()
 
 def parse_mul():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_unary()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2160,6 +2236,9 @@ def parse_mul():
             if is_u:
                 e_s4(95, 117, 51, 50)
                 ech(40)
+            elif opt_trap:
+                e_s6(95, 99, 104, 107, 51, 50)
+                ech(40)
             else:
                 ech(40)
             ecopy(a)
@@ -2167,6 +2246,9 @@ def parse_mul():
             ecopy(b)
             ech(41)
         elif (op == 47):
+            if (1 if (opt_trap and (0 if is_u else 1)) else 0):
+                e_s6(95, 99, 104, 107, 51, 50)
+                ech(40)
             e_s6(95, 99, 100, 105, 118, 40)
             if (1 if (is_u and (0 if lu else 1)) else 0):
                 e_s4(95, 117, 51, 50)
@@ -2185,6 +2267,8 @@ def parse_mul():
             else:
                 ecopy(b)
             ech(41)
+            if (1 if (opt_trap and (0 if is_u else 1)) else 0):
+                ech(41)
         else:
             e_s6(95, 99, 109, 111, 100, 40)
             if (1 if (is_u and (0 if lu else 1)) else 0):
@@ -2215,7 +2299,7 @@ def parse_mul():
     return a
 
 def parse_add():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_mul()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2249,6 +2333,9 @@ def parse_add():
             if is_u:
                 e_s4(95, 117, 51, 50)
                 ech(40)
+            elif opt_trap:
+                e_s6(95, 99, 104, 107, 51, 50)
+                ech(40)
             else:
                 ech(40)
             ecopy(a)
@@ -2268,7 +2355,7 @@ def parse_add():
     return a
 
 def parse_shift():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_add()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2280,6 +2367,9 @@ def parse_shift():
         s = epos
         if (1 if ((op == 26) and lu) else 0):
             e_s4(95, 117, 51, 50)
+            ech(40)
+        elif (1 if ((op == 26) and opt_trap) else 0):
+            e_s6(95, 99, 104, 107, 51, 50)
             ech(40)
         else:
             ech(40)
@@ -2300,7 +2390,7 @@ def parse_shift():
     return a
 
 def parse_rel():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_shift()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2338,7 +2428,7 @@ def parse_rel():
     return a
 
 def parse_eq():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_rel()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2372,7 +2462,7 @@ def parse_eq():
     return a
 
 def parse_bitand():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_eq()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2411,7 +2501,7 @@ def parse_bitand():
     return a
 
 def parse_bitxor():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_bitand()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2450,7 +2540,7 @@ def parse_bitxor():
     return a
 
 def parse_bitor():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_bitxor()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2489,7 +2579,7 @@ def parse_bitor():
     return a
 
 def parse_and():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_bitor()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2518,7 +2608,7 @@ def parse_and():
     return a
 
 def parse_or():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     a = parse_and()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2547,7 +2637,7 @@ def parse_or():
     return a
 
 def parse_ternary():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     c = parse_or()
     lp = expr_is_ptr
     lu = expr_is_u32
@@ -2580,7 +2670,7 @@ def parse_ternary():
     return c
 
 def parse_assign():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (tok == 42):
         saved_pos = src_pos
         saved_line = src_line
@@ -2614,13 +2704,14 @@ def parse_assign():
         saved_pool = pool_len
         name = tok_id
         next_tok()
-        if (1 if ((tok == 61) or ((1 if ((tok >= 30) and (tok <= 34)) else 0))) else 0):
+        if (1 if ((tok == 61) or ((1 if ((tok >= 30) and (tok <= 36)) else 0))) else 0):
             op = tok
             next_tok()
             rhs = parse_assign()
             ru = expr_is_u32
             lpk = is_sym_ptr(name)
             lesc = is_loc_esc(name)
+            do_t = (1 if ((1 if (opt_trap and (lpk == 0)) else 0)) else 0)
             s = epos
             if lesc:
                 e_s6(95, 97, 115, 101, 116, 40)
@@ -2636,35 +2727,70 @@ def parse_assign():
                     else:
                         ecopy(rhs)
                 elif (op == 30):
-                    ech(40)
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
                     e_py_ident(name)
                     e_s6(91, 48, 93, 32, 43, 32)
                     ecopy(rhs)
                     ech(41)
                 elif (op == 31):
-                    ech(40)
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
                     e_py_ident(name)
                     e_s6(91, 48, 93, 32, 45, 32)
                     ecopy(rhs)
                     ech(41)
                 elif (op == 32):
-                    ech(40)
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
                     e_py_ident(name)
                     e_s6(91, 48, 93, 32, 42, 32)
                     ecopy(rhs)
                     ech(41)
                 elif (op == 33):
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
                     e_s6(95, 99, 100, 105, 118, 40)
                     e_py_ident(name)
                     e_s4(91, 48, 93, 44)
                     ech(32)
                     ecopy(rhs)
                     ech(41)
-                else:
+                    if do_t:
+                        ech(41)
+                elif (op == 34):
                     e_s6(95, 99, 109, 111, 100, 40)
                     e_py_ident(name)
                     e_s4(91, 48, 93, 44)
                     ech(32)
+                    ecopy(rhs)
+                    ech(41)
+                elif (op == 35):
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
+                    e_py_ident(name)
+                    e_s4(91, 48, 93, 32)
+                    e_s4(60, 60, 32, 0)
+                    ecopy(rhs)
+                    ech(41)
+                else:
+                    ech(40)
+                    e_py_ident(name)
+                    e_s4(91, 48, 93, 32)
+                    e_s4(62, 62, 32, 0)
                     ecopy(rhs)
                     ech(41)
                 ech(41)
@@ -2688,35 +2814,68 @@ def parse_assign():
                     else:
                         ecopy(rhs)
                 elif (op == 30):
-                    ech(40)
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
                     e_py_ident(name)
                     e_s4(32, 43, 32, 0)
                     ecopy(rhs)
                     ech(41)
                 elif (op == 31):
-                    ech(40)
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
                     e_py_ident(name)
                     e_s4(32, 45, 32, 0)
                     ecopy(rhs)
                     ech(41)
                 elif (op == 32):
-                    ech(40)
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
                     e_py_ident(name)
                     e_s4(32, 42, 32, 0)
                     ecopy(rhs)
                     ech(41)
                 elif (op == 33):
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
                     e_s6(95, 99, 100, 105, 118, 40)
                     e_py_ident(name)
                     ech(44)
                     ech(32)
                     ecopy(rhs)
                     ech(41)
-                else:
+                    if do_t:
+                        ech(41)
+                elif (op == 34):
                     e_s6(95, 99, 109, 111, 100, 40)
                     e_py_ident(name)
                     ech(44)
                     ech(32)
+                    ecopy(rhs)
+                    ech(41)
+                elif (op == 35):
+                    if do_t:
+                        e_s6(95, 99, 104, 107, 51, 50)
+                        ech(40)
+                    else:
+                        ech(40)
+                    e_py_ident(name)
+                    e_s4(32, 60, 60, 32)
+                    ecopy(rhs)
+                    ech(41)
+                else:
+                    ech(40)
+                    e_py_ident(name)
+                    e_s4(32, 62, 62, 32)
                     ecopy(rhs)
                     ech(41)
                 ech(41)
@@ -2765,11 +2924,11 @@ def parse_assign():
     return parse_ternary()
 
 def parse_expr():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     return parse_assign()
 
 def emit_expr_stmt_body():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (tok == 42):
         saved_pos = src_pos
         saved_line = src_line
@@ -2800,15 +2959,27 @@ def emit_expr_stmt_body():
             is_inc = ((tok == 28))
             next_tok()
             if (1 if ((tok == 59) or (tok == 41)) else 0):
+                lesc = is_loc_esc(name)
+                do_t = (1 if ((1 if (opt_trap and (is_sym_ptr(name) == 0)) else 0)) else 0)
                 print_py_ident(name)
-                if is_loc_esc(name):
+                if lesc:
                     _printf("[0]")
-                if is_inc:
-                    _printf(" += 1")
+                if do_t:
+                    _printf(" = _chk32(")
+                    print_py_ident(name)
+                    if lesc:
+                        _printf("[0]")
+                    if is_inc:
+                        _printf(" + 1)")
+                    else:
+                        _printf(" - 1)")
                 else:
-                    _printf(" -= 1")
+                    if is_inc:
+                        _printf(" += 1")
+                    else:
+                        _printf(" -= 1")
                 return
-        if (1 if ((tok == 61) or ((1 if ((tok >= 30) and (tok <= 34)) else 0))) else 0):
+        if (1 if ((tok == 61) or ((1 if ((tok >= 30) and (tok <= 36)) else 0))) else 0):
             op = tok
             next_tok()
             rhs = parse_assign()
@@ -2818,6 +2989,7 @@ def emit_expr_stmt_body():
             if lesc:
                 _printf("[0]")
             lpk = is_sym_ptr(name)
+            do_t = (1 if ((1 if (opt_trap and (lpk == 0)) else 0)) else 0)
             if (op == 61):
                 if (1 if ((1 if ((lpk >= 1) and (lpk <= 6)) else 0) and (expr_is_ptr != lpk)) else 0):
                     _printf(" = _cast(")
@@ -2833,23 +3005,55 @@ def emit_expr_stmt_body():
                     _printf(" = ")
                     print_ebuf(rhs)
             elif (op == 30):
-                _printf(" += ")
-                print_ebuf(rhs)
+                if do_t:
+                    _printf(" = _chk32(")
+                    print_py_ident(name)
+                    if lesc:
+                        _printf("[0]")
+                    _printf(" + ")
+                    print_ebuf(rhs)
+                    _putchar(41)
+                else:
+                    _printf(" += ")
+                    print_ebuf(rhs)
             elif (op == 31):
-                _printf(" -= ")
-                print_ebuf(rhs)
+                if do_t:
+                    _printf(" = _chk32(")
+                    print_py_ident(name)
+                    if lesc:
+                        _printf("[0]")
+                    _printf(" - ")
+                    print_ebuf(rhs)
+                    _putchar(41)
+                else:
+                    _printf(" -= ")
+                    print_ebuf(rhs)
             elif (op == 32):
-                _printf(" *= ")
-                print_ebuf(rhs)
+                if do_t:
+                    _printf(" = _chk32(")
+                    print_py_ident(name)
+                    if lesc:
+                        _printf("[0]")
+                    _printf(" * ")
+                    print_ebuf(rhs)
+                    _putchar(41)
+                else:
+                    _printf(" *= ")
+                    print_ebuf(rhs)
             elif (op == 33):
-                _printf(" = _cdiv(")
+                if do_t:
+                    _printf(" = _chk32(_cdiv(")
+                else:
+                    _printf(" = _cdiv(")
                 print_py_ident(name)
                 if lesc:
                     _printf("[0]")
                 _printf(", ")
                 print_ebuf(rhs)
                 _putchar(41)
-            else:
+                if do_t:
+                    _putchar(41)
+            elif (op == 34):
                 _printf(" = _cmod(")
                 print_py_ident(name)
                 if lesc:
@@ -2857,6 +3061,21 @@ def emit_expr_stmt_body():
                 _printf(", ")
                 print_ebuf(rhs)
                 _putchar(41)
+            elif (op == 35):
+                if do_t:
+                    _printf(" = _chk32(")
+                    print_py_ident(name)
+                    if lesc:
+                        _printf("[0]")
+                    _printf(" << ")
+                    print_ebuf(rhs)
+                    _putchar(41)
+                else:
+                    _printf(" <<= ")
+                    print_ebuf(rhs)
+            else:
+                _printf(" >>= ")
+                print_ebuf(rhs)
             return
         if (tok == 91):
             after_br = src_pos
@@ -2892,7 +3111,7 @@ def emit_expr_stmt_body():
     print_ebuf(e)
 
 def parse_local_decl():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     decl_line = src_line
     bt = parse_base_type()
     while 1:
@@ -2984,7 +3203,7 @@ def parse_local_decl():
     expect(59)
 
 def parse_block():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     expect(123)
     saved_loc = n_loc
     count = 0
@@ -3005,7 +3224,7 @@ def parse_block():
     n_loc = saved_loc
 
 def parse_stmt_or_block():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     if (tok == 123):
         parse_block()
     elif (tok == 59):
@@ -3017,7 +3236,7 @@ def parse_stmt_or_block():
         parse_stmt()
 
 def parse_stmt():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     epos = 0
     if (tok == 123):
         parse_block()
@@ -3106,7 +3325,7 @@ def parse_stmt():
             has_cond = 1
             cond_off = parse_expr()
         expect(59)
-        cond_save = _cast(_malloc((1024 * 4), 2443), _I32)
+        cond_save = _cast(_malloc((1024 * 4), 2550), _I32)
         clen = 0
         if has_cond:
             while (ebuf[(cond_off + clen)] != 0):
@@ -3208,7 +3427,7 @@ def parse_stmt():
             indent += 1
             parse_stmt_or_block()
             indent -= 1
-        _free(cond_save, 2531)
+        _free(cond_save, 2638)
         n_loc = saved_loc
         return
     if (tok == 16):
@@ -3251,7 +3470,7 @@ def parse_stmt():
     expect(59)
 
 def emit_globals_decl(pnames, nparams):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     any = 0
     i = 0
     while (i < n_glb):
@@ -3274,7 +3493,7 @@ def emit_globals_decl(pnames, nparams):
         nl()
 
 def parse_program():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     while (tok != 0):
         is_ext = 0
         if (tok == 135):
@@ -3300,9 +3519,9 @@ def parse_program():
         if (tok == 40):
             reg_fn(name, is_ptr)
             next_tok()
-            pnames = _cast(_malloc((32 * 4), 2627), _I32)
-            pptr = _cast(_malloc((32 * 4), 2628), _I32)
-            pbt_arr = _cast(_malloc((32 * 4), 2629), _I32)
+            pnames = _cast(_malloc((32 * 4), 2734), _I32)
+            pptr = _cast(_malloc((32 * 4), 2735), _I32)
+            pbt_arr = _cast(_malloc((32 * 4), 2736), _I32)
             nparams = 0
             if (tok != 41):
                 while 1:
@@ -3335,9 +3554,9 @@ def parse_program():
                     _printf(" import ")
                     print_py_ident(name)
                     nl()
-                _free(pnames, 2661)
-                _free(pptr, 2662)
-                _free(pbt_arr, 2663)
+                _free(pnames, 2768)
+                _free(pptr, 2769)
+                _free(pbt_arr, 2770)
                 continue
             if pool_eq_lit(name, 109, 97, 105, 110, 0, 0, 0, 0):
                 main_nparams = nparams
@@ -3386,9 +3605,9 @@ def parse_program():
                         _putchar(41)
                         nl()
                     i += 1
-            _free(pnames, 2709)
-            _free(pptr, 2710)
-            _free(pbt_arr, 2711)
+            _free(pnames, 2816)
+            _free(pptr, 2817)
+            _free(pbt_arr, 2818)
             parse_block()
             if has_stk:
                 indent -= 1
@@ -3443,7 +3662,7 @@ def parse_program():
                     nl()
 
 def emit_runtime():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     _printf("#!/usr/bin/env python3\n")
     _printf("import bisect, os, sys\n")
     _printf("sys.setrecursionlimit(20000)\n")
@@ -3503,6 +3722,10 @@ def emit_runtime():
     _printf("    return v & 4294967295\n\n")
     _printf("def _i32(v):\n")
     _printf("    return ((v & 4294967295) ^ 2147483648) - 2147483648\n\n")
+    _printf("def _chk32(v):\n")
+    _printf("    if v < -2147483648 or v > 2147483647:\n")
+    _printf("        raise OverflowError('signed integer overflow')\n")
+    _printf("    return v\n\n")
     _printf("def _cdiv(a, b):\n")
     _printf("    if a >= 0 and b > 0:\n")
     _printf("        return a // b\n")
@@ -3735,6 +3958,8 @@ def emit_runtime():
     _printf("                msg = f'value out of range for typed memory ({e})'\n")
     _printf("        elif isinstance(e, ZeroDivisionError):\n")
     _printf("            msg = 'integer division by zero'\n")
+    _printf("        elif isinstance(e, OverflowError):\n")
+    _printf("            msg = 'signed integer overflow'\n")
     _printf("        else:\n")
     _printf("            msg = str(e)\n")
     _printf("        sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n")
@@ -3743,16 +3968,17 @@ def emit_runtime():
     _printf("    if isinstance(rc, int) and rc != 0:\n")
     _printf("        sys.exit(rc)\n")
     _printf("    _check_leaks()\n\n")
-    _printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']\n\n")
+    _printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']\n\n")
 
 def main(argc, argv):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, n_loc, glb_name, glb_ptr, glb_bt, glb_arr, n_glb, fn_name, fn_ret, n_fn, esc_name, n_esc, fn_has_stack, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, indent, for_id, expr_is_ptr, expr_is_u32, expr_sz, in_sizeof, opt_trap
     out_mode = 0
     main_nparams = 0
     in_hdr_mod = (-1)
     self_mod = (-1)
     err_count = 0
     in_sizeof = 0
+    opt_trap = 0
     arg_src_idx = (-1)
     arg_file_idx = (-1)
     arg_mod_idx = (-1)
@@ -3773,41 +3999,43 @@ def main(argc, argv):
                 if ((ai + 1) < argc):
                     ai += 1
                     arg_src_idx = ai
+            elif (argv[ai][2] == 116):
+                opt_trap = 1
         else:
             arg_file_idx = ai
         ai += 1
-    src = _cast(_malloc((250000 * 4), 3131), _I32)
-    pool = _cast(_malloc((250000 * 4), 3132), _I32)
-    ebuf = _cast(_malloc((250000 * 4), 3133), _I32)
-    str_buf = _cast(_malloc((16384 * 4), 3134), _I32)
-    loc_name = _cast(_malloc((512 * 4), 3135), _I32)
-    loc_ptr = _cast(_malloc((512 * 4), 3136), _I32)
-    loc_bt = _cast(_malloc((512 * 4), 3137), _I32)
-    loc_arr = _cast(_malloc((512 * 4), 3138), _I32)
-    loc_esc = _cast(_malloc((512 * 4), 3139), _I32)
-    glb_name = _cast(_malloc((512 * 4), 3140), _I32)
-    glb_ptr = _cast(_malloc((512 * 4), 3141), _I32)
-    glb_bt = _cast(_malloc((512 * 4), 3142), _I32)
-    glb_arr = _cast(_malloc((512 * 4), 3143), _I32)
-    fn_name = _cast(_malloc((512 * 4), 3144), _I32)
-    fn_ret = _cast(_malloc((512 * 4), 3145), _I32)
-    esc_name = _cast(_malloc((128 * 4), 3146), _I32)
+    src = _cast(_malloc((250000 * 4), 3248), _I32)
+    pool = _cast(_malloc((250000 * 4), 3249), _I32)
+    ebuf = _cast(_malloc((250000 * 4), 3250), _I32)
+    str_buf = _cast(_malloc((16384 * 4), 3251), _I32)
+    loc_name = _cast(_malloc((512 * 4), 3252), _I32)
+    loc_ptr = _cast(_malloc((512 * 4), 3253), _I32)
+    loc_bt = _cast(_malloc((512 * 4), 3254), _I32)
+    loc_arr = _cast(_malloc((512 * 4), 3255), _I32)
+    loc_esc = _cast(_malloc((512 * 4), 3256), _I32)
+    glb_name = _cast(_malloc((512 * 4), 3257), _I32)
+    glb_ptr = _cast(_malloc((512 * 4), 3258), _I32)
+    glb_bt = _cast(_malloc((512 * 4), 3259), _I32)
+    glb_arr = _cast(_malloc((512 * 4), 3260), _I32)
+    fn_name = _cast(_malloc((512 * 4), 3261), _I32)
+    fn_ret = _cast(_malloc((512 * 4), 3262), _I32)
+    esc_name = _cast(_malloc((128 * 4), 3263), _I32)
     n_esc = 0
-    mac_name = _cast(_malloc((256 * 4), 3148), _I32)
-    mac_val = _cast(_malloc((256 * 4), 3149), _I32)
-    mac_def = _cast(_malloc((256 * 4), 3150), _I32)
+    mac_name = _cast(_malloc((256 * 4), 3265), _I32)
+    mac_val = _cast(_malloc((256 * 4), 3266), _I32)
+    mac_def = _cast(_malloc((256 * 4), 3267), _I32)
     n_mac = 0
-    pp_active = _cast(_malloc((64 * 4), 3152), _I32)
+    pp_active = _cast(_malloc((64 * 4), 3269), _I32)
     pp_sp = 0
-    ext_name = _cast(_malloc((256 * 4), 3154), _I32)
-    ext_mod = _cast(_malloc((256 * 4), 3155), _I32)
-    ext_ptr = _cast(_malloc((256 * 4), 3156), _I32)
-    ext_bt = _cast(_malloc((256 * 4), 3157), _I32)
+    ext_name = _cast(_malloc((256 * 4), 3271), _I32)
+    ext_mod = _cast(_malloc((256 * 4), 3272), _I32)
+    ext_ptr = _cast(_malloc((256 * 4), 3273), _I32)
+    ext_bt = _cast(_malloc((256 * 4), 3274), _I32)
     n_ext = 0
-    imp_mod = _cast(_malloc((64 * 4), 3159), _I32)
+    imp_mod = _cast(_malloc((64 * 4), 3276), _I32)
     n_imp = 0
-    lmap_py = _cast(_malloc((32768 * 4), 3161), _I32)
-    lmap_c = _cast(_malloc((32768 * 4), 3162), _I32)
+    lmap_py = _cast(_malloc((32768 * 4), 3278), _I32)
+    lmap_c = _cast(_malloc((32768 * 4), 3279), _I32)
     n_lmap = 0
     if (arg_mod_idx >= 0):
         self_mod = pool_len
@@ -3855,7 +4083,7 @@ def main(argc, argv):
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 0
-    def_mac(m1, 7)
+    def_mac(m1, 8)
     m2 = pool_len
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
@@ -3877,7 +4105,7 @@ def main(argc, argv):
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 0
-    def_mac(m2, 700)
+    def_mac(m2, 800)
     m3 = pool_len
     pool[((pool_len := pool_len + 1) - 1)] = 69
     pool[((pool_len := pool_len + 1) - 1)] = 79
@@ -3932,37 +4160,37 @@ def main(argc, argv):
         if (out_mode != 1):
             _printf("if __name__ == '__main__':\n")
             _printf("    _run_main(main, %d)\n", main_nparams)
-    _free(src, 3271)
-    _free(pool, 3271)
-    _free(ebuf, 3271)
-    _free(str_buf, 3271)
-    _free(loc_name, 3272)
-    _free(loc_ptr, 3272)
-    _free(loc_bt, 3272)
-    _free(loc_arr, 3272)
-    _free(loc_esc, 3272)
-    _free(glb_name, 3273)
-    _free(glb_ptr, 3273)
-    _free(glb_bt, 3273)
-    _free(glb_arr, 3273)
-    _free(fn_name, 3274)
-    _free(fn_ret, 3274)
-    _free(esc_name, 3274)
-    _free(mac_name, 3275)
-    _free(mac_val, 3275)
-    _free(mac_def, 3275)
-    _free(pp_active, 3275)
-    _free(ext_name, 3276)
-    _free(ext_mod, 3276)
-    _free(ext_ptr, 3276)
-    _free(ext_bt, 3276)
-    _free(imp_mod, 3276)
-    _free(lmap_py, 3277)
-    _free(lmap_c, 3277)
+    _free(src, 3388)
+    _free(pool, 3388)
+    _free(ebuf, 3388)
+    _free(str_buf, 3388)
+    _free(loc_name, 3389)
+    _free(loc_ptr, 3389)
+    _free(loc_bt, 3389)
+    _free(loc_arr, 3389)
+    _free(loc_esc, 3389)
+    _free(glb_name, 3390)
+    _free(glb_ptr, 3390)
+    _free(glb_bt, 3390)
+    _free(glb_arr, 3390)
+    _free(fn_name, 3391)
+    _free(fn_ret, 3391)
+    _free(esc_name, 3391)
+    _free(mac_name, 3392)
+    _free(mac_val, 3392)
+    _free(mac_def, 3392)
+    _free(pp_active, 3392)
+    _free(ext_name, 3393)
+    _free(ext_mod, 3393)
+    _free(ext_ptr, 3393)
+    _free(ext_bt, 3393)
+    _free(imp_mod, 3393)
+    _free(lmap_py, 3394)
+    _free(lmap_c, 3394)
     if (err_count > 0):
         return 1
     return 0
 
-_LMAP = [(62,124),(64,125),(65,126),(66,127),(68,128),(70,129),(71,131),(73,134),(75,135),(77,136),(79,137),(81,138),(83,139),(85,140),(87,141),(89,142),(91,143),(93,144),(95,145),(97,146),(99,147),(101,148),(103,149),(105,150),(107,151),(109,152),(111,155),(113,156),(114,157),(116,160),(118,161),(119,162),(121,165),(123,166),(124,167),(125,168),(126,169),(127,170),(129,174),(131,175),(132,176),(133,177),(134,178),(135,179),(137,183),(139,184),(140,185),(141,186),(142,188),(144,189),(146,192),(148,193),(149,194),(152,197),(154,198),(155,199),(157,200),(159,201),(162,204),(164,205),(165,206),(167,207),(169,208),(171,209),(173,210),(176,213),(178,214),(179,215),(180,216),(181,217),(183,221),(185,222),(186,223),(187,224),(188,225),(190,229),(192,230),(194,231),(196,232),(198,233),(200,234),(202,235),(204,236),(206,237),(208,238),(210,239),(212,240),(214,241),(216,242),(218,243),(220,244),(222,245),(224,246),(226,247),(228,248),(230,249),(232,250),(234,251),(236,257),(238,258),(239,259),(240,260),(242,261),(243,263),(245,266),(247,267),(248,268),(250,271),(252,272),(253,273),(254,274),(255,275),(257,279),(259,280),(260,281),(261,282),(262,283),(264,287),(266,288),(267,289),(269,292),(271,293),(273,294),(275,295),(277,296),(281,297),(283,298),(285,299),(287,300),(289,301),(291,302),(293,303),(295,304),(297,305),(299,306),(301,307),(303,308),(305,309),(307,310),(309,311),(311,312),(313,313),(315,314),(317,315),(320,316),(322,319),(324,320),(326,321),(327,322),(328,323),(329,324),(330,325),(332,328),(334,329),(335,330),(336,331),(338,332),(339,334),(340,335),(341,336),(342,337),(343,338),(345,341),(347,342),(348,343),(349,344),(350,345),(351,346),(352,349),(353,350),(354,351),(355,353),(357,356),(359,357),(360,358),(361,359),(362,360),(363,361),(364,364),(366,365),(368,368),(370,369),(371,370),(372,371),(373,372),(375,376),(377,377),(378,378),(379,379),(380,380),(381,381),(384,382),(387,383),(390,384),(395,385),(398,386),(402,387),(403,388),(404,390),(406,394),(408,395),(410,396),(412,397),(414,398),(416,401),(418,402),(420,403),(422,406),(424,407),(426,408),(428,409),(430,410),(432,413),(434,414),(436,415),(438,416),(440,419),(442,420),(443,421),(444,422),(446,423),(448,424),(450,425),(452,426),(454,430),(456,431),(457,432),(458,433),(460,434),(461,436),(463,439),(465,440),(466,441),(468,442),(470,445),(472,446),(473,447),(474,448),(475,449),(476,450),(477,452),(478,453),(479,454),(480,455),(482,458),(484,459),(485,460),(488,463),(490,464),(493,467),(495,468),(497,469),(498,470),(499,471),(501,475),(503,476),(504,477),(505,478),(506,479),(507,480),(508,482),(509,483),(510,484),(512,487),(514,488),(515,489),(517,490),(518,491),(522,492),(523,493),(524,494),(525,495),(526,496),(527,497),(528,498),(530,501),(531,502),(532,503),(533,506),(534,508),(535,509),(536,510),(537,511),(538,512),(540,513),(541,515),(543,518),(545,519),(546,520),(547,521),(549,522),(550,523),(551,524),(553,525),(556,526),(559,527),(562,528),(565,529),(568,530),(571,531),(573,534),(575,535),(576,536),(577,537),(578,538),(579,539),(580,540),(581,541),(582,542),(583,543),(584,544),(585,545),(586,546),(587,547),(588,548),(589,549),(590,550),(591,551),(592,552),(593,553),(594,554),(595,555),(596,556),(597,558),(598,559),(600,560),(601,561),(602,562),(603,563),(604,564),(605,565),(606,566),(607,567),(608,569),(609,571),(610,572),(611,573),(612,574),(613,575),(614,577),(615,578),(616,579),(617,580),(618,581),(619,582),(620,583),(621,584),(622,585),(623,586),(624,587),(625,589),(626,590),(628,591),(629,594),(630,595),(631,596),(632,597),(634,598),(635,600),(636,601),(637,602),(638,603),(639,604),(640,605),(641,607),(642,608),(643,610),(644,611),(645,612),(646,613),(647,614),(648,615),(649,617),(650,618),(651,620),(652,621),(653,622),(654,623),(655,624),(656,625),(657,626),(658,627),(660,628),(661,629),(662,631),(663,632),(664,634),(665,635),(666,636),(667,637),(668,638),(669,639),(671,643),(675,644),(678,645),(680,646),(682,647),(686,648),(688,649),(689,650),(690,651),(694,652),(697,653),(699,654),(701,656),(702,658),(703,662),(705,665),(707,666),(709,667),(711,668),(713,669),(715,672),(717,673),(719,674),(721,675),(723,676),(725,677),(727,680),(729,681),(730,682),(731,683),(733,684),(734,686),(735,687),(736,688),(737,690),(738,691),(739,692),(740,694),(741,695),(742,696),(743,698),(744,699),(746,700),(747,702),(748,703),(749,704),(750,705),(752,706),(753,708),(755,709),(756,711),(757,714),(758,717),(759,718),(760,719),(761,720),(762,721),(763,722),(764,723),(765,724),(766,725),(767,726),(769,727),(771,730),(772,731),(773,732),(775,733),(776,736),(777,737),(778,738),(779,739),(780,740),(783,741),(784,742),(785,744),(786,745),(787,746),(788,747),(789,749),(790,750),(791,751),(792,752),(793,753),(794,757),(795,758),(796,759),(797,760),(798,761),(799,762),(801,764),(802,765),(803,767),(805,768),(806,769),(807,770),(808,771),(809,772),(810,776),(811,777),(812,778),(813,779),(814,780),(815,781),(816,782),(817,783),(819,785),(820,786),(821,788),(822,789),(823,791),(825,792),(826,793),(827,797),(828,798),(829,799),(830,800),(831,801),(832,802),(833,804),(834,805),(835,806),(836,808),(839,809),(842,810),(845,811),(848,812),(851,813),(854,814),(857,815),(860,816),(863,817),(866,818),(869,819),(872,820),(875,821),(878,822),(881,823),(884,824),(887,825),(890,826),(891,827),(892,828),(893,829),(894,830),(895,831),(896,832),(897,834),(898,835),(899,839),(900,840),(902,841),(906,842),(910,843),(914,844),(918,845),(922,846),(926,847),(930,848),(934,849),(938,850),(942,851),(946,852),(950,853),(954,854),(958,855),(962,857),(963,858),(965,861),(967,862),(968,863),(969,864),(970,865),(971,866),(972,867),(973,868),(974,869),(975,871),(977,876),(979,877),(981,878),(983,879),(985,880),(987,883),(989,884),(991,885),(993,886),(995,889),(997,890),(998,891),(999,892),(1000,893),(1001,894),(1003,895),(1005,896),(1007,897),(1009,898),(1011,899),(1012,901),(1013,902),(1014,903),(1015,904),(1016,906),(1018,907),(1020,908),(1022,909),(1024,912),(1026,913),(1027,914),(1028,915),(1029,916),(1030,917),(1031,918),(1033,922),(1035,923),(1039,924),(1043,925),(1047,926),(1051,927),(1054,928),(1056,931),(1058,932),(1060,933),(1062,934),(1064,935),(1066,936),(1069,937),(1071,941),(1073,942),(1074,943),(1075,944),(1077,945),(1078,947),(1080,950),(1082,951),(1083,952),(1084,953),(1086,954),(1087,956),(1089,959),(1091,960),(1092,961),(1093,962),(1094,963),(1095,964),(1096,965),(1098,968),(1100,969),(1101,970),(1102,971),(1104,972),(1105,974),(1107,977),(1109,978),(1110,979),(1112,980),(1114,983),(1116,984),(1117,985),(1119,986),(1120,987),(1122,988),(1123,989),(1125,990),(1127,993),(1129,994),(1130,995),(1132,996),(1133,997),(1135,998),(1137,1001),(1139,1002),(1140,1003),(1141,1004),(1142,1005),(1143,1006),(1144,1007),(1145,1008),(1146,1009),(1147,1010),(1150,1011),(1151,1012),(1152,1013),(1154,1014),(1155,1016),(1156,1017),(1157,1018),(1159,1019),(1161,1020),(1162,1022),(1163,1023),(1164,1024),(1165,1025),(1166,1026),(1169,1027),(1170,1029),(1172,1030),(1173,1031),(1174,1033),(1180,1034),(1186,1035),(1187,1036),(1191,1038),(1192,1039),(1194,1040),(1197,1042),(1198,1043),(1199,1044),(1202,1046),(1203,1047),(1205,1048),(1206,1049),(1207,1050),(1209,1051),(1210,1052),(1211,1053),(1212,1054),(1213,1056),(1214,1057),(1215,1058),(1217,1059),(1218,1060),(1219,1061),(1220,1062),(1221,1065),(1222,1066),(1223,1069),(1224,1070),(1225,1072),(1226,1073),(1227,1074),(1228,1075),(1229,1077),(1230,1078),(1231,1086),(1232,1088),(1233,1089),(1234,1090),(1235,1092),(1236,1093),(1238,1097),(1240,1098),(1241,1099),(1242,1100),(1243,1101),(1244,1102),(1245,1104),(1246,1106),(1247,1107),(1248,1108),(1250,1111),(1252,1112),(1254,1113),(1256,1114),(1258,1115),(1260,1116),(1262,1117),(1264,1118),(1265,1119),(1266,1120),(1268,1121),(1269,1123),(1271,1126),(1273,1127),(1274,1128),(1276,1129),(1277,1130),(1279,1131),(1280,1132),(1282,1133),(1284,1136),(1286,1137),(1288,1138),(1290,1139),(1292,1140),(1294,1141),(1296,1142),(1298,1143),(1300,1144),(1302,1145),(1304,1146),(1306,1147),(1308,1148),(1310,1149),(1312,1150),(1314,1151),(1316,1152),(1318,1157),(1320,1158),(1321,1159),(1322,1160),(1325,1161),(1326,1162),(1327,1163),(1328,1164),(1329,1165),(1330,1166),(1331,1167),(1332,1169),(1333,1170),(1334,1171),(1335,1172),(1336,1173),(1337,1174),(1338,1175),(1339,1176),(1340,1177),(1341,1179),(1342,1180),(1343,1181),(1344,1182),(1345,1183),(1346,1184),(1347,1185),(1348,1186),(1349,1187),(1350,1188),(1351,1189),(1352,1190),(1353,1191),(1354,1192),(1355,1193),(1356,1194),(1357,1195),(1358,1196),(1359,1197),(1360,1198),(1361,1199),(1362,1200),(1363,1201),(1364,1202),(1365,1203),(1366,1204),(1367,1206),(1368,1207),(1369,1208),(1370,1209),(1371,1211),(1372,1212),(1373,1213),(1374,1216),(1375,1217),(1376,1218),(1377,1219),(1378,1220),(1379,1221),(1380,1222),(1381,1223),(1382,1224),(1385,1225),(1386,1228),(1387,1229),(1388,1230),(1389,1231),(1391,1232),(1392,1233),(1393,1234),(1394,1235),(1395,1236),(1396,1237),(1397,1238),(1398,1239),(1399,1240),(1400,1241),(1401,1242),(1402,1243),(1403,1245),(1404,1246),(1405,1247),(1406,1248),(1408,1250),(1409,1252),(1410,1253),(1411,1254),(1412,1255),(1415,1256),(1416,1257),(1417,1259),(1418,1260),(1421,1261),(1422,1263),(1423,1264),(1424,1265),(1425,1266),(1426,1267),(1427,1268),(1428,1269),(1429,1273),(1430,1274),(1431,1275),(1432,1276),(1433,1277),(1434,1278),(1435,1279),(1436,1280),(1437,1281),(1438,1282),(1441,1283),(1443,1284),(1445,1286),(1447,1287),(1448,1288),(1449,1289),(1450,1290),(1453,1291),(1454,1292),(1457,1293),(1458,1295),(1459,1296),(1460,1297),(1461,1298),(1462,1299),(1463,1303),(1464,1304),(1465,1305),(1466,1306),(1467,1307),(1468,1308),(1469,1309),(1470,1310),(1471,1311),(1472,1312),(1473,1313),(1474,1315),(1475,1316),(1476,1317),(1477,1318),(1478,1319),(1479,1320),(1480,1321),(1482,1322),(1483,1323),(1485,1324),(1488,1325),(1490,1326),(1491,1327),(1492,1328),(1493,1329),(1494,1330),(1495,1331),(1496,1333),(1497,1334),(1498,1335),(1499,1336),(1500,1337),(1501,1338),(1502,1339),(1503,1341),(1504,1342),(1505,1343),(1506,1344),(1507,1348),(1508,1349),(1509,1350),(1510,1351),(1514,1353),(1515,1355),(1516,1356),(1517,1357),(1518,1358),(1519,1359),(1520,1360),(1521,1361),(1523,1362),(1526,1363),(1527,1364),(1528,1367),(1529,1368),(1530,1369),(1531,1370),(1532,1371),(1533,1372),(1535,1375),(1537,1376),(1538,1377),(1539,1378),(1540,1379),(1541,1380),(1542,1381),(1543,1382),(1544,1383),(1547,1384),(1550,1385),(1552,1387),(1553,1388),(1554,1389),(1555,1390),(1556,1391),(1557,1392),(1558,1394),(1559,1395),(1560,1396),(1561,1397),(1562,1398),(1563,1399),(1564,1400),(1565,1401),(1566,1403),(1567,1404),(1568,1405),(1569,1406),(1570,1407),(1571,1408),(1572,1409),(1573,1410),(1574,1411),(1579,1412),(1580,1413),(1581,1414),(1582,1415),(1583,1416),(1584,1417),(1585,1418),(1586,1419),(1588,1420),(1589,1421),(1591,1423),(1592,1425),(1593,1426),(1594,1427),(1595,1428),(1596,1429),(1597,1431),(1598,1432),(1604,1433),(1606,1434),(1607,1435),(1613,1436),(1615,1437),(1616,1438),(1621,1439),(1623,1440),(1624,1441),(1631,1442),(1633,1443),(1634,1444),(1638,1445),(1640,1446),(1641,1447),(1645,1448),(1648,1450),(1649,1451),(1651,1453),(1652,1454),(1653,1455),(1654,1457),(1655,1458),(1656,1459),(1657,1460),(1658,1462),(1659,1463),(1660,1464),(1661,1465),(1662,1466),(1663,1467),(1664,1468),(1665,1469),(1666,1470),(1667,1471),(1668,1472),(1669,1473),(1670,1474),(1672,1475),(1673,1476),(1674,1477),(1675,1478),(1676,1479),(1678,1480),(1679,1481),(1680,1482),(1681,1484),(1682,1485),(1683,1486),(1684,1487),(1685,1488),(1686,1489),(1687,1490),(1688,1492),(1689,1493),(1690,1494),(1691,1495),(1692,1496),(1693,1497),(1694,1499),(1695,1500),(1696,1501),(1697,1503),(1698,1504),(1699,1505),(1700,1506),(1701,1507),(1702,1508),(1703,1509),(1709,1511),(1713,1513),(1714,1514),(1715,1515),(1716,1516),(1717,1517),(1718,1519),(1719,1520),(1720,1521),(1721,1523),(1722,1524),(1723,1525),(1724,1526),(1725,1527),(1726,1528),(1727,1529),(1728,1530),(1730,1531),(1731,1532),(1732,1533),(1733,1534),(1734,1535),(1735,1537),(1736,1538),(1737,1539),(1738,1540),(1739,1541),(1740,1542),(1741,1543),(1747,1545),(1751,1547),(1752,1548),(1753,1549),(1754,1550),(1755,1551),(1756,1553),(1757,1554),(1758,1555),(1759,1556),(1760,1557),(1761,1558),(1762,1559),(1763,1560),(1764,1561),(1765,1562),(1766,1563),(1767,1564),(1768,1565),(1769,1567),(1770,1568),(1771,1569),(1772,1570),(1773,1571),(1774,1572),(1775,1573),(1776,1574),(1777,1575),(1778,1576),(1779,1577),(1780,1578),(1781,1579),(1784,1580),(1785,1581),(1789,1582),(1790,1583),(1792,1585),(1793,1586),(1794,1587),(1795,1588),(1796,1589),(1799,1590),(1800,1591),(1801,1593),(1802,1594),(1803,1595),(1804,1596),(1805,1597),(1806,1599),(1808,1602),(1810,1603),(1811,1604),(1812,1605),(1813,1606),(1814,1607),(1815,1608),(1816,1609),(1817,1610),(1818,1611),(1819,1612),(1820,1613),(1821,1614),(1822,1615),(1826,1616),(1827,1617),(1828,1618),(1829,1619),(1830,1620),(1831,1621),(1832,1622),(1833,1623),(1839,1624),(1840,1625),(1842,1626),(1848,1627),(1849,1628),(1851,1630),(1852,1631),(1858,1632),(1859,1633),(1861,1634),(1867,1635),(1868,1636),(1869,1638),(1870,1639),(1871,1640),(1872,1641),(1873,1642),(1874,1644),(1875,1645),(1876,1646),(1877,1647),(1879,1650),(1881,1651),(1882,1652),(1883,1653),(1884,1654),(1885,1655),(1886,1656),(1887,1657),(1888,1658),(1889,1659),(1890,1660),(1891,1661),(1892,1662),(1893,1663),(1894,1664),(1895,1665),(1897,1666),(1903,1667),(1904,1668),(1905,1669),(1906,1670),(1907,1671),(1908,1672),(1910,1674),(1911,1675),(1915,1676),(1916,1677),(1917,1678),(1920,1679),(1921,1680),(1922,1681),(1923,1682),(1924,1683),(1925,1684),(1926,1685),(1927,1688),(1928,1689),(1929,1690),(1930,1691),(1932,1694),(1934,1695),(1935,1696),(1936,1697),(1937,1698),(1938,1699),(1939,1700),(1940,1701),(1941,1702),(1942,1703),(1943,1704),(1944,1705),(1947,1707),(1948,1709),(1949,1710),(1952,1711),(1953,1712),(1954,1713),(1955,1714),(1956,1715),(1957,1716),(1958,1717),(1959,1719),(1960,1720),(1961,1721),(1962,1722),(1964,1725),(1966,1726),(1967,1727),(1968,1728),(1969,1729),(1970,1730),(1971,1731),(1972,1732),(1973,1733),(1974,1734),(1975,1735),(1976,1736),(1977,1737),(1978,1738),(1979,1740),(1980,1741),(1981,1742),(1982,1743),(1984,1744),(1986,1745),(1989,1746),(1990,1747),(1991,1748),(1992,1749),(1993,1750),(1994,1751),(1995,1752),(1996,1753),(1997,1755),(1998,1756),(1999,1757),(2000,1758),(2002,1761),(2004,1762),(2005,1763),(2006,1764),(2007,1765),(2008,1766),(2009,1767),(2010,1768),(2011,1769),(2012,1770),(2013,1771),(2014,1772),(2015,1773),(2016,1774),(2017,1776),(2018,1777),(2019,1778),(2020,1779),(2023,1780),(2024,1781),(2025,1782),(2026,1783),(2027,1784),(2028,1785),(2029,1786),(2030,1787),(2031,1789),(2032,1790),(2033,1791),(2034,1792),(2036,1795),(2038,1796),(2039,1797),(2040,1798),(2041,1799),(2042,1800),(2043,1801),(2044,1802),(2045,1803),(2046,1804),(2047,1805),(2048,1806),(2049,1807),(2055,1808),(2056,1809),(2057,1810),(2063,1811),(2064,1812),(2065,1813),(2066,1814),(2067,1815),(2068,1816),(2069,1817),(2070,1819),(2071,1820),(2072,1821),(2073,1822),(2075,1825),(2077,1826),(2078,1827),(2079,1828),(2080,1829),(2081,1830),(2082,1831),(2083,1832),(2084,1833),(2085,1834),(2086,1835),(2087,1836),(2088,1837),(2094,1838),(2095,1839),(2096,1840),(2102,1841),(2103,1842),(2104,1843),(2105,1844),(2106,1845),(2107,1846),(2108,1847),(2109,1849),(2110,1850),(2111,1851),(2112,1852),(2114,1855),(2116,1856),(2117,1857),(2118,1858),(2119,1859),(2120,1860),(2121,1861),(2122,1862),(2123,1863),(2124,1864),(2125,1865),(2126,1866),(2127,1867),(2133,1868),(2134,1869),(2135,1870),(2141,1871),(2142,1872),(2143,1873),(2144,1874),(2145,1875),(2146,1876),(2147,1877),(2148,1879),(2149,1880),(2150,1881),(2151,1882),(2153,1885),(2155,1886),(2156,1887),(2157,1888),(2158,1889),(2159,1890),(2160,1891),(2161,1892),(2162,1893),(2163,1894),(2164,1895),(2165,1896),(2166,1897),(2167,1898),(2168,1899),(2169,1900),(2170,1901),(2172,1902),(2173,1903),(2174,1904),(2175,1905),(2176,1906),(2177,1908),(2178,1909),(2179,1910),(2180,1911),(2182,1914),(2184,1915),(2185,1916),(2186,1917),(2187,1918),(2188,1919),(2189,1920),(2190,1921),(2191,1922),(2192,1923),(2193,1924),(2194,1925),(2195,1926),(2196,1927),(2197,1928),(2198,1929),(2199,1930),(2201,1931),(2202,1932),(2203,1933),(2204,1934),(2205,1935),(2206,1937),(2207,1938),(2208,1939),(2209,1940),(2211,1943),(2213,1944),(2214,1945),(2215,1946),(2216,1947),(2217,1948),(2218,1949),(2219,1950),(2220,1951),(2221,1952),(2222,1953),(2223,1954),(2224,1955),(2225,1956),(2226,1957),(2227,1958),(2228,1959),(2229,1960),(2230,1961),(2231,1962),(2232,1963),(2233,1964),(2234,1965),(2235,1966),(2236,1967),(2237,1968),(2238,1969),(2239,1971),(2240,1972),(2241,1973),(2242,1974),(2244,1977),(2246,1978),(2247,1979),(2248,1980),(2249,1981),(2250,1982),(2251,1983),(2252,1984),(2253,1985),(2254,1986),(2255,1987),(2256,1988),(2257,1989),(2258,1990),(2259,1991),(2260,1992),(2261,1993),(2262,1994),(2263,1995),(2264,1996),(2265,1997),(2266,1998),(2267,1999),(2268,2001),(2269,2002),(2270,2003),(2271,2004),(2272,2005),(2273,2007),(2274,2008),(2275,2009),(2276,2010),(2277,2011),(2278,2012),(2279,2015),(2280,2016),(2281,2017),(2282,2018),(2283,2019),(2284,2020),(2285,2021),(2286,2022),(2287,2023),(2288,2024),(2289,2025),(2290,2026),(2291,2027),(2292,2028),(2293,2029),(2299,2030),(2300,2031),(2301,2032),(2306,2033),(2307,2034),(2312,2035),(2313,2036),(2318,2037),(2319,2038),(2326,2040),(2332,2042),(2334,2044),(2335,2045),(2336,2046),(2337,2047),(2338,2048),(2339,2049),(2340,2050),(2341,2051),(2343,2052),(2344,2053),(2345,2054),(2346,2055),(2351,2057),(2352,2059),(2353,2060),(2358,2061),(2359,2062),(2364,2063),(2365,2064),(2370,2065),(2371,2066),(2378,2068),(2384,2070),(2385,2072),(2386,2073),(2387,2074),(2388,2075),(2389,2076),(2390,2080),(2391,2081),(2392,2082),(2393,2083),(2394,2084),(2395,2085),(2397,2086),(2399,2087),(2400,2089),(2402,2090),(2403,2091),(2404,2092),(2405,2093),(2406,2094),(2407,2095),(2408,2096),(2409,2097),(2410,2098),(2411,2099),(2412,2100),(2414,2101),(2415,2102),(2417,2103),(2418,2104),(2419,2105),(2420,2106),(2421,2107),(2422,2112),(2423,2113),(2424,2114),(2425,2115),(2426,2116),(2427,2118),(2429,2121),(2431,2122),(2433,2126),(2435,2127),(2436,2128),(2437,2129),(2438,2130),(2439,2131),(2440,2132),(2441,2133),(2442,2134),(2443,2135),(2444,2136),(2445,2137),(2449,2138),(2450,2140),(2451,2141),(2452,2142),(2453,2143),(2454,2144),(2455,2146),(2456,2147),(2457,2148),(2458,2149),(2459,2150),(2460,2151),(2461,2154),(2462,2155),(2463,2156),(2464,2157),(2465,2158),(2466,2159),(2468,2160),(2471,2161),(2472,2162),(2473,2167),(2474,2168),(2475,2169),(2476,2170),(2477,2171),(2478,2172),(2479,2173),(2480,2174),(2482,2175),(2483,2176),(2484,2177),(2485,2178),(2490,2179),(2491,2180),(2495,2182),(2497,2185),(2500,2186),(2503,2187),(2506,2188),(2515,2189),(2522,2190),(2523,2194),(2524,2195),(2525,2196),(2526,2197),(2527,2198),(2528,2199),(2530,2200),(2532,2201),(2533,2203),(2535,2204),(2536,2205),(2537,2206),(2538,2207),(2539,2208),(2540,2209),(2541,2210),(2542,2211),(2543,2212),(2544,2213),(2545,2214),(2546,2215),(2547,2216),(2548,2221),(2549,2222),(2550,2223),(2551,2224),(2552,2225),(2553,2228),(2554,2229),(2556,2233),(2558,2234),(2559,2235),(2560,2236),(2561,2237),(2562,2238),(2567,2239),(2569,2240),(2570,2241),(2571,2242),(2572,2243),(2573,2244),(2574,2245),(2576,2246),(2577,2247),(2578,2248),(2579,2249),(2580,2251),(2581,2252),(2582,2253),(2583,2254),(2584,2255),(2585,2256),(2586,2257),(2587,2258),(2588,2259),(2589,2260),(2590,2261),(2591,2262),(2592,2263),(2593,2264),(2594,2265),(2595,2266),(2596,2267),(2597,2268),(2598,2269),(2599,2270),(2600,2271),(2601,2272),(2606,2273),(2607,2274),(2608,2275),(2609,2276),(2610,2277),(2612,2279),(2613,2280),(2614,2281),(2615,2282),(2616,2283),(2617,2284),(2618,2286),(2619,2287),(2620,2288),(2621,2289),(2622,2290),(2623,2291),(2624,2292),(2625,2293),(2626,2294),(2627,2295),(2628,2296),(2629,2297),(2630,2298),(2631,2299),(2632,2300),(2633,2301),(2635,2303),(2636,2304),(2637,2305),(2639,2308),(2640,2309),(2641,2311),(2642,2312),(2645,2313),(2646,2315),(2648,2318),(2650,2319),(2651,2320),(2652,2321),(2653,2322),(2654,2323),(2657,2324),(2660,2325),(2661,2326),(2662,2328),(2663,2329),(2664,2330),(2665,2331),(2666,2333),(2667,2334),(2669,2337),(2671,2338),(2672,2339),(2673,2340),(2674,2341),(2675,2342),(2676,2343),(2677,2344),(2679,2346),(2681,2350),(2683,2351),(2684,2352),(2687,2353),(2690,2354),(2691,2356),(2692,2357),(2693,2358),(2694,2359),(2695,2360),(2696,2361),(2697,2362),(2698,2363),(2699,2364),(2700,2365),(2702,2366),(2703,2367),(2704,2368),(2705,2369),(2706,2370),(2707,2371),(2708,2372),(2709,2373),(2710,2374),(2711,2375),(2712,2376),(2713,2377),(2714,2378),(2715,2379),(2716,2380),(2717,2381),(2718,2382),(2720,2383),(2721,2384),(2722,2385),(2723,2386),(2725,2388),(2726,2389),(2728,2390),(2729,2391),(2730,2392),(2731,2393),(2732,2396),(2733,2399),(2734,2400),(2735,2401),(2736,2402),(2737,2403),(2738,2404),(2739,2405),(2740,2406),(2741,2407),(2742,2408),(2744,2409),(2745,2410),(2746,2411),(2747,2412),(2748,2413),(2749,2416),(2750,2417),(2751,2418),(2752,2419),(2753,2420),(2754,2421),(2755,2422),(2756,2423),(2757,2424),(2758,2425),(2759,2426),(2760,2427),(2761,2428),(2763,2430),(2764,2433),(2765,2434),(2766,2435),(2767,2436),(2768,2437),(2769,2438),(2770,2440),(2771,2443),(2772,2444),(2773,2445),(2774,2446),(2775,2447),(2776,2448),(2777,2450),(2778,2452),(2779,2455),(2780,2456),(2781,2457),(2782,2458),(2783,2459),(2784,2460),(2785,2461),(2786,2462),(2787,2463),(2788,2464),(2789,2465),(2791,2466),(2793,2467),(2794,2469),(2795,2471),(2796,2472),(2797,2473),(2798,2474),(2799,2475),(2801,2476),(2802,2477),(2804,2478),(2805,2479),(2806,2480),(2808,2481),(2809,2482),(2810,2483),(2812,2484),(2813,2485),(2814,2486),(2816,2487),(2817,2489),(2818,2490),(2819,2491),(2820,2492),(2821,2493),(2822,2494),(2823,2495),(2824,2496),(2829,2497),(2831,2498),(2832,2499),(2833,2500),(2834,2501),(2835,2502),(2836,2503),(2841,2504),(2843,2505),(2844,2506),(2845,2507),(2846,2508),(2847,2509),(2848,2510),(2849,2511),(2852,2512),(2854,2514),(2855,2515),(2857,2517),(2858,2518),(2859,2519),(2860,2520),(2861,2521),(2862,2522),(2865,2523),(2868,2525),(2870,2527),(2871,2528),(2872,2529),(2873,2531),(2874,2532),(2875,2533),(2876,2536),(2877,2537),(2878,2538),(2879,2539),(2880,2540),(2881,2541),(2882,2542),(2885,2544),(2886,2545),(2887,2546),(2888,2547),(2889,2548),(2890,2550),(2891,2551),(2892,2554),(2893,2555),(2894,2556),(2895,2557),(2896,2558),(2897,2559),(2899,2560),(2900,2563),(2901,2564),(2902,2565),(2903,2566),(2904,2567),(2905,2568),(2907,2569),(2908,2572),(2909,2573),(2910,2574),(2911,2575),(2912,2576),(2913,2577),(2915,2581),(2917,2582),(2918,2583),(2919,2584),(2920,2585),(2921,2586),(2922,2587),(2923,2588),(2925,2589),(2926,2591),(2927,2592),(2928,2593),(2929,2594),(2930,2595),(2932,2597),(2933,2599),(2934,2601),(2935,2603),(2938,2606),(2940,2607),(2941,2608),(2942,2609),(2945,2610),(2946,2611),(2947,2612),(2948,2613),(2949,2614),(2950,2615),(2951,2617),(2952,2618),(2953,2619),(2958,2620),(2960,2621),(2961,2622),(2962,2624),(2963,2625),(2964,2626),(2965,2627),(2966,2628),(2967,2629),(2968,2630),(2969,2631),(2970,2632),(2971,2633),(2972,2634),(2974,2635),(2975,2636),(2980,2637),(2981,2638),(2982,2639),(2983,2640),(2984,2641),(2985,2642),(2986,2643),(2987,2645),(2990,2646),(2991,2649),(2992,2652),(2993,2653),(2994,2654),(2995,2655),(2996,2656),(2997,2657),(2998,2658),(2999,2659),(3000,2661),(3001,2662),(3002,2663),(3003,2664),(3004,2667),(3006,2668),(3007,2669),(3010,2670),(3012,2671),(3013,2672),(3014,2673),(3015,2674),(3016,2675),(3017,2676),(3018,2677),(3019,2678),(3021,2679),(3022,2680),(3023,2681),(3024,2682),(3025,2684),(3027,2685),(3028,2686),(3029,2687),(3030,2688),(3031,2689),(3033,2690),(3034,2691),(3036,2692),(3037,2693),(3038,2694),(3039,2695),(3040,2696),(3041,2697),(3042,2698),(3043,2699),(3044,2700),(3045,2701),(3046,2702),(3047,2703),(3048,2704),(3050,2706),(3051,2709),(3052,2710),(3053,2711),(3054,2712),(3055,2713),(3056,2714),(3057,2715),(3058,2716),(3060,2717),(3061,2718),(3062,2719),(3064,2720),(3065,2722),(3066,2723),(3068,2726),(3069,2727),(3070,2728),(3071,2729),(3073,2730),(3074,2731),(3075,2732),(3076,2733),(3077,2735),(3078,2736),(3079,2737),(3080,2738),(3081,2739),(3085,2740),(3086,2741),(3087,2743),(3088,2744),(3089,2745),(3090,2746),(3091,2747),(3092,2748),(3093,2749),(3094,2750),(3095,2751),(3096,2752),(3097,2753),(3098,2754),(3099,2755),(3100,2756),(3101,2757),(3104,2759),(3107,2766),(3109,2767),(3110,2768),(3111,2769),(3112,2770),(3113,2771),(3114,2772),(3115,2773),(3116,2774),(3117,2775),(3118,2776),(3119,2777),(3120,2778),(3121,2779),(3122,2781),(3123,2783),(3124,2784),(3125,2785),(3126,2786),(3127,2787),(3128,2788),(3129,2789),(3130,2790),(3131,2791),(3132,2792),(3133,2793),(3134,2794),(3135,2795),(3136,2796),(3137,2797),(3138,2799),(3139,2800),(3140,2801),(3141,2802),(3142,2804),(3143,2805),(3144,2806),(3145,2807),(3146,2808),(3147,2809),(3148,2810),(3149,2811),(3150,2812),(3151,2813),(3152,2814),(3153,2815),(3154,2816),(3155,2818),(3156,2819),(3157,2820),(3158,2821),(3159,2822),(3160,2823),(3161,2824),(3162,2825),(3163,2826),(3164,2828),(3165,2829),(3166,2831),(3167,2832),(3168,2834),(3169,2835),(3170,2836),(3171,2837),(3172,2838),(3173,2840),(3174,2841),(3175,2842),(3176,2843),(3177,2844),(3178,2846),(3179,2847),(3180,2848),(3181,2850),(3182,2851),(3183,2852),(3184,2853),(3185,2855),(3186,2856),(3187,2858),(3188,2859),(3189,2860),(3190,2861),(3191,2863),(3192,2864),(3193,2865),(3194,2866),(3195,2867),(3196,2868),(3197,2870),(3198,2871),(3199,2873),(3200,2874),(3201,2875),(3202,2876),(3203,2877),(3204,2878),(3205,2879),(3206,2880),(3207,2881),(3208,2882),(3209,2883),(3210,2884),(3211,2885),(3212,2886),(3213,2887),(3214,2888),(3215,2889),(3216,2890),(3217,2891),(3218,2892),(3219,2894),(3220,2895),(3221,2896),(3222,2897),(3223,2898),(3224,2899),(3225,2900),(3226,2901),(3227,2902),(3228,2904),(3229,2905),(3230,2906),(3231,2907),(3232,2908),(3233,2909),(3234,2910),(3235,2911),(3236,2912),(3237,2913),(3238,2915),(3239,2916),(3240,2917),(3241,2918),(3242,2919),(3243,2920),(3244,2921),(3245,2922),(3246,2924),(3247,2925),(3248,2926),(3249,2927),(3250,2928),(3251,2929),(3252,2930),(3253,2931),(3254,2933),(3255,2934),(3256,2935),(3257,2936),(3258,2937),(3259,2938),(3260,2940),(3261,2941),(3262,2942),(3263,2943),(3264,2944),(3265,2945),(3266,2946),(3267,2947),(3268,2948),(3269,2949),(3270,2951),(3271,2952),(3272,2953),(3273,2954),(3274,2955),(3275,2956),(3276,2957),(3277,2958),(3278,2959),(3279,2960),(3280,2961),(3281,2963),(3282,2964),(3283,2965),(3284,2966),(3285,2967),(3286,2968),(3287,2969),(3288,2970),(3289,2971),(3290,2972),(3291,2974),(3292,2975),(3293,2976),(3294,2978),(3295,2979),(3296,2981),(3297,2982),(3298,2983),(3299,2985),(3300,2986),(3301,2987),(3302,2988),(3303,2989),(3304,2990),(3305,2991),(3306,2992),(3307,2993),(3308,2995),(3309,2996),(3310,2997),(3311,2998),(3312,2999),(3313,3000),(3314,3001),(3315,3002),(3316,3003),(3317,3004),(3318,3005),(3319,3006),(3320,3007),(3321,3008),(3322,3009),(3323,3010),(3324,3011),(3325,3012),(3326,3013),(3327,3014),(3328,3015),(3329,3016),(3330,3017),(3331,3018),(3332,3019),(3333,3020),(3334,3021),(3335,3022),(3336,3023),(3337,3024),(3338,3025),(3339,3026),(3340,3027),(3341,3028),(3342,3029),(3343,3030),(3344,3031),(3345,3032),(3346,3033),(3347,3034),(3348,3036),(3349,3037),(3350,3038),(3351,3039),(3352,3041),(3353,3042),(3354,3043),(3355,3044),(3356,3045),(3357,3046),(3358,3047),(3359,3048),(3360,3050),(3361,3051),(3362,3052),(3363,3053),(3364,3054),(3365,3056),(3366,3057),(3367,3058),(3368,3059),(3369,3060),(3370,3061),(3371,3062),(3372,3063),(3373,3064),(3374,3065),(3375,3066),(3376,3067),(3377,3068),(3378,3069),(3379,3070),(3380,3071),(3381,3072),(3382,3073),(3383,3074),(3384,3075),(3385,3076),(3386,3077),(3387,3078),(3388,3079),(3389,3080),(3390,3081),(3391,3082),(3392,3083),(3393,3084),(3394,3085),(3395,3086),(3396,3087),(3397,3088),(3398,3089),(3399,3090),(3400,3091),(3401,3092),(3402,3093),(3403,3094),(3404,3095),(3405,3096),(3406,3097),(3407,3098),(3408,3099),(3410,3102),(3412,3103),(3413,3104),(3414,3105),(3415,3106),(3416,3107),(3417,3108),(3418,3109),(3419,3110),(3420,3111),(3421,3112),(3422,3113),(3423,3114),(3424,3115),(3425,3116),(3426,3117),(3427,3118),(3428,3119),(3429,3120),(3432,3121),(3433,3122),(3434,3123),(3435,3124),(3439,3127),(3440,3129),(3441,3131),(3442,3132),(3443,3133),(3444,3134),(3445,3135),(3446,3136),(3447,3137),(3448,3138),(3449,3139),(3450,3140),(3451,3141),(3452,3142),(3453,3143),(3454,3144),(3455,3145),(3456,3146),(3457,3147),(3458,3148),(3459,3149),(3460,3150),(3461,3151),(3462,3152),(3463,3153),(3464,3154),(3465,3155),(3466,3156),(3467,3157),(3468,3158),(3469,3159),(3470,3160),(3471,3161),(3472,3162),(3473,3163),(3474,3165),(3475,3166),(3476,3167),(3477,3168),(3478,3169),(3479,3171),(3480,3175),(3481,3176),(3482,3177),(3483,3178),(3485,3179),(3486,3180),(3487,3181),(3488,3182),(3490,3183),(3491,3184),(3492,3185),(3493,3186),(3495,3187),(3499,3189),(3502,3190),(3505,3191),(3507,3195),(3508,3196),(3512,3197),(3516,3198),(3520,3199),(3521,3201),(3522,3202),(3526,3203),(3530,3204),(3534,3205),(3538,3206),(3542,3207),(3543,3209),(3544,3210),(3548,3211),(3549,3213),(3550,3214),(3551,3215),(3552,3216),(3553,3217),(3554,3218),(3555,3220),(3556,3221),(3557,3222),(3559,3223),(3560,3225),(3562,3227),(3563,3228),(3564,3229),(3566,3230),(3567,3233),(3568,3234),(3569,3235),(3570,3236),(3571,3239),(3572,3240),(3574,3242),(3575,3243),(3576,3244),(3577,3246),(3578,3247),(3579,3248),(3580,3249),(3581,3250),(3582,3251),(3583,3253),(3584,3254),(3585,3256),(3586,3257),(3587,3258),(3588,3259),(3589,3260),(3591,3261),(3592,3262),(3593,3264),(3594,3266),(3595,3267),(3596,3268),(3597,3271),(3601,3272),(3606,3273),(3610,3274),(3613,3275),(3617,3276),(3622,3277),(3624,3278),(3626,3279)]
+_LMAP = [(63,125),(65,126),(66,127),(67,128),(69,129),(71,130),(72,132),(74,135),(76,136),(78,137),(80,138),(82,139),(84,140),(86,141),(88,142),(90,143),(92,144),(94,145),(96,146),(98,147),(100,148),(102,149),(104,150),(106,151),(108,152),(110,153),(112,156),(114,157),(115,158),(117,161),(119,162),(120,163),(122,166),(124,167),(125,168),(126,169),(127,170),(128,171),(130,175),(132,176),(133,177),(134,178),(135,179),(136,180),(138,184),(140,185),(141,186),(142,187),(143,189),(145,190),(147,193),(149,194),(150,195),(153,198),(155,199),(156,200),(158,201),(160,202),(163,205),(165,206),(166,207),(168,208),(170,209),(172,210),(174,211),(177,214),(179,215),(180,216),(181,217),(182,218),(184,222),(186,223),(187,224),(188,225),(189,226),(191,230),(193,231),(195,232),(197,233),(199,234),(201,235),(203,236),(205,237),(207,238),(209,239),(211,240),(213,241),(215,242),(217,243),(219,244),(221,245),(223,246),(225,247),(227,248),(229,249),(231,250),(233,251),(235,252),(237,258),(239,259),(240,260),(241,261),(243,262),(244,264),(246,267),(248,268),(249,269),(251,272),(253,273),(254,274),(255,275),(256,276),(258,280),(260,281),(261,282),(262,283),(263,284),(265,288),(267,289),(268,290),(270,293),(272,294),(274,295),(276,296),(278,297),(282,298),(284,299),(286,300),(288,301),(290,302),(292,303),(294,304),(296,305),(298,306),(300,307),(302,308),(304,309),(306,310),(308,311),(310,312),(312,313),(314,314),(316,315),(318,316),(321,317),(323,320),(325,321),(327,322),(328,323),(329,324),(330,325),(331,326),(333,329),(335,330),(336,331),(337,332),(339,333),(340,335),(341,336),(342,337),(343,338),(344,339),(346,342),(348,343),(349,344),(350,345),(351,346),(352,347),(353,350),(354,351),(355,352),(356,354),(358,357),(360,358),(361,359),(362,360),(363,361),(364,362),(365,365),(367,366),(369,369),(371,370),(372,371),(373,372),(374,373),(376,377),(378,378),(379,379),(380,380),(381,381),(382,382),(385,383),(388,384),(391,385),(396,386),(399,387),(403,388),(404,389),(405,391),(407,395),(409,396),(411,397),(413,398),(415,399),(417,402),(419,403),(421,404),(423,407),(425,408),(427,409),(429,410),(431,411),(433,414),(435,415),(437,416),(439,417),(441,420),(443,421),(444,422),(445,423),(447,424),(449,425),(451,426),(453,427),(455,431),(457,432),(458,433),(459,434),(461,435),(462,437),(464,440),(466,441),(467,442),(469,443),(471,446),(473,447),(474,448),(475,449),(476,450),(477,451),(478,453),(479,454),(480,455),(481,456),(483,459),(485,460),(486,461),(489,464),(491,465),(494,468),(496,469),(498,470),(499,471),(500,472),(502,476),(504,477),(505,478),(506,479),(507,480),(508,481),(509,483),(510,484),(511,485),(513,488),(515,489),(516,490),(518,491),(519,492),(523,493),(524,494),(525,495),(526,496),(527,497),(528,498),(529,499),(531,502),(532,503),(533,504),(534,507),(535,509),(536,510),(537,511),(538,512),(539,513),(541,514),(542,516),(544,519),(546,520),(547,521),(548,522),(550,523),(551,524),(552,525),(554,526),(557,527),(560,528),(563,529),(566,530),(569,531),(572,532),(574,535),(576,536),(577,537),(578,538),(579,539),(580,540),(581,541),(582,542),(583,543),(584,544),(585,545),(586,546),(587,547),(588,548),(589,549),(590,550),(591,551),(592,552),(593,553),(594,554),(595,555),(596,556),(597,557),(598,559),(599,560),(601,561),(602,562),(603,563),(604,564),(605,565),(606,566),(607,567),(608,568),(609,570),(610,572),(611,573),(612,574),(613,575),(614,576),(615,578),(616,579),(617,580),(618,581),(619,582),(620,583),(621,584),(622,585),(623,586),(624,587),(625,588),(626,590),(627,591),(629,592),(630,595),(631,596),(632,597),(633,598),(635,599),(636,601),(637,602),(638,603),(639,604),(640,605),(641,606),(642,608),(643,609),(644,611),(645,612),(646,613),(647,614),(648,615),(649,616),(650,618),(651,619),(652,621),(653,622),(654,623),(655,624),(656,625),(657,626),(658,627),(659,628),(661,629),(662,630),(663,632),(664,633),(665,635),(666,636),(667,637),(668,638),(669,639),(670,640),(672,644),(676,645),(679,646),(681,647),(683,648),(687,649),(689,650),(690,651),(691,652),(695,653),(698,654),(700,655),(702,657),(703,659),(704,663),(706,666),(708,667),(710,668),(712,669),(714,670),(716,673),(718,674),(720,675),(722,676),(724,677),(726,678),(728,681),(730,682),(731,683),(732,684),(734,685),(735,687),(736,688),(737,689),(738,691),(739,692),(740,693),(741,695),(742,696),(743,697),(744,699),(745,700),(747,701),(748,703),(749,704),(750,705),(751,706),(753,707),(754,709),(756,710),(757,712),(758,715),(759,718),(760,719),(761,720),(762,721),(763,722),(764,723),(765,724),(766,725),(767,726),(768,727),(770,728),(772,731),(773,732),(774,733),(776,734),(777,737),(778,738),(779,739),(780,740),(781,741),(784,742),(785,743),(786,745),(787,746),(788,747),(789,748),(790,750),(791,751),(792,752),(793,753),(794,754),(795,758),(796,759),(797,760),(798,761),(799,762),(800,763),(802,765),(803,766),(804,768),(806,769),(807,770),(808,771),(809,772),(810,773),(811,777),(812,778),(813,779),(814,780),(815,781),(816,782),(817,783),(818,784),(820,786),(821,787),(822,789),(823,790),(824,792),(826,793),(827,794),(828,798),(829,799),(830,800),(831,801),(832,802),(833,803),(834,805),(835,806),(836,807),(837,809),(840,810),(843,811),(846,812),(849,813),(852,814),(855,815),(858,816),(861,817),(864,818),(867,819),(870,820),(873,821),(876,822),(879,823),(882,824),(885,825),(888,826),(891,827),(892,828),(893,829),(894,830),(895,831),(896,832),(897,833),(898,835),(899,836),(900,840),(901,841),(903,842),(907,843),(911,844),(915,845),(919,846),(923,847),(927,848),(928,849),(930,850),(934,851),(938,852),(942,853),(946,854),(950,855),(954,856),(958,857),(962,858),(966,859),(970,860),(974,862),(975,863),(977,866),(979,867),(980,868),(981,869),(982,870),(983,871),(984,872),(985,873),(986,874),(987,876),(989,881),(991,882),(993,883),(995,884),(997,885),(999,888),(1001,889),(1003,890),(1005,891),(1007,894),(1009,895),(1010,896),(1011,897),(1012,898),(1013,899),(1015,900),(1017,901),(1019,902),(1021,903),(1023,904),(1024,906),(1025,907),(1026,908),(1027,909),(1028,911),(1030,912),(1032,913),(1034,914),(1036,917),(1038,918),(1039,919),(1040,920),(1041,921),(1042,922),(1043,923),(1045,927),(1047,928),(1051,929),(1055,930),(1059,931),(1063,932),(1066,933),(1068,936),(1070,937),(1072,938),(1074,939),(1076,940),(1078,941),(1081,942),(1083,946),(1085,947),(1086,948),(1087,949),(1089,950),(1090,952),(1092,955),(1094,956),(1095,957),(1096,958),(1098,959),(1099,961),(1101,964),(1103,965),(1104,966),(1105,967),(1106,968),(1107,969),(1108,970),(1110,973),(1112,974),(1113,975),(1114,976),(1116,977),(1117,979),(1119,982),(1121,983),(1122,984),(1124,985),(1126,988),(1128,989),(1129,990),(1131,991),(1132,992),(1134,993),(1135,994),(1137,995),(1139,998),(1141,999),(1142,1000),(1144,1001),(1145,1002),(1147,1003),(1149,1006),(1151,1007),(1152,1008),(1153,1009),(1154,1010),(1155,1011),(1156,1012),(1157,1013),(1158,1014),(1159,1015),(1162,1016),(1163,1017),(1164,1018),(1166,1019),(1167,1021),(1168,1022),(1169,1023),(1171,1024),(1173,1025),(1174,1027),(1175,1028),(1176,1029),(1177,1030),(1178,1031),(1181,1032),(1182,1034),(1184,1035),(1185,1036),(1186,1038),(1192,1039),(1198,1040),(1199,1041),(1203,1043),(1204,1044),(1206,1045),(1209,1047),(1210,1048),(1211,1049),(1214,1051),(1215,1052),(1217,1053),(1218,1054),(1219,1055),(1221,1056),(1222,1057),(1223,1058),(1224,1059),(1225,1061),(1226,1062),(1227,1063),(1229,1064),(1230,1065),(1231,1066),(1232,1067),(1233,1070),(1234,1071),(1235,1074),(1236,1075),(1237,1077),(1238,1078),(1239,1079),(1240,1080),(1241,1082),(1242,1083),(1243,1091),(1244,1093),(1245,1094),(1246,1095),(1247,1097),(1248,1098),(1250,1102),(1252,1103),(1253,1104),(1254,1105),(1255,1106),(1256,1107),(1257,1109),(1258,1111),(1259,1112),(1260,1113),(1262,1116),(1264,1117),(1266,1118),(1268,1119),(1270,1120),(1272,1121),(1274,1122),(1276,1123),(1277,1124),(1278,1125),(1280,1126),(1281,1128),(1283,1131),(1285,1132),(1286,1133),(1288,1134),(1289,1135),(1291,1136),(1292,1137),(1294,1138),(1296,1141),(1298,1142),(1300,1143),(1302,1144),(1304,1145),(1306,1146),(1308,1147),(1310,1148),(1312,1149),(1314,1150),(1316,1151),(1318,1152),(1320,1153),(1322,1154),(1324,1155),(1326,1156),(1328,1157),(1330,1162),(1332,1163),(1333,1164),(1334,1165),(1337,1166),(1338,1167),(1339,1168),(1340,1169),(1341,1170),(1342,1171),(1343,1172),(1344,1174),(1345,1175),(1346,1176),(1347,1177),(1348,1178),(1349,1179),(1350,1180),(1351,1181),(1352,1182),(1353,1184),(1354,1185),(1355,1186),(1356,1187),(1357,1188),(1358,1189),(1359,1190),(1360,1191),(1361,1192),(1362,1193),(1363,1194),(1364,1195),(1365,1196),(1366,1197),(1367,1198),(1368,1199),(1369,1200),(1370,1201),(1371,1202),(1372,1203),(1373,1204),(1374,1205),(1375,1206),(1376,1207),(1377,1208),(1378,1209),(1379,1211),(1380,1212),(1381,1213),(1382,1214),(1383,1216),(1384,1217),(1385,1218),(1386,1221),(1387,1222),(1388,1223),(1389,1224),(1390,1225),(1391,1226),(1392,1227),(1393,1228),(1394,1229),(1397,1230),(1398,1233),(1399,1234),(1400,1235),(1401,1236),(1403,1237),(1404,1238),(1405,1239),(1406,1240),(1407,1241),(1408,1242),(1409,1243),(1410,1244),(1411,1245),(1412,1246),(1413,1247),(1414,1248),(1415,1250),(1416,1251),(1417,1252),(1418,1253),(1420,1255),(1421,1257),(1422,1258),(1423,1259),(1424,1260),(1427,1261),(1428,1262),(1429,1264),(1430,1265),(1433,1266),(1434,1268),(1435,1269),(1436,1270),(1437,1271),(1438,1272),(1439,1273),(1440,1274),(1441,1278),(1442,1279),(1443,1280),(1444,1281),(1445,1282),(1446,1283),(1447,1284),(1448,1285),(1449,1286),(1450,1287),(1451,1288),(1454,1289),(1456,1290),(1457,1291),(1458,1292),(1460,1293),(1461,1294),(1462,1295),(1464,1296),(1465,1297),(1468,1298),(1469,1299),(1472,1300),(1474,1302),(1476,1303),(1477,1304),(1478,1305),(1479,1306),(1482,1307),(1483,1308),(1486,1309),(1487,1311),(1488,1312),(1489,1313),(1490,1314),(1491,1315),(1492,1319),(1493,1320),(1494,1321),(1495,1322),(1496,1323),(1497,1324),(1498,1325),(1499,1326),(1500,1327),(1501,1328),(1502,1329),(1503,1331),(1504,1332),(1505,1333),(1506,1334),(1507,1335),(1508,1336),(1509,1337),(1511,1338),(1512,1339),(1514,1340),(1517,1341),(1519,1342),(1520,1343),(1521,1344),(1522,1345),(1523,1346),(1524,1347),(1525,1349),(1526,1350),(1527,1351),(1528,1352),(1529,1353),(1530,1354),(1531,1355),(1532,1357),(1533,1358),(1534,1359),(1535,1360),(1536,1364),(1537,1365),(1538,1366),(1539,1367),(1543,1369),(1544,1371),(1545,1372),(1546,1373),(1547,1374),(1548,1375),(1549,1376),(1550,1377),(1552,1378),(1555,1379),(1556,1380),(1557,1383),(1558,1384),(1559,1385),(1560,1386),(1561,1387),(1562,1388),(1564,1391),(1566,1392),(1567,1393),(1568,1394),(1569,1395),(1570,1396),(1571,1397),(1572,1398),(1573,1399),(1574,1400),(1575,1401),(1576,1402),(1577,1403),(1578,1404),(1579,1405),(1584,1406),(1585,1407),(1588,1408),(1590,1410),(1591,1411),(1592,1412),(1593,1413),(1594,1414),(1595,1415),(1596,1416),(1597,1417),(1598,1418),(1599,1419),(1600,1420),(1601,1421),(1603,1424),(1604,1425),(1605,1426),(1606,1427),(1607,1428),(1608,1429),(1609,1431),(1610,1432),(1611,1433),(1612,1434),(1613,1435),(1614,1436),(1615,1437),(1616,1439),(1617,1440),(1618,1441),(1619,1442),(1620,1443),(1621,1444),(1622,1445),(1623,1446),(1624,1447),(1629,1448),(1630,1449),(1631,1450),(1632,1451),(1633,1452),(1634,1453),(1635,1454),(1636,1455),(1638,1456),(1639,1457),(1641,1459),(1642,1461),(1643,1462),(1644,1463),(1645,1464),(1646,1465),(1647,1467),(1648,1468),(1654,1469),(1656,1470),(1657,1471),(1663,1472),(1665,1473),(1666,1474),(1671,1475),(1673,1476),(1674,1477),(1681,1478),(1683,1479),(1684,1480),(1688,1481),(1690,1482),(1691,1483),(1695,1484),(1698,1486),(1699,1487),(1701,1489),(1702,1490),(1703,1491),(1704,1493),(1705,1494),(1706,1495),(1707,1496),(1708,1498),(1709,1499),(1710,1500),(1711,1501),(1712,1502),(1713,1503),(1714,1504),(1715,1505),(1716,1506),(1717,1507),(1718,1508),(1719,1509),(1720,1510),(1722,1511),(1723,1512),(1724,1513),(1725,1514),(1726,1515),(1728,1516),(1729,1517),(1730,1518),(1731,1520),(1732,1521),(1733,1522),(1734,1523),(1735,1524),(1736,1525),(1737,1526),(1738,1528),(1739,1529),(1740,1530),(1741,1531),(1742,1532),(1743,1533),(1744,1535),(1745,1536),(1746,1537),(1747,1539),(1748,1540),(1749,1541),(1750,1542),(1751,1543),(1752,1544),(1753,1545),(1758,1546),(1759,1547),(1765,1549),(1769,1551),(1770,1552),(1771,1553),(1772,1554),(1773,1555),(1774,1557),(1775,1558),(1776,1559),(1777,1561),(1778,1562),(1779,1563),(1780,1564),(1781,1565),(1782,1566),(1783,1567),(1784,1568),(1786,1569),(1787,1570),(1788,1571),(1789,1572),(1790,1573),(1791,1575),(1792,1576),(1793,1577),(1794,1578),(1795,1579),(1796,1580),(1797,1581),(1803,1583),(1807,1585),(1808,1586),(1809,1587),(1810,1588),(1811,1589),(1812,1591),(1813,1592),(1814,1593),(1815,1594),(1816,1595),(1817,1596),(1818,1597),(1819,1598),(1820,1599),(1821,1600),(1822,1601),(1823,1602),(1824,1603),(1825,1605),(1826,1606),(1827,1607),(1828,1608),(1829,1609),(1830,1610),(1831,1611),(1832,1612),(1833,1613),(1834,1614),(1835,1615),(1836,1616),(1837,1617),(1840,1618),(1841,1619),(1845,1620),(1846,1621),(1847,1622),(1848,1623),(1849,1624),(1850,1625),(1851,1626),(1853,1627),(1854,1628),(1857,1629),(1858,1630),(1861,1632),(1862,1633),(1863,1634),(1864,1635),(1865,1636),(1868,1637),(1869,1638),(1870,1640),(1871,1641),(1872,1642),(1873,1643),(1874,1644),(1875,1646),(1877,1649),(1879,1650),(1880,1651),(1881,1652),(1882,1653),(1883,1654),(1884,1655),(1885,1656),(1886,1657),(1887,1658),(1888,1659),(1889,1660),(1890,1661),(1891,1662),(1894,1663),(1898,1664),(1899,1665),(1900,1666),(1901,1667),(1902,1668),(1903,1669),(1904,1670),(1907,1671),(1908,1672),(1914,1673),(1915,1674),(1917,1675),(1923,1676),(1924,1677),(1925,1678),(1928,1680),(1929,1681),(1935,1682),(1936,1683),(1938,1684),(1944,1685),(1945,1686),(1946,1688),(1947,1689),(1948,1690),(1949,1691),(1950,1692),(1951,1694),(1952,1695),(1953,1696),(1954,1697),(1956,1700),(1958,1701),(1959,1702),(1960,1703),(1961,1704),(1962,1705),(1963,1706),(1964,1707),(1965,1708),(1966,1709),(1967,1710),(1968,1711),(1969,1712),(1970,1713),(1971,1714),(1972,1715),(1974,1716),(1980,1717),(1981,1718),(1982,1719),(1983,1720),(1984,1721),(1985,1722),(1987,1724),(1988,1725),(1991,1726),(1995,1727),(1996,1728),(1997,1729),(2000,1730),(2001,1731),(2002,1732),(2003,1733),(2004,1734),(2005,1735),(2006,1736),(2007,1739),(2008,1740),(2009,1741),(2010,1742),(2012,1745),(2014,1746),(2015,1747),(2016,1748),(2017,1749),(2018,1750),(2019,1751),(2020,1752),(2021,1753),(2022,1754),(2023,1755),(2024,1756),(2026,1757),(2027,1758),(2030,1760),(2031,1762),(2032,1763),(2035,1764),(2036,1765),(2037,1766),(2038,1767),(2039,1768),(2040,1769),(2041,1770),(2042,1772),(2043,1773),(2044,1774),(2045,1775),(2047,1778),(2049,1779),(2050,1780),(2051,1781),(2052,1782),(2053,1783),(2054,1784),(2055,1785),(2056,1786),(2057,1787),(2058,1788),(2059,1789),(2060,1790),(2061,1791),(2062,1793),(2063,1794),(2064,1795),(2065,1796),(2067,1797),(2069,1798),(2072,1799),(2073,1800),(2074,1801),(2075,1802),(2076,1803),(2077,1804),(2078,1805),(2079,1806),(2080,1808),(2081,1809),(2082,1810),(2083,1811),(2085,1814),(2087,1815),(2088,1816),(2089,1817),(2090,1818),(2091,1819),(2092,1820),(2093,1821),(2094,1822),(2095,1823),(2096,1824),(2097,1825),(2098,1826),(2099,1827),(2100,1829),(2101,1830),(2102,1831),(2103,1832),(2106,1833),(2107,1834),(2108,1835),(2109,1836),(2110,1837),(2111,1838),(2112,1839),(2113,1840),(2114,1842),(2115,1843),(2116,1844),(2117,1845),(2119,1848),(2121,1849),(2122,1850),(2123,1851),(2124,1852),(2125,1853),(2126,1854),(2127,1855),(2128,1856),(2129,1857),(2130,1858),(2131,1859),(2132,1860),(2138,1861),(2139,1862),(2140,1863),(2146,1864),(2147,1865),(2148,1866),(2149,1867),(2150,1868),(2151,1869),(2152,1870),(2153,1872),(2154,1873),(2155,1874),(2156,1875),(2158,1878),(2160,1879),(2161,1880),(2162,1881),(2163,1882),(2164,1883),(2165,1884),(2166,1885),(2167,1886),(2168,1887),(2169,1888),(2170,1889),(2171,1890),(2177,1891),(2178,1892),(2179,1893),(2185,1894),(2186,1895),(2187,1896),(2188,1897),(2189,1898),(2190,1899),(2191,1900),(2192,1902),(2193,1903),(2194,1904),(2195,1905),(2197,1908),(2199,1909),(2200,1910),(2201,1911),(2202,1912),(2203,1913),(2204,1914),(2205,1915),(2206,1916),(2207,1917),(2208,1918),(2209,1919),(2210,1920),(2216,1921),(2217,1922),(2218,1923),(2224,1924),(2225,1925),(2226,1926),(2227,1927),(2228,1928),(2229,1929),(2230,1930),(2231,1932),(2232,1933),(2233,1934),(2234,1935),(2236,1938),(2238,1939),(2239,1940),(2240,1941),(2241,1942),(2242,1943),(2243,1944),(2244,1945),(2245,1946),(2246,1947),(2247,1948),(2248,1949),(2249,1950),(2250,1951),(2251,1952),(2252,1953),(2253,1954),(2255,1955),(2256,1956),(2257,1957),(2258,1958),(2259,1959),(2260,1961),(2261,1962),(2262,1963),(2263,1964),(2265,1967),(2267,1968),(2268,1969),(2269,1970),(2270,1971),(2271,1972),(2272,1973),(2273,1974),(2274,1975),(2275,1976),(2276,1977),(2277,1978),(2278,1979),(2279,1980),(2280,1981),(2281,1982),(2282,1983),(2284,1984),(2285,1985),(2286,1986),(2287,1987),(2288,1988),(2289,1990),(2290,1991),(2291,1992),(2292,1993),(2294,1996),(2296,1997),(2297,1998),(2298,1999),(2299,2000),(2300,2001),(2301,2002),(2302,2003),(2303,2004),(2304,2005),(2305,2006),(2306,2007),(2307,2008),(2308,2009),(2309,2010),(2310,2011),(2311,2012),(2312,2013),(2313,2014),(2314,2015),(2315,2016),(2316,2017),(2317,2018),(2318,2019),(2319,2020),(2320,2021),(2321,2022),(2322,2024),(2323,2025),(2324,2026),(2325,2027),(2327,2030),(2329,2031),(2330,2032),(2331,2033),(2332,2034),(2333,2035),(2334,2036),(2335,2037),(2336,2038),(2337,2039),(2338,2040),(2339,2041),(2340,2042),(2341,2043),(2342,2044),(2343,2045),(2344,2046),(2345,2047),(2346,2048),(2347,2049),(2348,2050),(2349,2051),(2350,2052),(2351,2054),(2352,2055),(2353,2056),(2354,2057),(2355,2058),(2356,2060),(2357,2061),(2358,2062),(2359,2063),(2360,2064),(2361,2065),(2362,2068),(2363,2069),(2364,2070),(2365,2071),(2366,2072),(2367,2073),(2368,2074),(2369,2075),(2370,2076),(2371,2077),(2372,2078),(2373,2079),(2374,2080),(2375,2081),(2376,2082),(2377,2083),(2383,2084),(2384,2085),(2385,2086),(2390,2087),(2394,2088),(2395,2089),(2400,2090),(2404,2091),(2405,2092),(2410,2093),(2414,2094),(2415,2095),(2418,2096),(2424,2097),(2426,2098),(2427,2099),(2433,2100),(2434,2101),(2439,2102),(2445,2104),(2451,2106),(2453,2108),(2454,2109),(2455,2110),(2456,2111),(2457,2112),(2458,2113),(2459,2114),(2460,2115),(2462,2116),(2463,2117),(2464,2118),(2465,2119),(2470,2121),(2471,2123),(2472,2124),(2477,2125),(2481,2126),(2482,2127),(2487,2128),(2491,2129),(2492,2130),(2497,2131),(2501,2132),(2502,2133),(2505,2134),(2511,2135),(2513,2136),(2514,2137),(2520,2138),(2521,2139),(2526,2140),(2531,2142),(2536,2144),(2537,2146),(2538,2147),(2539,2148),(2540,2149),(2541,2150),(2542,2154),(2543,2155),(2544,2156),(2545,2157),(2546,2158),(2547,2159),(2549,2160),(2551,2161),(2552,2163),(2554,2164),(2555,2165),(2556,2166),(2557,2167),(2558,2168),(2559,2169),(2560,2170),(2561,2171),(2562,2172),(2563,2173),(2564,2174),(2566,2175),(2567,2176),(2569,2177),(2570,2178),(2571,2179),(2572,2180),(2573,2181),(2574,2186),(2575,2187),(2576,2188),(2577,2189),(2578,2190),(2579,2192),(2581,2195),(2583,2196),(2585,2200),(2587,2201),(2588,2202),(2589,2203),(2590,2204),(2591,2205),(2592,2206),(2593,2207),(2594,2208),(2595,2209),(2596,2210),(2597,2211),(2601,2212),(2602,2214),(2603,2215),(2604,2216),(2605,2217),(2606,2218),(2607,2220),(2608,2221),(2609,2222),(2610,2223),(2611,2224),(2612,2225),(2613,2228),(2614,2229),(2615,2230),(2616,2231),(2617,2232),(2618,2233),(2619,2234),(2620,2235),(2622,2236),(2623,2237),(2624,2238),(2625,2239),(2627,2240),(2630,2241),(2632,2243),(2635,2244),(2636,2246),(2637,2251),(2638,2252),(2639,2253),(2640,2254),(2641,2255),(2642,2256),(2643,2257),(2644,2258),(2646,2259),(2647,2260),(2648,2261),(2649,2262),(2650,2263),(2655,2264),(2656,2265),(2660,2267),(2662,2270),(2663,2271),(2672,2272),(2674,2274),(2675,2275),(2684,2276),(2686,2278),(2687,2279),(2696,2280),(2698,2282),(2699,2283),(2703,2284),(2709,2285),(2711,2287),(2712,2288),(2719,2290),(2720,2291),(2729,2292),(2732,2295),(2734,2297),(2735,2301),(2736,2302),(2737,2303),(2738,2304),(2739,2305),(2740,2306),(2742,2307),(2744,2308),(2745,2310),(2747,2311),(2748,2312),(2749,2313),(2750,2314),(2751,2315),(2752,2316),(2753,2317),(2754,2318),(2755,2319),(2756,2320),(2757,2321),(2758,2322),(2759,2323),(2760,2328),(2761,2329),(2762,2330),(2763,2331),(2764,2332),(2765,2335),(2766,2336),(2768,2340),(2770,2341),(2771,2342),(2772,2343),(2773,2344),(2774,2345),(2779,2346),(2781,2347),(2782,2348),(2783,2349),(2784,2350),(2785,2351),(2786,2352),(2788,2353),(2789,2354),(2790,2355),(2791,2356),(2792,2358),(2793,2359),(2794,2360),(2795,2361),(2796,2362),(2797,2363),(2798,2364),(2799,2365),(2800,2366),(2801,2367),(2802,2368),(2803,2369),(2804,2370),(2805,2371),(2806,2372),(2807,2373),(2808,2374),(2809,2375),(2810,2376),(2811,2377),(2812,2378),(2813,2379),(2818,2380),(2819,2381),(2820,2382),(2821,2383),(2822,2384),(2824,2386),(2825,2387),(2826,2388),(2827,2389),(2828,2390),(2829,2391),(2830,2393),(2831,2394),(2832,2395),(2833,2396),(2834,2397),(2835,2398),(2836,2399),(2837,2400),(2838,2401),(2839,2402),(2840,2403),(2841,2404),(2842,2405),(2843,2406),(2844,2407),(2845,2408),(2847,2410),(2848,2411),(2849,2412),(2851,2415),(2852,2416),(2853,2418),(2854,2419),(2857,2420),(2858,2422),(2860,2425),(2862,2426),(2863,2427),(2864,2428),(2865,2429),(2866,2430),(2869,2431),(2872,2432),(2873,2433),(2874,2435),(2875,2436),(2876,2437),(2877,2438),(2878,2440),(2879,2441),(2881,2444),(2883,2445),(2884,2446),(2885,2447),(2886,2448),(2887,2449),(2888,2450),(2889,2451),(2891,2453),(2893,2457),(2895,2458),(2896,2459),(2899,2460),(2902,2461),(2903,2463),(2904,2464),(2905,2465),(2906,2466),(2907,2467),(2908,2468),(2909,2469),(2910,2470),(2911,2471),(2912,2472),(2914,2473),(2915,2474),(2916,2475),(2917,2476),(2918,2477),(2919,2478),(2920,2479),(2921,2480),(2922,2481),(2923,2482),(2924,2483),(2925,2484),(2926,2485),(2927,2486),(2928,2487),(2929,2488),(2930,2489),(2932,2490),(2933,2491),(2934,2492),(2935,2493),(2937,2495),(2938,2496),(2940,2497),(2941,2498),(2942,2499),(2943,2500),(2944,2503),(2945,2506),(2946,2507),(2947,2508),(2948,2509),(2949,2510),(2950,2511),(2951,2512),(2952,2513),(2953,2514),(2954,2515),(2956,2516),(2957,2517),(2958,2518),(2959,2519),(2960,2520),(2961,2523),(2962,2524),(2963,2525),(2964,2526),(2965,2527),(2966,2528),(2967,2529),(2968,2530),(2969,2531),(2970,2532),(2971,2533),(2972,2534),(2973,2535),(2975,2537),(2976,2540),(2977,2541),(2978,2542),(2979,2543),(2980,2544),(2981,2545),(2982,2547),(2983,2550),(2984,2551),(2985,2552),(2986,2553),(2987,2554),(2988,2555),(2989,2557),(2990,2559),(2991,2562),(2992,2563),(2993,2564),(2994,2565),(2995,2566),(2996,2567),(2997,2568),(2998,2569),(2999,2570),(3000,2571),(3001,2572),(3003,2573),(3005,2574),(3006,2576),(3007,2578),(3008,2579),(3009,2580),(3010,2581),(3011,2582),(3013,2583),(3014,2584),(3016,2585),(3017,2586),(3018,2587),(3020,2588),(3021,2589),(3022,2590),(3024,2591),(3025,2592),(3026,2593),(3028,2594),(3029,2596),(3030,2597),(3031,2598),(3032,2599),(3033,2600),(3034,2601),(3035,2602),(3036,2603),(3041,2604),(3043,2605),(3044,2606),(3045,2607),(3046,2608),(3047,2609),(3048,2610),(3053,2611),(3055,2612),(3056,2613),(3057,2614),(3058,2615),(3059,2616),(3060,2617),(3061,2618),(3064,2619),(3066,2621),(3067,2622),(3069,2624),(3070,2625),(3071,2626),(3072,2627),(3073,2628),(3074,2629),(3077,2630),(3080,2632),(3082,2634),(3083,2635),(3084,2636),(3085,2638),(3086,2639),(3087,2640),(3088,2643),(3089,2644),(3090,2645),(3091,2646),(3092,2647),(3093,2648),(3094,2649),(3097,2651),(3098,2652),(3099,2653),(3100,2654),(3101,2655),(3102,2657),(3103,2658),(3104,2661),(3105,2662),(3106,2663),(3107,2664),(3108,2665),(3109,2666),(3111,2667),(3112,2670),(3113,2671),(3114,2672),(3115,2673),(3116,2674),(3117,2675),(3119,2676),(3120,2679),(3121,2680),(3122,2681),(3123,2682),(3124,2683),(3125,2684),(3127,2688),(3129,2689),(3130,2690),(3131,2691),(3132,2692),(3133,2693),(3134,2694),(3135,2695),(3137,2696),(3138,2698),(3139,2699),(3140,2700),(3141,2701),(3142,2702),(3144,2704),(3145,2706),(3146,2708),(3147,2710),(3150,2713),(3152,2714),(3153,2715),(3154,2716),(3157,2717),(3158,2718),(3159,2719),(3160,2720),(3161,2721),(3162,2722),(3163,2724),(3164,2725),(3165,2726),(3170,2727),(3172,2728),(3173,2729),(3174,2731),(3175,2732),(3176,2733),(3177,2734),(3178,2735),(3179,2736),(3180,2737),(3181,2738),(3182,2739),(3183,2740),(3184,2741),(3186,2742),(3187,2743),(3192,2744),(3193,2745),(3194,2746),(3195,2747),(3196,2748),(3197,2749),(3198,2750),(3199,2752),(3202,2753),(3203,2756),(3204,2759),(3205,2760),(3206,2761),(3207,2762),(3208,2763),(3209,2764),(3210,2765),(3211,2766),(3212,2768),(3213,2769),(3214,2770),(3215,2771),(3216,2774),(3218,2775),(3219,2776),(3222,2777),(3224,2778),(3225,2779),(3226,2780),(3227,2781),(3228,2782),(3229,2783),(3230,2784),(3231,2785),(3233,2786),(3234,2787),(3235,2788),(3236,2789),(3237,2791),(3239,2792),(3240,2793),(3241,2794),(3242,2795),(3243,2796),(3245,2797),(3246,2798),(3248,2799),(3249,2800),(3250,2801),(3251,2802),(3252,2803),(3253,2804),(3254,2805),(3255,2806),(3256,2807),(3257,2808),(3258,2809),(3259,2810),(3260,2811),(3262,2813),(3263,2816),(3264,2817),(3265,2818),(3266,2819),(3267,2820),(3268,2821),(3269,2822),(3270,2823),(3272,2824),(3273,2825),(3274,2826),(3276,2827),(3277,2829),(3278,2830),(3280,2833),(3281,2834),(3282,2835),(3283,2836),(3285,2837),(3286,2838),(3287,2839),(3288,2840),(3289,2842),(3290,2843),(3291,2844),(3292,2845),(3293,2846),(3297,2847),(3298,2848),(3299,2850),(3300,2851),(3301,2852),(3302,2853),(3303,2854),(3304,2855),(3305,2856),(3306,2857),(3307,2858),(3308,2859),(3309,2860),(3310,2861),(3311,2862),(3312,2863),(3313,2864),(3316,2866),(3319,2873),(3321,2874),(3322,2875),(3323,2876),(3324,2877),(3325,2878),(3326,2879),(3327,2880),(3328,2881),(3329,2882),(3330,2883),(3331,2884),(3332,2885),(3333,2886),(3334,2888),(3335,2890),(3336,2891),(3337,2892),(3338,2893),(3339,2894),(3340,2895),(3341,2896),(3342,2897),(3343,2898),(3344,2899),(3345,2900),(3346,2901),(3347,2902),(3348,2903),(3349,2904),(3350,2906),(3351,2907),(3352,2908),(3353,2909),(3354,2911),(3355,2912),(3356,2913),(3357,2914),(3358,2915),(3359,2916),(3360,2917),(3361,2918),(3362,2919),(3363,2920),(3364,2921),(3365,2922),(3366,2923),(3367,2925),(3368,2926),(3369,2927),(3370,2928),(3371,2929),(3372,2930),(3373,2931),(3374,2932),(3375,2933),(3376,2935),(3377,2936),(3378,2938),(3379,2939),(3380,2941),(3381,2942),(3382,2943),(3383,2944),(3384,2946),(3385,2947),(3386,2948),(3387,2949),(3388,2950),(3389,2952),(3390,2953),(3391,2954),(3392,2955),(3393,2956),(3394,2958),(3395,2959),(3396,2960),(3397,2962),(3398,2963),(3399,2964),(3400,2965),(3401,2967),(3402,2968),(3403,2970),(3404,2971),(3405,2972),(3406,2973),(3407,2975),(3408,2976),(3409,2977),(3410,2978),(3411,2979),(3412,2980),(3413,2982),(3414,2983),(3415,2985),(3416,2986),(3417,2987),(3418,2988),(3419,2989),(3420,2990),(3421,2991),(3422,2992),(3423,2993),(3424,2994),(3425,2995),(3426,2996),(3427,2997),(3428,2998),(3429,2999),(3430,3000),(3431,3001),(3432,3002),(3433,3003),(3434,3004),(3435,3006),(3436,3007),(3437,3008),(3438,3009),(3439,3010),(3440,3011),(3441,3012),(3442,3013),(3443,3014),(3444,3016),(3445,3017),(3446,3018),(3447,3019),(3448,3020),(3449,3021),(3450,3022),(3451,3023),(3452,3024),(3453,3025),(3454,3027),(3455,3028),(3456,3029),(3457,3030),(3458,3031),(3459,3032),(3460,3033),(3461,3034),(3462,3036),(3463,3037),(3464,3038),(3465,3039),(3466,3040),(3467,3041),(3468,3042),(3469,3043),(3470,3045),(3471,3046),(3472,3047),(3473,3048),(3474,3049),(3475,3050),(3476,3052),(3477,3053),(3478,3054),(3479,3055),(3480,3056),(3481,3057),(3482,3058),(3483,3059),(3484,3060),(3485,3061),(3486,3063),(3487,3064),(3488,3065),(3489,3066),(3490,3067),(3491,3068),(3492,3069),(3493,3070),(3494,3071),(3495,3072),(3496,3073),(3497,3075),(3498,3076),(3499,3077),(3500,3078),(3501,3079),(3502,3080),(3503,3081),(3504,3082),(3505,3083),(3506,3084),(3507,3086),(3508,3087),(3509,3088),(3510,3090),(3511,3091),(3512,3093),(3513,3094),(3514,3095),(3515,3097),(3516,3098),(3517,3099),(3518,3100),(3519,3101),(3520,3102),(3521,3103),(3522,3104),(3523,3105),(3524,3107),(3525,3108),(3526,3109),(3527,3110),(3528,3111),(3529,3112),(3530,3113),(3531,3114),(3532,3115),(3533,3116),(3534,3117),(3535,3118),(3536,3119),(3537,3120),(3538,3121),(3539,3122),(3540,3123),(3541,3124),(3542,3125),(3543,3126),(3544,3127),(3545,3128),(3546,3129),(3547,3130),(3548,3131),(3549,3132),(3550,3133),(3551,3134),(3552,3135),(3553,3136),(3554,3137),(3555,3138),(3556,3139),(3557,3140),(3558,3141),(3559,3142),(3560,3143),(3561,3144),(3562,3145),(3563,3146),(3564,3148),(3565,3149),(3566,3150),(3567,3151),(3568,3153),(3569,3154),(3570,3155),(3571,3156),(3572,3157),(3573,3158),(3574,3159),(3575,3160),(3576,3162),(3577,3163),(3578,3164),(3579,3165),(3580,3166),(3581,3168),(3582,3169),(3583,3170),(3584,3171),(3585,3172),(3586,3173),(3587,3174),(3588,3175),(3589,3176),(3590,3177),(3591,3178),(3592,3179),(3593,3180),(3594,3181),(3595,3182),(3596,3183),(3597,3184),(3598,3185),(3599,3186),(3600,3187),(3601,3188),(3602,3189),(3603,3190),(3604,3191),(3605,3192),(3606,3193),(3607,3194),(3608,3195),(3609,3196),(3610,3197),(3611,3198),(3612,3199),(3613,3200),(3614,3201),(3615,3202),(3616,3203),(3617,3204),(3618,3205),(3619,3206),(3620,3207),(3621,3208),(3622,3209),(3623,3210),(3624,3211),(3625,3212),(3626,3213),(3628,3216),(3630,3217),(3631,3218),(3632,3219),(3633,3220),(3634,3221),(3635,3222),(3636,3223),(3637,3224),(3638,3225),(3639,3226),(3640,3227),(3641,3228),(3642,3229),(3643,3230),(3644,3231),(3645,3232),(3646,3233),(3647,3234),(3648,3235),(3651,3236),(3652,3237),(3653,3238),(3654,3239),(3657,3240),(3658,3241),(3660,3244),(3661,3246),(3662,3248),(3663,3249),(3664,3250),(3665,3251),(3666,3252),(3667,3253),(3668,3254),(3669,3255),(3670,3256),(3671,3257),(3672,3258),(3673,3259),(3674,3260),(3675,3261),(3676,3262),(3677,3263),(3678,3264),(3679,3265),(3680,3266),(3681,3267),(3682,3268),(3683,3269),(3684,3270),(3685,3271),(3686,3272),(3687,3273),(3688,3274),(3689,3275),(3690,3276),(3691,3277),(3692,3278),(3693,3279),(3694,3280),(3695,3282),(3696,3283),(3697,3284),(3698,3285),(3699,3286),(3700,3288),(3701,3292),(3702,3293),(3703,3294),(3704,3295),(3706,3296),(3707,3297),(3708,3298),(3709,3299),(3711,3300),(3712,3301),(3713,3302),(3714,3303),(3716,3304),(3720,3306),(3723,3307),(3726,3308),(3728,3312),(3729,3313),(3733,3314),(3737,3315),(3741,3316),(3742,3318),(3743,3319),(3747,3320),(3751,3321),(3755,3322),(3759,3323),(3763,3324),(3764,3326),(3765,3327),(3769,3328),(3770,3330),(3771,3331),(3772,3332),(3773,3333),(3774,3334),(3775,3335),(3776,3337),(3777,3338),(3778,3339),(3780,3340),(3781,3342),(3783,3344),(3784,3345),(3785,3346),(3787,3347),(3788,3350),(3789,3351),(3790,3352),(3791,3353),(3792,3356),(3793,3357),(3795,3359),(3796,3360),(3797,3361),(3798,3363),(3799,3364),(3800,3365),(3801,3366),(3802,3367),(3803,3368),(3804,3370),(3805,3371),(3806,3373),(3807,3374),(3808,3375),(3809,3376),(3810,3377),(3812,3378),(3813,3379),(3814,3381),(3815,3383),(3816,3384),(3817,3385),(3818,3388),(3822,3389),(3827,3390),(3831,3391),(3834,3392),(3838,3393),(3843,3394),(3845,3395),(3847,3396)]
 if __name__ == '__main__':
     _run_main(main, 2)

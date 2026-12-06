@@ -1,6 +1,6 @@
 #!/bin/sh
 # Full check of otcc_py: self-hosting fixpoint, tests against gcc, ASan/LSan tests,
-# palic89 round-trip (typed & unmodified codec-Argon), modular build, pyr53, and diag suite.
+# palic89 round-trip (typed & unmodified codec-Argon), modular build, pyr53, diag suite, and --trap.
 # Needs: gcc, python3 (3.8+). Run from the repository root:  sh check.sh
 set -e
 ROOT=$(pwd)
@@ -70,11 +70,13 @@ for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm 
     np=$((np + 1))
 done
 "$P/pyr53_gcc" < "$T/img/noise_97x101.ppm" > "$P/big.p53"
-"$P/pyr53_gcc" -a 12 < "$P/big.p53" > "$P/g12.ppm"
-python3 "$P/pyr53_scalar.py" -a 12 < "$P/big.p53" > "$P/p12.ppm" 2> "$P/err"
-test ! -s "$P/err"
-cmp "$P/g12.ppm" "$P/p12.ppm"
-echo "   pyr53 modular: $np images + partial decode -a 12 identical to gcc, 0 leaks"
+for abits in 12 14; do
+    "$P/pyr53_gcc" -a "$abits" < "$P/big.p53" > "$P/ga.ppm"
+    python3 "$P/pyr53_scalar.py" -a "$abits" < "$P/big.p53" > "$P/pa.ppm" 2> "$P/err"
+    test ! -s "$P/err"
+    cmp "$P/ga.ppm" "$P/pa.ppm"
+done
+echo "   pyr53 modular: $np images + partial decode -a 12/-a 14 identical to gcc, 0 leaks"
 
 echo "== 7. diagnostics & dialect rules (tests/diag/*)"
 python3 tests/test_diag.py
@@ -94,4 +96,31 @@ for f in "$T"/img/*.ppm; do
     nc=$((nc + 1))
 done
 echo "   palic89_codec.c unmodified: $nc images identical to gcc, 0 leaks"
+
+echo "== 9. --trap on three codecs (palic89_typed, palic89_codec, modular pyr53)"
+python3 stage1.py --trap --src palic89_typed.c < examples/palic89/palic89_typed.c > "$T/p89t_trap.py"
+python3 stage1.py --trap --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/p89c_trap.py"
+PT="$T/pyr53_trap"
+mkdir -p "$PT"
+cp examples/pyr53/*.h examples/pyr53/*.c "$PT/"
+(cd "$PT" && python3 "$ROOT/stage1.py" --emit-rt > otcc_rt.py && \
+ python3 "$ROOT/stage1.py" --trap --mod fse4_mini < fse4_mini.c > fse4_mini.py && \
+ python3 "$ROOT/stage1.py" --trap --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
+ python3 "$ROOT/stage1.py" --trap --use-rt --src pyr53_scalar.c < pyr53_scalar.c > pyr53_scalar.py)
+for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm; do
+    OTCC_LSAN=0 python3 "$T/p89t_trap.py" < "$f" > "$T/t.p89"
+    OTCC_LSAN=0 python3 "$T/p89t_trap.py" < "$T/t.p89" > "$T/t.ppm"
+    cmp "$f" "$T/t.ppm"
+    python3 "$T/p89c_trap.py" c < "$f" > "$T/tc.p89" 2> "$T/terr"
+    test ! -s "$T/terr"
+    python3 "$T/p89c_trap.py" d < "$T/tc.p89" > "$T/tc.ppm" 2> "$T/terr"
+    test ! -s "$T/terr"
+    cmp "$f" "$T/tc.ppm"
+    python3 "$PT/pyr53_scalar.py" < "$f" > "$T/tp.p53" 2> "$T/terr"
+    test ! -s "$T/terr"
+    python3 "$PT/pyr53_scalar.py" < "$T/tp.p53" > "$T/tp.ppm" 2> "$T/terr"
+    test ! -s "$T/terr"
+    cmp "$f" "$T/tp.ppm"
+done
+echo "   --trap: palic89_typed, palic89_codec, modular pyr53 (5 images each): 0 traps, 0 leaks"
 echo "ALL OK"

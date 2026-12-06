@@ -111,6 +111,7 @@ int expr_is_ptr;
 int expr_is_u32;
 int expr_sz;
 int in_sizeof;
+int opt_trap;
 
 /* Forward declarations */
 int parse_expr();
@@ -844,6 +845,10 @@ void next_tok() {
     if (c == '>' && c2 == '=') { src_pos += 2; tok = 23; return; }
     if (c == '&' && c2 == '&') { src_pos += 2; tok = 24; return; }
     if (c == '|' && c2 == '|') { src_pos += 2; tok = 25; return; }
+    int c3 = 0;
+    if (src_pos + 2 < src_len) c3 = src[src_pos + 2];
+    if (c == '<' && c2 == '<' && c3 == '=') { src_pos += 3; tok = 35; return; }
+    if (c == '>' && c2 == '>' && c3 == '=') { src_pos += 3; tok = 36; return; }
     if (c == '<' && c2 == '<') { src_pos += 2; tok = 26; return; }
     if (c == '>' && c2 == '>') { src_pos += 2; tok = 27; return; }
     if (c == '+' && c2 == '+') { src_pos += 2; tok = 28; return; }
@@ -1274,6 +1279,7 @@ int parse_primary() {
             int is_inc = (tok == 28);
             next_tok();
             int s = epos;
+            int do_t = (opt_trap && is_sym_ptr(name) == 0) ? 1 : 0;
             if (is_loc_esc(name)) {
                 e_s6('_', 'a', 'i', 'n', 'c', '(');
                 e_py_ident(name);
@@ -1282,6 +1288,16 @@ int parse_primary() {
                 if (is_inc) ech('1');
                 else { ech('-'); ech('1'); }
                 ech(')');
+            } else if (do_t) {
+                ech('('); ech('(');
+                e_py_ident(name);
+                e_s4(' ', ':', '=', ' ');
+                e_s6('_', 'c', 'h', 'k', '3', '2'); ech('(');
+                e_py_ident(name);
+                if (is_inc) e_s6(' ', '+', ' ', '1', ')', ')');
+                else e_s6(' ', '-', ' ', '1', ')', ')');
+                if (is_inc) e_s6(' ', '-', ' ', '1', ')', 0);
+                else e_s6(' ', '+', ' ', '1', ')', 0);
             } else {
                 ech('('); ech('(');
                 e_py_ident(name);
@@ -1373,25 +1389,45 @@ int parse_primary() {
 }
 
 int parse_unary() {
-    if (tok == 134) { /* sizeof */
+    if (tok == 134) { /* sizeof (type-name) | sizeof unary-expression (C89 3.3.3) */
         next_tok();
-        expect('(');
         int sz = 4;
-        if (is_type_tok(tok)) {
-            int bt = parse_base_type();
-            int is_p = 0;
-            while (tok == '*') { is_p = 1; next_tok(); }
-            if (is_p) sz = 8;
-            else sz = bt_size(bt);
+        if (tok == '(') {
+            int saved_pos = src_pos;
+            int saved_line = src_line;
+            int saved_pool = pool_len;
+            int saved_uns = tok_is_uns;
+            int saved_nstr = tok_num_str;
+            next_tok();
+            if (is_type_tok(tok)) {
+                int bt = parse_base_type();
+                int is_p = 0;
+                while (tok == '*') { is_p = 1; next_tok(); if (tok == 137) next_tok(); }
+                expect(')');
+                if (is_p) sz = 8;
+                else sz = bt_size(bt);
+            } else {
+                src_pos = saved_pos;
+                src_line = saved_line;
+                pool_len = saved_pool;
+                tok_is_uns = saved_uns;
+                tok_num_str = saved_nstr;
+                tok = '(';
+                int saved_epos = epos;
+                in_sizeof++;
+                parse_unary();
+                sz = expr_sz;
+                in_sizeof--;
+                epos = saved_epos;
+            }
         } else {
             int saved_epos = epos;
             in_sizeof++;
-            parse_expr();
+            parse_unary();
             sz = expr_sz;
             in_sizeof--;
             epos = saved_epos;
         }
-        expect(')');
         int s = epos;
         e_int(sz);
         eend();
@@ -1507,6 +1543,8 @@ int parse_unary() {
         int s = epos;
         if (au) {
             e_s4('_', 'u', '3', '2'); ech('('); ech('-'); ecopy(a); ech(')');
+        } else if (opt_trap) {
+            e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); ech('-'); ecopy(a); ech(')');
         } else {
             ech('('); ech('-'); ecopy(a); ech(')');
         }
@@ -1581,6 +1619,15 @@ int parse_unary() {
             if (is_inc) { ech(' '); ech('1'); }
             else ech('1');
             ech(')');
+        } else if (opt_trap && is_sym_ptr(name) == 0) {
+            ech('(');
+            e_py_ident(name);
+            e_s4(' ', ':', '=', ' ');
+            e_s6('_', 'c', 'h', 'k', '3', '2'); ech('(');
+            e_py_ident(name);
+            if (is_inc) e_s4(' ', '+', ' ', '1');
+            else e_s4(' ', '-', ' ', '1');
+            ech(')'); ech(')');
         } else {
             ech('(');
             e_py_ident(name);
@@ -1613,12 +1660,14 @@ int parse_mul() {
         int s = epos;
         if (op == '*') {
             if (is_u) { e_s4('_', 'u', '3', '2'); ech('('); }
+            else if (opt_trap) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
             else ech('(');
             ecopy(a);
             e_s4(' ', '*', ' ', 0);
             ecopy(b);
             ech(')');
         } else if (op == '/') {
+            if (opt_trap && !is_u) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
             e_s6('_', 'c', 'd', 'i', 'v', '(');
             if (is_u && !lu) { e_s4('_', 'u', '3', '2'); ech('('); ecopy(a); ech(')'); }
             else ecopy(a);
@@ -1626,6 +1675,7 @@ int parse_mul() {
             if (is_u && !ru) { e_s4('_', 'u', '3', '2'); ech('('); ecopy(b); ech(')'); }
             else ecopy(b);
             ech(')');
+            if (opt_trap && !is_u) ech(')');
         } else {
             e_s6('_', 'c', 'm', 'o', 'd', '(');
             if (is_u && !lu) { e_s4('_', 'u', '3', '2'); ech('('); ecopy(a); ech(')'); }
@@ -1673,6 +1723,7 @@ int parse_add() {
         } else {
             int is_u = (lu || ru) ? 1 : 0;
             if (is_u) { e_s4('_', 'u', '3', '2'); ech('('); }
+            else if (opt_trap) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
             else ech('(');
             ecopy(a);
             ech(' '); ech(op); ech(' ');
@@ -1703,6 +1754,8 @@ int parse_shift() {
         int s = epos;
         if (op == 26 && lu) {
             e_s4('_', 'u', '3', '2'); ech('(');
+        } else if (op == 26 && opt_trap) {
+            e_s6('_', 'c', 'h', 'k', '3', '2'); ech('(');
         } else {
             ech('(');
         }
@@ -2012,13 +2065,14 @@ int parse_assign() {
         next_tok();
 
         /* Simple or compound assignment to variable inside expression: (x := ...) */
-        if (tok == '=' || (tok >= 30 && tok <= 34)) {
+        if (tok == '=' || (tok >= 30 && tok <= 36)) {
             int op = tok;
             next_tok();
             int rhs = parse_assign();
             int ru = expr_is_u32;
             int lpk = is_sym_ptr(name);
             int lesc = is_loc_esc(name);
+            int do_t = (opt_trap && lpk == 0) ? 1 : 0;
             int s = epos;
             if (lesc) {
                 e_s6('_', 'a', 's', 'e', 't', '(');
@@ -2029,15 +2083,25 @@ int parse_assign() {
                     if (lpk == 0 && ru) { e_s4('_', 'i', '3', '2'); ech('('); ecopy(rhs); ech(')'); }
                     else ecopy(rhs);
                 } else if (op == 30) {
-                    ech('('); e_py_ident(name); e_s6('[', '0', ']', ' ', '+', ' '); ecopy(rhs); ech(')');
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s6('[', '0', ']', ' ', '+', ' '); ecopy(rhs); ech(')');
                 } else if (op == 31) {
-                    ech('('); e_py_ident(name); e_s6('[', '0', ']', ' ', '-', ' '); ecopy(rhs); ech(')');
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s6('[', '0', ']', ' ', '-', ' '); ecopy(rhs); ech(')');
                 } else if (op == 32) {
-                    ech('('); e_py_ident(name); e_s6('[', '0', ']', ' ', '*', ' '); ecopy(rhs); ech(')');
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s6('[', '0', ']', ' ', '*', ' '); ecopy(rhs); ech(')');
                 } else if (op == 33) {
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
                     e_s6('_', 'c', 'd', 'i', 'v', '('); e_py_ident(name); e_s4('[', '0', ']', ','); ech(' '); ecopy(rhs); ech(')');
-                } else {
+                    if (do_t) ech(')');
+                } else if (op == 34) {
                     e_s6('_', 'c', 'm', 'o', 'd', '('); e_py_ident(name); e_s4('[', '0', ']', ','); ech(' '); ecopy(rhs); ech(')');
+                } else if (op == 35) {
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s4('[', '0', ']', ' '); e_s4('<', '<', ' ', 0); ecopy(rhs); ech(')');
+                } else {
+                    ech('('); e_py_ident(name); e_s4('[', '0', ']', ' '); e_s4('>', '>', ' ', 0); ecopy(rhs); ech(')');
                 }
                 ech(')');
             } else {
@@ -2057,15 +2121,25 @@ int parse_assign() {
                         ecopy(rhs);
                     }
                 } else if (op == 30) {
-                    ech('('); e_py_ident(name); e_s4(' ', '+', ' ', 0); ecopy(rhs); ech(')');
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s4(' ', '+', ' ', 0); ecopy(rhs); ech(')');
                 } else if (op == 31) {
-                    ech('('); e_py_ident(name); e_s4(' ', '-', ' ', 0); ecopy(rhs); ech(')');
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s4(' ', '-', ' ', 0); ecopy(rhs); ech(')');
                 } else if (op == 32) {
-                    ech('('); e_py_ident(name); e_s4(' ', '*', ' ', 0); ecopy(rhs); ech(')');
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s4(' ', '*', ' ', 0); ecopy(rhs); ech(')');
                 } else if (op == 33) {
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
                     e_s6('_', 'c', 'd', 'i', 'v', '('); e_py_ident(name); ech(','); ech(' '); ecopy(rhs); ech(')');
-                } else {
+                    if (do_t) ech(')');
+                } else if (op == 34) {
                     e_s6('_', 'c', 'm', 'o', 'd', '('); e_py_ident(name); ech(','); ech(' '); ecopy(rhs); ech(')');
+                } else if (op == 35) {
+                    if (do_t) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); } else ech('(');
+                    e_py_ident(name); e_s4(' ', '<', '<', ' '); ecopy(rhs); ech(')');
+                } else {
+                    ech('('); e_py_ident(name); e_s4(' ', '>', '>', ' '); ecopy(rhs); ech(')');
                 }
                 ech(')');
             }
@@ -2155,16 +2229,26 @@ void emit_expr_stmt_body() {
             int is_inc = (tok == 28);
             next_tok();
             if (tok == ';' || tok == ')') {
+                int lesc = is_loc_esc(name);
+                int do_t = (opt_trap && is_sym_ptr(name) == 0) ? 1 : 0;
                 print_py_ident(name);
-                if (is_loc_esc(name)) printf("[0]");
-                if (is_inc) printf(" += 1");
-                else printf(" -= 1");
+                if (lesc) printf("[0]");
+                if (do_t) {
+                    printf(" = _chk32(");
+                    print_py_ident(name);
+                    if (lesc) printf("[0]");
+                    if (is_inc) printf(" + 1)");
+                    else printf(" - 1)");
+                } else {
+                    if (is_inc) printf(" += 1");
+                    else printf(" -= 1");
+                }
                 return;
             }
         }
 
         /* Standalone x = rhs / x += rhs / etc. */
-        if (tok == '=' || (tok >= 30 && tok <= 34)) {
+        if (tok == '=' || (tok >= 30 && tok <= 36)) {
             int op = tok;
             next_tok();
             int rhs = parse_assign();
@@ -2173,6 +2257,7 @@ void emit_expr_stmt_body() {
             print_py_ident(name);
             if (lesc) printf("[0]");
             int lpk = is_sym_ptr(name);
+            int do_t = (opt_trap && lpk == 0) ? 1 : 0;
             if (op == '=') {
                 if (lpk >= 1 && lpk <= 6 && expr_is_ptr != lpk) {
                     printf(" = _cast("); print_ebuf(rhs); printf(", "); print_fmt_tok(lpk); putchar(')');
@@ -2182,11 +2267,33 @@ void emit_expr_stmt_body() {
                     printf(" = "); print_ebuf(rhs);
                 }
             }
-            else if (op == 30) { printf(" += "); print_ebuf(rhs); }
-            else if (op == 31) { printf(" -= "); print_ebuf(rhs); }
-            else if (op == 32) { printf(" *= "); print_ebuf(rhs); }
-            else if (op == 33) { printf(" = _cdiv("); print_py_ident(name); if (lesc) printf("[0]"); printf(", "); print_ebuf(rhs); putchar(')'); }
-            else { printf(" = _cmod("); print_py_ident(name); if (lesc) printf("[0]"); printf(", "); print_ebuf(rhs); putchar(')'); }
+            else if (op == 30) {
+                if (do_t) { printf(" = _chk32("); print_py_ident(name); if (lesc) printf("[0]"); printf(" + "); print_ebuf(rhs); putchar(')'); }
+                else { printf(" += "); print_ebuf(rhs); }
+            }
+            else if (op == 31) {
+                if (do_t) { printf(" = _chk32("); print_py_ident(name); if (lesc) printf("[0]"); printf(" - "); print_ebuf(rhs); putchar(')'); }
+                else { printf(" -= "); print_ebuf(rhs); }
+            }
+            else if (op == 32) {
+                if (do_t) { printf(" = _chk32("); print_py_ident(name); if (lesc) printf("[0]"); printf(" * "); print_ebuf(rhs); putchar(')'); }
+                else { printf(" *= "); print_ebuf(rhs); }
+            }
+            else if (op == 33) {
+                if (do_t) printf(" = _chk32(_cdiv("); else printf(" = _cdiv(");
+                print_py_ident(name); if (lesc) printf("[0]"); printf(", "); print_ebuf(rhs); putchar(')');
+                if (do_t) putchar(')');
+            }
+            else if (op == 34) {
+                printf(" = _cmod("); print_py_ident(name); if (lesc) printf("[0]"); printf(", "); print_ebuf(rhs); putchar(')');
+            }
+            else if (op == 35) {
+                if (do_t) { printf(" = _chk32("); print_py_ident(name); if (lesc) printf("[0]"); printf(" << "); print_ebuf(rhs); putchar(')'); }
+                else { printf(" <<= "); print_ebuf(rhs); }
+            }
+            else {
+                printf(" >>= "); print_ebuf(rhs);
+            }
             return;
         }
 
@@ -2831,6 +2938,11 @@ void emit_runtime() {
     printf("def _i32(v):\n");
     printf("    return ((v & 4294967295) ^ 2147483648) - 2147483648\n\n");
 
+    printf("def _chk32(v):\n");
+    printf("    if v < -2147483648 or v > 2147483647:\n");
+    printf("        raise OverflowError('signed integer overflow')\n");
+    printf("    return v\n\n");
+
     printf("def _cdiv(a, b):\n");
     printf("    if a >= 0 and b > 0:\n");
     printf("        return a // b\n");
@@ -3088,6 +3200,8 @@ void emit_runtime() {
     printf("                msg = f'value out of range for typed memory ({e})'\n");
     printf("        elif isinstance(e, ZeroDivisionError):\n");
     printf("            msg = 'integer division by zero'\n");
+    printf("        elif isinstance(e, OverflowError):\n");
+    printf("            msg = 'signed integer overflow'\n");
     printf("        else:\n");
     printf("            msg = str(e)\n");
     printf("        sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n");
@@ -3096,7 +3210,7 @@ void emit_runtime() {
     printf("    if isinstance(rc, int) and rc != 0:\n");
     printf("        sys.exit(rc)\n");
     printf("    _check_leaks()\n\n");
-    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']\n\n");
+    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']\n\n");
 }
 
 int main(int argc, char **argv) {
@@ -3106,6 +3220,7 @@ int main(int argc, char **argv) {
     self_mod = -1;
     err_count = 0;
     in_sizeof = 0;
+    opt_trap = 0;
     int arg_src_idx = -1;
     int arg_file_idx = -1;
     int arg_mod_idx = -1;
@@ -3122,6 +3237,8 @@ int main(int argc, char **argv) {
                 out_mode = 2;
             } else if (argv[ai][2] == 's') {
                 if (ai + 1 < argc) { ai++; arg_src_idx = ai; }
+            } else if (argv[ai][2] == 't') {
+                opt_trap = 1;
             }
         } else {
             arg_file_idx = ai;
@@ -3191,12 +3308,12 @@ int main(int argc, char **argv) {
         pool[pool_len++] = '>'; pool[pool_len++] = 0;
     }
 
-    /* Predefined dialect macros: __OTCC_PY__ = 7, __OTCC_PY_VERSION__ = 700, EOF = -1 */
+    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 800, EOF = -1 */
     int m1 = pool_len;
     pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
     pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m1, 7);
+    def_mac(m1, 8);
 
     int m2 = pool_len;
     pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
@@ -3204,7 +3321,7 @@ int main(int argc, char **argv) {
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
     pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
     pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 700);
+    def_mac(m2, 800);
 
     int m3 = pool_len;
     pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;
