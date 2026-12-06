@@ -128,17 +128,17 @@ int fse_write_ncount(unsigned char *dst, int dst_cap, short *norm, int max_sym, 
             }
             while (sym >= start + 3) {
                 start = start + 3;
-                bs = bs + (3 << bc);
+                bs = (int)((unsigned int)bs + (3u << bc));
                 bc = bc + 2;
             }
-            bs = bs + ((sym - start) << bc);
+            bs = (int)((unsigned int)bs + ((unsigned int)(sym - start) << bc));
             bc = bc + 2;
             if (bc > 16) {
                 if (out_pos + 2 > dst_cap) return -1;
                 dst[out_pos] = bs & 255;
                 dst[out_pos + 1] = (bs >> 8) & 255;
                 out_pos = out_pos + 2;
-                bs = (bs >> 16) & 65535;
+                bs = (int)((unsigned int)bs >> 16);
                 bc = bc - 16;
             }
         }
@@ -149,7 +149,7 @@ int fse_write_ncount(unsigned char *dst, int dst_cap, short *norm, int max_sym, 
         else remaining = remaining - count;
         count = count + 1;
         if (count >= threshold) count = count + maxv;
-        bs = bs + (count << bc);
+        bs = (int)((unsigned int)bs + ((unsigned int)count << bc));
         bc = bc + nb_bits;
         if (count < maxv) bc = bc - 1;
         prev0 = (count == 1) ? 1 : 0;
@@ -163,7 +163,7 @@ int fse_write_ncount(unsigned char *dst, int dst_cap, short *norm, int max_sym, 
             dst[out_pos] = bs & 255;
             dst[out_pos + 1] = (bs >> 8) & 255;
             out_pos = out_pos + 2;
-            bs = (bs >> 16) & 65535;
+            bs = (int)((unsigned int)bs >> 16);
             bc = bc - 16;
         }
     }
@@ -398,7 +398,7 @@ void bc_init(unsigned char *buf) {
 void bc_add(int val, int nb) {
     if (nb == 0) return;
     int mask = (1 << nb) - 1;
-    g_bc_acc = g_bc_acc | ((val & mask) << g_bc_cnt);
+    g_bc_acc = (int)((unsigned int)g_bc_acc | ((unsigned int)(val & mask) << g_bc_cnt));
     g_bc_cnt = g_bc_cnt + nb;
     while (g_bc_cnt >= 8) {
         g_bc_buf[g_bc_len] = g_bc_acc & 255;

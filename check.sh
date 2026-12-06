@@ -81,6 +81,7 @@ echo "   pyr53 modular: $np images + partial decode -a 12/-a 14 identical to gcc
 
 echo "== 7. diagnostics & dialect rules (tests/diag/*)"
 python3 tests/test_diag.py
+python3 tests/test_link_static.py
 
 echo "== 8. palic89 (codec-Argon unmodified palic89_codec.c vs gcc)"
 gcc -O2 -w examples/palic89/palic89_codec.c -o "$T/palic89_codec"
@@ -98,7 +99,7 @@ for f in "$T"/img/*.ppm; do
 done
 echo "   palic89_codec.c unmodified: $nc images identical to gcc, 0 leaks"
 
-echo "== 9. --trap on three codecs (5 synthetic + 3 real crops)"
+echo "== 9. --trap on three codecs (5 synthetic + 4 real crops incl. CLIC 1000x333)"
 python3 stage1.py --trap --src palic89_typed.c < examples/palic89/palic89_typed.c > "$T/p89t_trap.py"
 python3 stage1.py --trap --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/p89c_trap.py"
 PT="$T/pyr53_trap"
@@ -109,7 +110,7 @@ cp examples/pyr53/*.h examples/pyr53/*.c "$PT/"
  python3 "$ROOT/stage1.py" --trap --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
  python3 "$ROOT/stage1.py" --trap --use-rt --src pyr53_scalar.c < pyr53_scalar.c > pyr53_scalar.py)
 nt=0
-for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm tests/data/photo128.ppm tests/data/screen128.ppm tests/data/photo256.ppm; do
+for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm tests/data/photo128.ppm tests/data/screen128.ppm tests/data/photo256.ppm tests/data/clic_caroline_1000x333.ppm; do
     OTCC_LSAN=0 python3 "$T/p89t_trap.py" < "$f" > "$T/t.p89"
     OTCC_LSAN=0 python3 "$T/p89t_trap.py" < "$T/t.p89" > "$T/t.ppm"
     cmp "$f" "$T/t.ppm"
@@ -127,12 +128,12 @@ for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm 
 done
 echo "   --trap: palic89_typed, palic89_codec, modular pyr53 ($nt images each): 0 traps, 0 leaks"
 
-echo "== 10. gcc UBSan cross-check on three codecs (5 synthetic + 3 real crops)"
+echo "== 10. gcc UBSan cross-check on three codecs (5 synthetic + 4 real crops incl. CLIC 1000x333)"
 gcc -O2 -fsanitize=undefined -fno-sanitize-recover=all examples/palic89/palic89_typed.c -o "$T/p89t_ub"
 gcc -O2 -fsanitize=undefined -fno-sanitize-recover=all -w examples/palic89/palic89_codec.c -o "$T/p89c_ub"
 gcc -O2 -fsanitize=undefined -fno-sanitize-recover=all examples/pyr53/fse4_mini.c examples/pyr53/xf16_scalar.c examples/pyr53/pyr53_scalar.c -o "$T/p53_ub"
 nu=0
-for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm tests/data/photo128.ppm tests/data/screen128.ppm tests/data/photo256.ppm; do
+for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm tests/data/photo128.ppm tests/data/screen128.ppm tests/data/photo256.ppm tests/data/clic_caroline_1000x333.ppm; do
     "$T/p89t_ub" < "$f" > "$T/u.p89"
     "$T/p89t_ub" < "$T/u.p89" > "$T/u.ppm"
     cmp "$f" "$T/u.ppm"

@@ -64,11 +64,32 @@ int *glb_name;
 int *glb_ptr;
 int *glb_bt;
 int *glb_arr;
+int *glb_file;
+int *glb_line;
+int *glb_stat;
 int n_glb;
 
 int *fn_name;
 int *fn_ret; /* 0=int, 1=void, 2=ptr */
+int *fn_def; /* 0=proto, 1=defined, 2=imported */
+int *fn_file;
+int *fn_line;
+int *fn_stat;
+int *fn_called;
+int *fn_cfile;
+int *fn_cline;
 int n_fn;
+
+/* --- Include Paths & Unsequenced Side-Effects State --- */
+int *inc_dirs;
+int n_inc;
+int opt_werror;
+int *eu_calls;
+int n_eu_calls;
+int *eu_mod;
+int n_eu_mod;
+int *eu_read;
+int n_eu_read;
 
 /* --- Escape Analysis State --- */
 int *esc_name;
@@ -288,6 +309,57 @@ void err_str(int off) {
 void err_loc() {
     err_str(cur_file);
     fprintf(stderr, ":%d: error: ", src_line);
+}
+
+void warn_loc() {
+    err_str(cur_file);
+    if (opt_werror) {
+        fprintf(stderr, ":%d: error: ", src_line);
+        err_count++;
+    } else {
+        fprintf(stderr, ":%d: warning: ", src_line);
+    }
+}
+
+void eu_reset() {
+    n_eu_calls = 0;
+    n_eu_mod = 0;
+    n_eu_read = 0;
+}
+
+int eu_has(int *arr, int n, int name_off) {
+    int i = 0;
+    while (i < n) {
+        if (pool_eq(arr[i], name_off)) return 1;
+        i++;
+    }
+    return 0;
+}
+
+void eu_note_read(int name_off) {
+    if (in_sizeof) return;
+    if (eu_has(eu_mod, n_eu_mod, name_off)) {
+        warn_loc();
+        fprintf(stderr, "unsequenced modification and access to '");
+        err_str(name_off);
+        fprintf(stderr, "'\n");
+    }
+    if (n_eu_read < 120 && !eu_has(eu_read, n_eu_read, name_off)) {
+        eu_read[n_eu_read++] = name_off;
+    }
+}
+
+void eu_note_mod(int name_off) {
+    if (in_sizeof) return;
+    if (eu_has(eu_mod, n_eu_mod, name_off) || eu_has(eu_read, n_eu_read, name_off)) {
+        warn_loc();
+        fprintf(stderr, "unsequenced modification and access to '");
+        err_str(name_off);
+        fprintf(stderr, "'\n");
+    }
+    if (n_eu_mod < 120 && !eu_has(eu_mod, n_eu_mod, name_off)) {
+        eu_mod[n_eu_mod++] = name_off;
+    }
 }
 
 void err_tok_name(int t) {
@@ -588,6 +660,7 @@ void handle_pp() {
                     src_pos++;
                 }
                 fname[fl] = 0;
+                int inc_line = src_line;
                 if (src_pos < src_len && src[src_pos] == '"') src_pos++;
                 pp_skip_line();
 
@@ -618,44 +691,71 @@ void handle_pp() {
                 pool[pool_len] = 0;
                 pool_len++;
 
-                int *fp = __fopen_r(fname);
-                free(fname);
-                if (fp != 0) {
-                    int *hbuf = malloc(65536 * 4);
-                    int hlen = 0;
-                    while (hlen < 65530) {
-                        int ch = __fgetc(fp);
-                        if (ch < 0) break;
-                        hbuf[hlen] = ch;
-                        hlen++;
-                    }
-                    __fclose(fp);
-                    if (out_mode == 0) {
-                        /* Standalone unity build: splice header into src */
-                        int rem = src_len - src_pos;
-                        if (src_len + hlen + 2 < 250000) {
-                            memmove(src + src_pos + hlen + 1, src + src_pos, rem * 4);
-                            memcpy(src + src_pos, hbuf, hlen * 4);
-                            src[src_pos + hlen] = 10;
-                            src_len = src_len + hlen + 1;
-                        }
-                    } else {
-                        /* Modular mode: parse header declarations as imports */
-                        int *s_src = src; int s_pos = src_pos; int s_len = src_len; int s_line = src_line;
-                        int s_tok = tok; int s_num = tok_num; int s_id = tok_id;
-                        int s_uns = tok_is_uns; int s_nstr = tok_num_str;
-                        int s_hdr = in_hdr_mod; int s_cfile = cur_file;
-                        src = hbuf; src_pos = 0; src_len = hlen; src_line = 1;
-                        in_hdr_mod = mod_off; cur_file = hfile_off;
-                        next_tok();
-                        parse_program();
-                        src = s_src; src_pos = s_pos; src_len = s_len; src_line = s_line;
-                        tok = s_tok; tok_num = s_num; tok_id = s_id;
-                        tok_is_uns = s_uns; tok_num_str = s_nstr;
-                        in_hdr_mod = s_hdr; cur_file = s_cfile;
-                    }
-                    free(hbuf);
+                /* Search order: dir of cur_file, then cwd/fname, then -I dirs */
+                int *fp = 0;
+                unsigned char *pbuf = malloc(512);
+                int last_sl = -1;
+                k = 0;
+                while (pool[cur_file + k] != 0) {
+                    if (pool[cur_file + k] == '/' || pool[cur_file + k] == '\\') last_sl = k;
+                    k++;
                 }
+                if (last_sl >= 0 && fname[0] != '/') {
+                    int pl = 0;
+                    k = 0;
+                    while (k <= last_sl && pl < 250) { pbuf[pl++] = pool[cur_file + k]; k++; }
+                    k = 0;
+                    while (k < fl && pl < 500) { pbuf[pl++] = fname[k++]; }
+                    pbuf[pl] = 0;
+                    fp = __fopen_r(pbuf);
+                }
+                if (fp == 0) {
+                    fp = __fopen_r(fname);
+                }
+                int ii = 0;
+                while (fp == 0 && ii < n_inc) {
+                    int pl = 0;
+                    int d = inc_dirs[ii];
+                    while (pool[d] != 0 && pl < 250) { pbuf[pl++] = pool[d++]; }
+                    if (pl > 0 && pbuf[pl - 1] != '/') pbuf[pl++] = '/';
+                    k = 0;
+                    while (k < fl && pl < 500) { pbuf[pl++] = fname[k++]; }
+                    pbuf[pl] = 0;
+                    fp = __fopen_r(pbuf);
+                    ii++;
+                }
+                free(pbuf);
+                free(fname);
+                if (fp == 0) {
+                    err_str(cur_file);
+                    fprintf(stderr, ":%d: error: cannot open include file '", inc_line);
+                    err_str(hfile_off);
+                    fprintf(stderr, "'\n");
+                    exit(1);
+                }
+                int *hbuf = malloc(131072 * 4);
+                int hlen = 0;
+                while (hlen < 131060) {
+                    int ch = __fgetc(fp);
+                    if (ch < 0) break;
+                    hbuf[hlen] = ch;
+                    hlen++;
+                }
+                __fclose(fp);
+                int *s_src = src; int s_pos = src_pos; int s_len = src_len; int s_line = src_line;
+                int s_tok = tok; int s_num = tok_num; int s_id = tok_id;
+                int s_uns = tok_is_uns; int s_nstr = tok_num_str;
+                int s_hdr = in_hdr_mod; int s_cfile = cur_file;
+                src = hbuf; src_pos = 0; src_len = hlen; src_line = 1;
+                if (out_mode != 0) in_hdr_mod = mod_off;
+                cur_file = hfile_off;
+                next_tok();
+                parse_program();
+                src = s_src; src_pos = s_pos; src_len = s_len; src_line = s_line;
+                tok = s_tok; tok_num = s_num; tok_id = s_id;
+                tok_is_uns = s_uns; tok_num_str = s_nstr;
+                in_hdr_mod = s_hdr; cur_file = s_cfile;
+                free(hbuf);
                 return;
             }
         }
@@ -1099,18 +1199,50 @@ void scan_fn_body() {
     }
 }
 
-void reg_fn(int name_off, int ret_kind) {
+int find_fn(int name_off) {
     int i = 0;
     while (i < n_fn) {
-        if (pool_eq(fn_name[i], name_off)) {
-            fn_ret[i] = ret_kind;
-            return;
-        }
+        if (pool_eq(fn_name[i], name_off)) return i;
         i++;
+    }
+    return -1;
+}
+
+int reg_fn(int name_off, int ret_kind, int def_kind, int is_stat, int dline) {
+    int i = find_fn(name_off);
+    if (i >= 0) {
+        fn_ret[i] = ret_kind;
+        if (def_kind == 1) {
+            if (fn_def[i] == 1) {
+                err_str(cur_file);
+                fprintf(stderr, ":%d: error: redefinition of '", dline);
+                err_str(name_off);
+                fprintf(stderr, "'\n");
+                err_str(fn_file[i]);
+                fprintf(stderr, ":%d: note: previous definition is here\n", fn_line[i]);
+                err_count++;
+            } else {
+                fn_def[i] = 1;
+                fn_file[i] = cur_file;
+                fn_line[i] = dline;
+                fn_stat[i] = is_stat;
+            }
+        } else if (def_kind == 2 && fn_def[i] == 0) {
+            fn_def[i] = 2;
+        }
+        return i;
     }
     fn_name[n_fn] = name_off;
     fn_ret[n_fn] = ret_kind;
+    fn_def[n_fn] = def_kind;
+    fn_file[n_fn] = cur_file;
+    fn_line[n_fn] = dline;
+    fn_stat[n_fn] = is_stat;
+    fn_called[n_fn] = 0;
+    fn_cfile[n_fn] = cur_file;
+    fn_cline[n_fn] = dline;
     n_fn++;
+    return n_fn - 1;
 }
 
 int get_fn_ret(int name_off) {
@@ -1219,6 +1351,8 @@ int parse_primary() {
 
         /* Function call */
         if (tok == '(') {
+            int call_line = src_line;
+            int prev_calls = n_eu_calls;
             next_tok();
             int *args = malloc(32 * 4);
             int nargs = 0;
@@ -1231,6 +1365,21 @@ int parse_primary() {
                 }
             }
             expect(')');
+            if (!in_sizeof && !is_bitwidth(name)) {
+                int fidx = find_fn(name);
+                if (fidx >= 0 && !fn_called[fidx]) {
+                    fn_called[fidx] = 1;
+                    fn_cfile[fidx] = cur_file;
+                    fn_cline[fidx] = call_line;
+                }
+                if (eu_has(eu_calls, prev_calls, name)) {
+                    warn_loc();
+                    fprintf(stderr, "unsequenced side effects: '");
+                    err_str(name);
+                    fprintf(stderr, "' called twice; evaluation order is unspecified in C\n");
+                }
+                if (n_eu_calls < 120) eu_calls[n_eu_calls++] = name;
+            }
             if (is_bitwidth(name) && nargs == 1) {
                 int s = epos;
                 ech('('); ech('(');
@@ -1277,6 +1426,7 @@ int parse_primary() {
         /* Postfix ++ / -- on variable inside expression */
         if (tok == 28 || tok == 29) {
             int is_inc = (tok == 28);
+            eu_note_mod(name);
             next_tok();
             int s = epos;
             int do_t = (opt_trap && is_sym_ptr(name) == 0) ? 1 : 0;
@@ -1361,6 +1511,7 @@ int parse_primary() {
         }
 
         /* Plain variable */
+        eu_note_read(name);
         int s = epos;
         if (is_loc_esc(name)) {
             e_py_ident(name);
@@ -1606,6 +1757,7 @@ int parse_unary() {
         int is_inc = (tok == 28);
         next_tok();
         int name = tok_id;
+        eu_note_mod(name);
         next_tok();
         int s = epos;
         if (is_loc_esc(name)) {
@@ -1950,6 +2102,7 @@ int parse_and() {
     int lsz = expr_sz;
     while (tok == 24) {
         next_tok();
+        eu_reset();
         int b = parse_bitor();
         int s = epos;
         e_s6('(', '1', ' ', 'i', 'f', ' ');
@@ -1979,6 +2132,7 @@ int parse_or() {
     int lsz = expr_sz;
     while (tok == 25) {
         next_tok();
+        eu_reset();
         int b = parse_and();
         int s = epos;
         e_s6('(', '1', ' ', 'i', 'f', ' ');
@@ -2008,11 +2162,13 @@ int parse_ternary() {
     int lsz = expr_sz;
     if (tok == '?') {
         next_tok();
+        eu_reset();
         int tv = parse_expr();
         int tp = expr_is_ptr;
         int tu = expr_is_u32;
         int tsz = expr_sz;
         expect(':');
+        eu_reset();
         int fv = parse_ternary();
         int fu = expr_is_u32;
         int s = epos;
@@ -2077,6 +2233,13 @@ int parse_assign() {
             int op = tok;
             next_tok();
             int rhs = parse_assign();
+            if (!in_sizeof && eu_has(eu_mod, n_eu_mod, name)) {
+                warn_loc();
+                fprintf(stderr, "unsequenced modification and access to '");
+                err_str(name);
+                fprintf(stderr, "'\n");
+            }
+            if (n_eu_mod < 120 && !eu_has(eu_mod, n_eu_mod, name)) eu_mod[n_eu_mod++] = name;
             int ru = expr_is_u32;
             int lpk = is_sym_ptr(name);
             int lesc = is_loc_esc(name);
@@ -2278,6 +2441,12 @@ void emit_expr_stmt_body() {
             int op = tok;
             next_tok();
             int rhs = parse_assign();
+            if (!in_sizeof && eu_has(eu_mod, n_eu_mod, name)) {
+                warn_loc();
+                fprintf(stderr, "unsequenced modification and access to '");
+                err_str(name);
+                fprintf(stderr, "'\n");
+            }
             int ru = expr_is_u32;
             int lesc = is_loc_esc(name);
             print_py_ident(name);
@@ -2419,6 +2588,7 @@ void parse_local_decl() {
             }
         } else if (tok == '=') {
             next_tok();
+            eu_reset();
             int init = parse_assign();
             int iu = expr_is_u32;
             if (pk >= 1 && pk <= 6 && expr_is_ptr != pk) {
@@ -2483,6 +2653,7 @@ void parse_stmt_or_block() {
 
 void parse_stmt() {
     epos = 0;
+    eu_reset();
     if (tok == '{') { parse_block(); return; }
     if (tok == ';') { next_tok(); return; }
     int st_line = src_line;
@@ -2507,6 +2678,7 @@ void parse_stmt() {
             if (tok == 12) {
                 next_tok();
                 expect('(');
+                eu_reset();
                 int c2 = parse_expr();
                 expect(')');
                 rec_line(el_line);
@@ -2569,6 +2741,7 @@ void parse_stmt() {
         int cond_line = src_line;
         if (tok != ';') {
             has_cond = 1;
+            eu_reset();
             cond_off = parse_expr();
         }
         expect(';');
@@ -2630,6 +2803,7 @@ void parse_stmt() {
             src_pos = step_pos; src_line = step_line; tok = step_tok; tok_num = step_num; tok_id = step_id;
             tok_is_uns = step_uns; tok_num_str = step_nstr;
             rec_line(step_line);
+            eu_reset();
             emit_indent();
             emit_expr_stmt_body();
             nl();
@@ -2740,7 +2914,13 @@ void emit_globals_decl(int *pnames, int nparams) {
 void parse_program() {
     while (tok != 0) {
         int is_ext = 0;
-        if (tok == 135) { is_ext = 1; next_tok(); }
+        int is_stat = 0;
+        while (tok == 135 || tok == 136) {
+            if (tok == 135) is_ext = 1;
+            if (tok == 136) is_stat = 1;
+            next_tok();
+        }
+        int decl_line = src_line;
         if (!is_type_tok(tok)) {
             err_loc();
             fprintf(stderr, "expected type at top level, got ");
@@ -2756,7 +2936,6 @@ void parse_program() {
         next_tok();
 
         if (tok == '(') {
-            reg_fn(name, is_ptr);
             next_tok();
             int *pnames = malloc(32 * 4);
             int *pptr = malloc(32 * 4);
@@ -2786,11 +2965,19 @@ void parse_program() {
             if (tok == ';') {
                 next_tok();
                 if (in_hdr_mod >= 0 && (self_mod < 0 || !pool_eq(in_hdr_mod, self_mod))) {
-                    printf("from ");
-                    print_pool(in_hdr_mod);
-                    printf(" import ");
+                    reg_fn(name, is_ptr, 2, 0, decl_line);
+                    ensure_mod_import(in_hdr_mod);
                     print_py_ident(name);
+                    printf(" = _link(");
+                    print_pool(in_hdr_mod);
+                    printf(", '");
+                    print_py_ident(name);
+                    printf("', '");
+                    print_pool(cur_file);
+                    printf("', %d)", decl_line);
                     nl();
+                } else {
+                    reg_fn(name, is_ptr, 0, is_stat, decl_line);
                 }
                 free(pnames);
                 free(pptr);
@@ -2798,6 +2985,7 @@ void parse_program() {
                 continue;
             }
 
+            reg_fn(name, is_ptr, 1, is_stat, decl_line);
             if (pool_eq_lit(name, 'm', 'a', 'i', 'n', 0, 0, 0, 0)) main_nparams = nparams;
             n_loc = 0;
             if (tok == '{') scan_fn_body();
@@ -2877,20 +3065,42 @@ void parse_program() {
             expect(';');
             if (is_ext && in_hdr_mod >= 0 && (self_mod < 0 || !pool_eq(in_hdr_mod, self_mod))) {
                 ensure_mod_import(in_hdr_mod);
+                printf("_link(");
+                print_pool(in_hdr_mod);
+                printf(", '");
+                print_py_ident(name);
+                printf("', '");
+                print_pool(cur_file);
+                printf("', %d)", decl_line);
+                nl();
                 add_ext(name, in_hdr_mod, is_ptr, bt);
             } else if (!is_ext) {
-                glb_name[n_glb] = name;
-                glb_ptr[n_glb] = is_ptr;
-                glb_bt[n_glb] = bt;
-                glb_arr[n_glb] = arr_n;
-                n_glb++;
-                print_py_ident(name);
-                if (arr_n > 0) {
-                    printf(" = _arr(%d, ", arr_n);
-                    print_fmt_tok(bt);
-                    putchar(')'); nl();
+                int gidx = find_glb(name);
+                if (gidx >= 0) {
+                    err_str(cur_file);
+                    fprintf(stderr, ":%d: error: redefinition of '", decl_line);
+                    err_str(name);
+                    fprintf(stderr, "'\n");
+                    err_str(glb_file[gidx]);
+                    fprintf(stderr, ":%d: note: previous definition is here\n", glb_line[gidx]);
+                    err_count++;
                 } else {
-                    printf(" = %d", init_val); nl();
+                    glb_name[n_glb] = name;
+                    glb_ptr[n_glb] = is_ptr;
+                    glb_bt[n_glb] = bt;
+                    glb_arr[n_glb] = arr_n;
+                    glb_file[n_glb] = cur_file;
+                    glb_line[n_glb] = decl_line;
+                    glb_stat[n_glb] = is_stat;
+                    n_glb++;
+                    print_py_ident(name);
+                    if (arr_n > 0) {
+                        printf(" = _arr(%d, ", arr_n);
+                        print_fmt_tok(bt);
+                        putchar(')'); nl();
+                    } else {
+                        printf(" = %d", init_val); nl();
+                    }
                 }
             }
         }
@@ -3207,6 +3417,13 @@ void emit_runtime() {
     printf("        _check_leaks()\n");
     printf("    sys.exit(int(code))\n\n");
 
+    printf("def _link(mod, name, cfile, cline):\n");
+    printf("    ex = getattr(mod, '_EXPORTS', None)\n");
+    printf("    if (ex is not None and name not in ex) or not hasattr(mod, name):\n");
+    printf("        sys.stderr.write(f\"{cfile}:{cline}: link error: undefined reference to '{name}'\\n\")\n");
+    printf("        sys.exit(1)\n");
+    printf("    return getattr(mod, name)\n\n");
+
     printf("def _run_main(fn, nparams):\n");
     printf("    try:\n");
     printf("        rc = fn(len(_ARGV), _ARGV) if nparams == 2 else fn()\n");
@@ -3252,7 +3469,7 @@ void emit_runtime() {
     printf("    if isinstance(rc, int) and rc != 0:\n");
     printf("        sys.exit(rc)\n");
     printf("    _check_leaks()\n\n");
-    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']\n\n");
+    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
 }
 
 int main(int argc, char **argv) {
@@ -3263,30 +3480,13 @@ int main(int argc, char **argv) {
     err_count = 0;
     in_sizeof = 0;
     opt_trap = 0;
-    int arg_src_idx = -1;
-    int arg_file_idx = -1;
-    int arg_mod_idx = -1;
-    int ai = 1;
-    while (ai < argc) {
-        if (argv[ai][0] == '-' && argv[ai][1] == '-') {
-            if (argv[ai][2] == 'e') {
-                emit_runtime();
-                return 0;
-            } else if (argv[ai][2] == 'm') {
-                out_mode = 1;
-                if (ai + 1 < argc) { ai++; arg_mod_idx = ai; }
-            } else if (argv[ai][2] == 'u') {
-                out_mode = 2;
-            } else if (argv[ai][2] == 's') {
-                if (ai + 1 < argc) { ai++; arg_src_idx = ai; }
-            } else if (argv[ai][2] == 't') {
-                opt_trap = 1;
-            }
-        } else {
-            arg_file_idx = ai;
-        }
-        ai++;
+    opt_werror = 0;
+
+    if (argc >= 2 && argv[1][0] == '-' && argv[1][1] == '-' && argv[1][2] == 'e') {
+        emit_runtime();
+        return 0;
     }
+
     src = malloc(250000 * 4);
     pool = malloc(250000 * 4);
     ebuf = malloc(250000 * 4);
@@ -3300,8 +3500,18 @@ int main(int argc, char **argv) {
     glb_ptr = malloc(512 * 4);
     glb_bt = malloc(512 * 4);
     glb_arr = malloc(512 * 4);
+    glb_file = malloc(512 * 4);
+    glb_line = malloc(512 * 4);
+    glb_stat = malloc(512 * 4);
     fn_name = malloc(512 * 4);
     fn_ret = malloc(512 * 4);
+    fn_def = malloc(512 * 4);
+    fn_file = malloc(512 * 4);
+    fn_line = malloc(512 * 4);
+    fn_stat = malloc(512 * 4);
+    fn_called = malloc(512 * 4);
+    fn_cfile = malloc(512 * 4);
+    fn_cline = malloc(512 * 4);
     esc_name = malloc(128 * 4);
     n_esc = 0;
     mac_name = malloc(256 * 4);
@@ -3320,6 +3530,106 @@ int main(int argc, char **argv) {
     lmap_py = malloc(32768 * 4);
     lmap_c = malloc(32768 * 4);
     n_lmap = 0;
+    inc_dirs = malloc(64 * 4);
+    n_inc = 0;
+    eu_calls = malloc(128 * 4);
+    eu_mod = malloc(128 * 4);
+    eu_read = malloc(128 * 4);
+    eu_reset();
+
+    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 820, EOF = -1 */
+    int m1 = pool_len;
+    pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
+    pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
+    pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
+    def_mac(m1, 8);
+
+    int m2 = pool_len;
+    pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
+    pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
+    pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
+    pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
+    pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
+    def_mac(m2, 820);
+
+    int m3 = pool_len;
+    pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;
+    def_mac(m3, -1);
+
+    int arg_src_idx = -1;
+    int arg_file_idx = -1;
+    int arg_mod_idx = -1;
+    int ai = 1;
+    while (ai < argc) {
+        if (argv[ai][0] == '-' && argv[ai][1] == '-') {
+            if (argv[ai][2] == 'm') {
+                out_mode = 1;
+                if (ai + 1 < argc) { ai++; arg_mod_idx = ai; }
+            } else if (argv[ai][2] == 'u') {
+                out_mode = 2;
+            } else if (argv[ai][2] == 's') {
+                if (ai + 1 < argc) { ai++; arg_src_idx = ai; }
+            } else if (argv[ai][2] == 't') {
+                opt_trap = 1;
+            } else if (argv[ai][2] == 'W') {
+                opt_werror = 1;
+            } else {
+                fprintf(stderr, "error: unknown option '%s'\n", argv[ai]);
+                return 1;
+            }
+        } else if (argv[ai][0] == '-' && argv[ai][1] != 0) {
+            int opt = argv[ai][1];
+            if (opt == 'D' || opt == 'U' || opt == 'I') {
+                int arg_i = ai;
+                int off = 2;
+                if (argv[ai][2] == 0) {
+                    if (ai + 1 >= argc) {
+                        fprintf(stderr, "error: missing argument after '-%c'\n", opt);
+                        return 1;
+                    }
+                    ai++;
+                    arg_i = ai;
+                    off = 0;
+                }
+                if (opt == 'I') {
+                    if (n_inc < 60) {
+                        int ds = pool_len;
+                        while (argv[arg_i][off] != 0) pool[pool_len++] = argv[arg_i][off++];
+                        pool[pool_len++] = 0;
+                        inc_dirs[n_inc++] = ds;
+                    }
+                } else if (opt == 'U') {
+                    int ns = pool_len;
+                    while (argv[arg_i][off] != 0) pool[pool_len++] = argv[arg_i][off++];
+                    pool[pool_len++] = 0;
+                    undef_mac(ns);
+                } else {
+                    int ns = pool_len;
+                    while (argv[arg_i][off] != 0 && argv[arg_i][off] != '=') pool[pool_len++] = argv[arg_i][off++];
+                    pool[pool_len++] = 0;
+                    int val = 1;
+                    if (argv[arg_i][off] == '=') {
+                        off++;
+                        int neg = 0;
+                        if (argv[arg_i][off] == '-') { neg = 1; off++; }
+                        val = 0;
+                        while (argv[arg_i][off] >= '0' && argv[arg_i][off] <= '9') {
+                            val = val * 10 + (argv[arg_i][off] - '0');
+                            off++;
+                        }
+                        if (neg) val = -val;
+                    }
+                    def_mac(ns, val);
+                }
+            } else {
+                fprintf(stderr, "error: unknown option '%s'\n", argv[ai]);
+                return 1;
+            }
+        } else {
+            arg_file_idx = ai;
+        }
+        ai++;
+    }
 
     if (arg_mod_idx >= 0) {
         self_mod = pool_len;
@@ -3350,24 +3660,7 @@ int main(int argc, char **argv) {
         pool[pool_len++] = '>'; pool[pool_len++] = 0;
     }
 
-    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 800, EOF = -1 */
-    int m1 = pool_len;
-    pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
-    pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
-    pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m1, 8);
 
-    int m2 = pool_len;
-    pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
-    pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
-    pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
-    pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
-    pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 810);
-
-    int m3 = pool_len;
-    pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;
-    def_mac(m3, -1);
 
     src_len = 0;
     if (arg_file_idx >= 0) {
@@ -3412,6 +3705,19 @@ int main(int argc, char **argv) {
     next_tok();
     parse_program();
 
+    /* Check for declared-but-undefined functions that were called */
+    int fi = 0;
+    while (fi < n_fn) {
+        if (fn_def[fi] == 0 && fn_called[fi]) {
+            err_str(fn_cfile[fi]);
+            fprintf(stderr, ":%d: error: undefined reference to '", fn_cline[fi]);
+            err_str(fn_name[fi]);
+            fprintf(stderr, "'\n");
+            err_count++;
+        }
+        fi++;
+    }
+
     if (err_count == 0) {
         printf("_LMAP = [");
         int li = 0;
@@ -3422,18 +3728,41 @@ int main(int argc, char **argv) {
         }
         printf("]\n");
 
-        if (out_mode != 1) {
+        if (out_mode == 1) {
+            printf("_EXPORTS = frozenset([");
+            int first_ex = 1;
+            fi = 0;
+            while (fi < n_fn) {
+                if (fn_def[fi] == 1 && !fn_stat[fi]) {
+                    if (!first_ex) putchar(',');
+                    putchar('\''); print_py_ident(fn_name[fi]); putchar('\'');
+                    first_ex = 0;
+                }
+                fi++;
+            }
+            int gi = 0;
+            while (gi < n_glb) {
+                if (!glb_stat[gi]) {
+                    if (!first_ex) putchar(',');
+                    putchar('\''); print_py_ident(glb_name[gi]); putchar('\'');
+                    first_ex = 0;
+                }
+                gi++;
+            }
+            printf("])\n");
+        } else {
             printf("if __name__ == '__main__':\n");
             printf("    _run_main(main, %d)\n", main_nparams);
         }
     }
     free(src); free(pool); free(ebuf); free(str_buf);
     free(loc_name); free(loc_ptr); free(loc_bt); free(loc_arr); free(loc_esc);
-    free(glb_name); free(glb_ptr); free(glb_bt); free(glb_arr);
-    free(fn_name); free(fn_ret); free(esc_name);
+    free(glb_name); free(glb_ptr); free(glb_bt); free(glb_arr); free(glb_file); free(glb_line); free(glb_stat);
+    free(fn_name); free(fn_ret); free(fn_def); free(fn_file); free(fn_line); free(fn_stat);
+    free(fn_called); free(fn_cfile); free(fn_cline); free(esc_name);
     free(mac_name); free(mac_val); free(mac_def); free(pp_active);
     free(ext_name); free(ext_mod); free(ext_ptr); free(ext_bt); free(imp_mod);
-    free(lmap_py); free(lmap_c);
+    free(lmap_py); free(lmap_c); free(inc_dirs); free(eu_calls); free(eu_mod); free(eu_read);
     if (err_count > 0) return 1;
     return 0;
 }

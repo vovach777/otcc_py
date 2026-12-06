@@ -308,6 +308,13 @@ def _exit(code):
         _check_leaks()
     sys.exit(int(code))
 
+def _link(mod, name, cfile, cline):
+    ex = getattr(mod, '_EXPORTS', None)
+    if (ex is not None and name not in ex) or not hasattr(mod, name):
+        sys.stderr.write(f"{cfile}:{cline}: link error: undefined reference to '{name}'\n")
+        sys.exit(1)
+    return getattr(mod, name)
+
 def _run_main(fn, nparams):
     try:
         rc = fn(len(_ARGV), _ARGV) if nparams == 2 else fn()
@@ -354,7 +361,7 @@ def _run_main(fn, nparams):
         sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']
+__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = sys._getframe().f_lineno

@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.2 — 2026-12-06
+- Converted the entire `bs` bit accumulator in `examples/pyr53/fse4_mini.c` (`fse_write_ncount` lines 122, 131, 134, 141, 152, 166) and variable-shift bit helpers (`bc_add`, `in_u32`, `in_var`, `mw_put`) to `unsigned` arithmetic after auditing every shift in `examples/pyr53/`. Added `tests/data/clic_caroline_1000x333.ppm` to sections 9 & 10 of `check.sh`; `.p53` streams remain byte-for-byte identical to `0568a87`.
+- Added compiler warnings for unsequenced side effects (`file:line: warning: unsequenced ...`): same function called twice in one full expression (`in_u8() | (in_u8() << 8)`) and variable modified and accessed/modified again (`a[i] = i++`, `i = i++ + 1`), respecting sequence points (`&&`, `||`, `?:`). Added `--Werror` flag.
+- Added `-DNAME[=VAL]`, `-UNAME`, `-Idir` / `-I dir` CLI preprocessor options, `#include` not-found compile error with `file:line`, and `error: unknown option` for unrecognized `-` flags.
+- Added redefinition compile errors (`error: redefinition of '...'` + `note: previous definition is here`) across standalone `#include` amalgamations and single TUs, compile-time undefined-reference check for bare prototypes, and modular `static` non-export via `_EXPORTS` + `_link()` import-time link check before `main()`.
+- Bumped `__OTCC_PY_VERSION__` to `820` (`__OTCC_PY__ = 8`). Added `tests/diag/unseq_*.c`, `tests/diag/cli_pp.c`, and `tests/test_link_static.py` to `check.sh`.
+
 ## v8.1 — 2026-12-06
 - Extended `--trap` to catch all C shift undefined behaviors matching GCC UBSan: left shift of negative signed value (`left shift of negative value`) and shift exponent `< 0` or `>= 32` for `<<`, `>>`, `<<=`, `>>=` (`shift exponent out of range`), in addition to signed overflow (`signed integer overflow`). Unsigned (`u32`) shifts remain untouched; zero overhead without `--trap`.
 - Fixed 4 real shift UBs in `examples/pyr53/` (`fse4_mini.c:122` `65535u << bc`, `fse4_mini.c:378` `(unsigned int)val << 20`, `xf16_scalar.c:17` and `pyr53_scalar.c:116` unsigned `zz16`) plus 2 unspecified-evaluation-order reads (`in_u8() | (in_u8() << 8)` at `pyr53_scalar.c:498` and `914`) uncovered by UBSan; `.p53` streams and decoded pixels remain byte-for-byte identical to `4a57688`.

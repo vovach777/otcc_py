@@ -93,7 +93,7 @@ int in_u16_at(int at) {
 }
 
 int in_u32_at(int at) {
-    return g_in[at] | (g_in[at + 1] << 8) | (g_in[at + 2] << 16) | (g_in[at + 3] << 24);
+    return (int)((unsigned int)g_in[at] | ((unsigned int)g_in[at + 1] << 8) | ((unsigned int)g_in[at + 2] << 16) | ((unsigned int)g_in[at + 3] << 24));
 }
 
 int in_var() {
@@ -101,7 +101,7 @@ int in_var() {
     int s = 0;
     while (1) {
         int c = in_u8();
-        v = v | ((c & 127) << s);
+        v = (int)((unsigned int)v | ((unsigned int)(c & 127) << s));
         if ((c & 128) == 0) return v;
         s = s + 7;
     }
@@ -167,7 +167,7 @@ void mw_init(unsigned char *p) {
 
 void mw_put(int val, int nb) {
     if (nb == 0) return;
-    g_mw_acc = g_mw_acc | (val << g_mw_cnt);
+    g_mw_acc = (int)((unsigned int)g_mw_acc | ((unsigned int)val << g_mw_cnt));
     g_mw_cnt = g_mw_cnt + nb;
     while (g_mw_cnt >= 8) {
         g_mw_buf[g_mw_len] = g_mw_acc & 255;
