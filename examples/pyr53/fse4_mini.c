@@ -119,12 +119,12 @@ int fse_write_ncount(unsigned char *dst, int dst_cap, short *norm, int max_sym, 
             if (sym == alpha) break;
             while (sym >= start + 24) {
                 start = start + 24;
-                bs = bs + (65535 << bc);
+                int ubs = (int)((unsigned int)bs + (65535u << bc));
                 if (out_pos + 2 > dst_cap) return -1;
-                dst[out_pos] = bs & 255;
-                dst[out_pos + 1] = (bs >> 8) & 255;
+                dst[out_pos] = ubs & 255;
+                dst[out_pos + 1] = (ubs >> 8) & 255;
                 out_pos = out_pos + 2;
-                bs = (bs >> 16) & 65535;
+                bs = (int)((unsigned int)ubs >> 16);
             }
             while (sym >= start + 3) {
                 start = start + 3;
@@ -375,7 +375,7 @@ int fse_build_dtable(int *T, short *norm, int max_sym, int tl, int do_unzz) {
         int val = do_unzz ? fse_unzz16(sym) : sym;
         int base = ((ns << nb) - ts) & 65535;
         /* Store signed value in upper bits via arithmetic shift */
-        T[u] = base | (nb << 16) | (val << 20);
+        T[u] = (int)((unsigned int)base | ((unsigned int)nb << 16) | ((unsigned int)val << 20));
         u++;
     }
     free(nxt);

@@ -1,5 +1,11 @@
 # Changelog
 
+## v8.1 — 2026-12-06
+- Extended `--trap` to catch all C shift undefined behaviors matching GCC UBSan: left shift of negative signed value (`left shift of negative value`) and shift exponent `< 0` or `>= 32` for `<<`, `>>`, `<<=`, `>>=` (`shift exponent out of range`), in addition to signed overflow (`signed integer overflow`). Unsigned (`u32`) shifts remain untouched; zero overhead without `--trap`.
+- Fixed 4 real shift UBs in `examples/pyr53/` (`fse4_mini.c:122` `65535u << bc`, `fse4_mini.c:378` `(unsigned int)val << 20`, `xf16_scalar.c:17` and `pyr53_scalar.c:116` unsigned `zz16`) plus 2 unspecified-evaluation-order reads (`in_u8() | (in_u8() << 8)` at `pyr53_scalar.c:498` and `914`) uncovered by UBSan; `.p53` streams and decoded pixels remain byte-for-byte identical to `4a57688`.
+- Added real test crops (`tests/data/photo128.ppm`, `screen128.ppm`, `photo256.ppm`), `tests/diag/trap_shl_neg.c`, `tests/diag/trap_sh_exp.c`, and a new `gcc -O2 -fsanitize=undefined -fno-sanitize-recover=all` cross-check section in `check.sh` across all three codecs.
+- Bumped `__OTCC_PY_VERSION__` to `810` (`__OTCC_PY__ = 8`).
+
 ## v8 — 2026-12-06
 - Implemented full C89 §3.3.3 `sizeof` grammar: `sizeof unary-expression` without parentheses (`sizeof *q`, `sizeof c + 1`, `sizeof *q * n`, `sizeof buf / sizeof buf[0]`) and `sizeof (type-name)` (`sizeof (int) * n` parsed as `(sizeof(int)) * n`).
 - Added `<<=` and `>>=` compound shift assignment operators.

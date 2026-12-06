@@ -42,14 +42,14 @@ cmp s1.py s2.py                          # identical, and equal to stage1.py
 
 Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89 (typed + unmodified), modular build, pyr53 (`-a 12/-a 14`), diagnostics, `--trap`: `sh check.sh`.
 
-## The dialect (v8)
+## The dialect (v8.1)
 
 - **Data model (LLP64):** `char` = 1, `short` = 2, `int` = 4, `long` = 4, pointer (`T *`) = 8. `long long` is rejected with a compile error.
 - **Types & `unsigned` rule:** `int`, `long`, `short`, `char`, `signed char`, `void`, and pointers/arrays of them (including `unsigned char *`, `unsigned short *`, `unsigned int *`, and fixed-size local/global arrays `T a[N]`). **Scalar `unsigned` variables/parameters are rejected at compile time** (`unsigned` is memory-only plus explicit casts `(unsigned int)x`, `(unsigned short)x`, `(unsigned char)x` and `u`/`U` integer literals).
 - **32-bit unsigned expressions (`u32`):** values from `(unsigned int)x`, `*p`/`p[i]` on `unsigned int *`, and `u`/`U` literals propagate `u32` semantics: `+`, `-`, `*`, `<<`, `~`, unary `-` wrap mod $2^{32}$; `>>`, `&`, `|`, `^`, `/`, `%` preserve `u32`; assigning `u32` to `int` narrows via `_i32()`; **mixed signed/unsigned comparisons (`-1 < 1u`) are rejected at compile time**.
 - **Statements and expressions:** `if/else`, `while`, `for` (including `continue`), `break`, `return`, `?:`, short-circuit `&&`/`||`, all arithmetic/bitwise/shift operators (including `<<=`/`>>=`), `*p = rhs`, `&local` and `&a[i]` (via escape analysis — non-escaped locals remain plain Python variables), C89 `sizeof(type)` and `sizeof unary-expression` (with or without parentheses), `static`, `const`, `extern` globals across modules.
 - **Library:** `getchar`, `putchar`, `printf`, `fprintf(stderr, ...)` (`%d %i %u %x %s %c %%`), `EOF`, `atoi`, `malloc`, `calloc`, `free`, `memcpy`, `memmove`, `memset`, `exit`.
-- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 800`, `EOF = -1`.
+- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 810`, `EOF = -1`.
 - **Intrinsic:** `__bitwidth(x)` = `x ? 32 - __builtin_clz((unsigned)x) : 0`.
 
 Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch`, `goto`, general pointers to pointers (beyond `char **argv`), variadic functions other than `printf`/`fprintf`, function-like macros.
@@ -60,7 +60,7 @@ Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch
 |---|---|
 | syntax / dialect error (`unsigned` scalar, `long long`, mixed signed/unsigned compare) | `file.c:line: error: ...` on stderr, exit code 1 |
 | `/`, `%` | truncate toward zero, as in C; division by zero → C runtime error on stderr, exit 1 |
-| `int` in local variables | Python integer, unbounded by default; with `--trap`, signed `+`, `-`, `*`, `/`, `<<`, unary `-`, `++`, `--`, `+=`, `-=`, `*=`, `/=`, `<<=` check `[-2^31, 2^31-1]` and report `file.c:line: in func(): runtime error: signed integer overflow` (exit 1) |
+| `int` in local variables | Python integer, unbounded by default; with `--trap`, signed `+`, `-`, `*`, `/`, unary `-`, `++`, `--`, `+=`, `-=`, `*=`, `/=` check `[-2^31, 2^31-1]` (`signed integer overflow`), and signed `<<`, `>>`, `<<=`, `>>=` also check `x < 0` on left shift (`left shift of negative value`) and shift exponent `< 0` or `>= 32` (`shift exponent out of range`), exit 1 |
 | store out of element type's range (incl. unsigned memory) | trap: `file.c:line: in func(): runtime error: value out of range for typed memory`, exit 1 (use explicit `(unsigned ...)(...)` for intentional wrap) |
 | out-of-bounds read/write (negative offsets too) | `file.c:line: in func(): runtime error: out-of-bounds memory access`, exit 1 |
 | use after `free` or stack-use-after-return (`&a[0]` of local array) | `file.c:line: in func(): runtime error: use-after-free (operation forbidden on released memoryview object)`, exit 1 |
@@ -81,7 +81,7 @@ palic89 on CPython 3.11: about 170–260 thousand pixels per second for photos, 
 | `tests/test_semantics.c`, `tests/test_types.c`, `tests/test_pp_intrinsics.c` | output is compared with gcc |
 | `tests/test_asan.py` | use-after-free, double/interior free, negative pointers, leaks |
 | `tests/test_modules.py` | split `otcc_rt.py`, `#include`, `extern` globals, `argc/argv`, cross-module UAF |
-| `tests/test_diag.py`, `tests/diag/` | v7/v8 dialect, `sizeof` unary, `--trap`, and diagnostics suite |
+| `tests/test_diag.py`, `tests/diag/`, `tests/data/` | v7/v8.1 dialect, `sizeof` unary, `--trap`, real PPM crops, and diagnostics suite |
 | `examples/palic89/palic89_typed.c` / `.py` | PALIC-1 typed codec and its compiled Python |
 | `examples/palic89/palic89_codec.c` | codec-Argon's unmodified PALIC-1 C89 codec |
 | `examples/palic89/make_tests.py` | edge-size test images (noise, gradients, flat, extremes) |

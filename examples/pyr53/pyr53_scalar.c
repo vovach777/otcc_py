@@ -113,7 +113,7 @@ int imin(int a, int b) { if (a < b) return a; return b; }
 int imax(int a, int b) { if (a > b) return a; return b; }
 int iabs(int v) { if (v < 0) return -v; return v; }
 
-int zz16(int v) { return ((v << 1) ^ (v >> 15)) & 65535; }
+int zz16(int v) { return (int)((((unsigned int)v << 1) ^ (unsigned int)(v >> 15)) & 65535u); }
 int unzz16(int z) { if (z & 1) return -((z + 1) >> 1); return z >> 1; }
 
 unsigned short *g_e25_base;
@@ -495,7 +495,7 @@ void dec_ll(short *P, int W, short *tE, short *tO) {
     int sw = bw + ((bw & 63) == 0 ? 8 : 0);
     short *buf = malloc(sw * bh * sizeof(short));
 
-    int dc_u = in_u8() | (in_u8() << 8);
+    int dc_lo = in_u8(); int dc_hi = in_u8(); int dc_u = dc_lo | (dc_hi << 8);
     int dc = (short)dc_u;
     if (bw == 1 && bh == 1) {
         P[br0 * W] = dc;
@@ -911,7 +911,7 @@ void dec_detail(short *P, int W, int pi, int bi, unsigned char *kcp) {
             short *r = P + (br0 + y * brs) * W + bx0;
             int x = 0;
             while (x < w) {
-                int v = in_u8() | (in_u8() << 8);
+                int v_lo = in_u8(); int v_hi = in_u8(); int v = v_lo | (v_hi << 8);
                 r[x] = unzz16(v);
                 x++;
             }

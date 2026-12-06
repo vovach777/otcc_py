@@ -71,6 +71,21 @@ def _chk32(v):
         raise OverflowError('signed integer overflow')
     return v
 
+def _shl32(a, b):
+    if b < 0 or b >= 32:
+        raise OverflowError('shift exponent out of range')
+    if a < 0:
+        raise OverflowError('left shift of negative value')
+    v = a << b
+    if v < -2147483648 or v > 2147483647:
+        raise OverflowError('signed integer overflow')
+    return v
+
+def _shr32(a, b):
+    if b < 0 or b >= 32:
+        raise OverflowError('shift exponent out of range')
+    return a >> b
+
 def _cdiv(a, b):
     if a >= 0 and b > 0:
         return a // b
@@ -329,7 +344,7 @@ def _run_main(fn, nparams):
         elif isinstance(e, ZeroDivisionError):
             msg = 'integer division by zero'
         elif isinstance(e, OverflowError):
-            msg = 'signed integer overflow'
+            msg = str(e)
         else:
             msg = str(e)
         sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
@@ -339,7 +354,7 @@ def _run_main(fn, nparams):
         sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']
+__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = sys._getframe().f_lineno

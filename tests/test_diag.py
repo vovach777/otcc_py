@@ -34,6 +34,8 @@ TRAP_ERR_TESTS = [
     ("trap_mul.c", "trap_mul.c:1: in f(): runtime error: signed integer overflow"),
     ("trap_shl.c", "trap_shl.c:4: in main(): runtime error: signed integer overflow"),
     ("trap_inc.c", "trap_inc.c:5: in main(): runtime error: signed integer overflow"),
+    ("trap_shl_neg.c", "trap_shl_neg.c:4: in main(): runtime error: left shift of negative value"),
+    ("trap_sh_exp.c", "trap_sh_exp.c:4: in main(): runtime error: shift exponent out of range"),
 ]
 
 with tempfile.TemporaryDirectory() as td:

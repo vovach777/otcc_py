@@ -14,7 +14,7 @@ int xf_clamp8(int v) {
 }
 
 int xf_zz16(int v) {
-    return ((v << 1) ^ (v >> 15)) & 65535;
+    return (int)((((unsigned int)v << 1) ^ (unsigned int)(v >> 15)) & 65535u);
 }
 
 void xf16_rct(unsigned char *rgb, int n, short *Y, short *U, short *V) {
