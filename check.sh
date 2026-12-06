@@ -146,4 +146,12 @@ for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm 
     nu=$((nu + 1))
 done
 echo "   gcc UBSan: palic89_typed, palic89_codec, pyr53 ($nu images each): 0 UB"
+echo "== 11. --pedantic scan on otcc_py.c and three codecs"
+python3 stage1.py --pedantic --Werror --src otcc_py.c < otcc_py.c > /dev/null
+python3 stage1.py --pedantic --Werror --src palic89_typed.c < examples/palic89/palic89_typed.c > /dev/null
+python3 stage1.py --pedantic --Werror --src palic89_codec.c < examples/palic89/palic89_codec.c > /dev/null
+python3 stage1.py --pedantic --Werror --mod fse4_mini -I examples/pyr53 < examples/pyr53/fse4_mini.c > /dev/null
+python3 stage1.py --pedantic --Werror --mod xf16_scalar -I examples/pyr53 < examples/pyr53/xf16_scalar.c > /dev/null
+python3 stage1.py --pedantic --Werror --use-rt -I examples/pyr53 --src pyr53_scalar.c < examples/pyr53/pyr53_scalar.c > /dev/null
+echo "   --pedantic: otcc_py.c, palic89_typed, palic89_codec, pyr53: 0 warnings"
 echo "ALL OK"

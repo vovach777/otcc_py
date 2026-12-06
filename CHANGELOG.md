@@ -1,5 +1,10 @@
 # Changelog
 
+## v8.3 — 2026-12-06
+- Added `--pedantic` CLI flag (warnings-only, separate from `--trap`): moved the `'f' called twice` unsequenced-call heuristic behind `--pedantic` so pure expressions like `iabs(a) + iabs(b)` stay silent by default while `--pedantic --Werror` still catches `in_u8() | (in_u8() << 8)`.
+- Kept unsequenced variable modification/access warnings (`a[i] = i++`, `i = i++ + 1`) enabled by default (always UB in C, zero false positives).
+- Bumped `__OTCC_PY_VERSION__` to `830` (`__OTCC_PY__ = 8`). Added `tests/diag/fp.c`, updated `tests/test_diag.py`, and added section 11 (`--pedantic --Werror` scan on `otcc_py.c` and all three codecs — 0 warnings) to `check.sh`.
+
 ## v8.2 — 2026-12-06
 - Converted the entire `bs` bit accumulator in `examples/pyr53/fse4_mini.c` (`fse_write_ncount` lines 122, 131, 134, 141, 152, 166) and variable-shift bit helpers (`bc_add`, `in_u32`, `in_var`, `mw_put`) to `unsigned` arithmetic after auditing every shift in `examples/pyr53/`. Added `tests/data/clic_caroline_1000x333.ppm` to sections 9 & 10 of `check.sh`; `.p53` streams remain byte-for-byte identical to `0568a87`.
 - Added compiler warnings for unsequenced side effects (`file:line: warning: unsequenced ...`): same function called twice in one full expression (`in_u8() | (in_u8() << 8)`) and variable modified and accessed/modified again (`a[i] = i++`, `i = i++ + 1`), respecting sequence points (`&&`, `||`, `?:`). Added `--Werror` flag.

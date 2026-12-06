@@ -18,7 +18,7 @@ Single-file standalone build:
 python3 stage1.py < prog.c > prog.py                  # compile from stdin
 python3 stage1.py --src prog.c < prog.c > prog.py     # attach C filename for diagnostics
 python3 stage1.py --trap --src prog.c < prog.c > prog.py  # trap signed int32 & shift UB (-ftrapv)
-python3 stage1.py -DN=1023 -I incdir --Werror prog.c > prog.py  # -D/-U/-I, --Werror
+python3 stage1.py -DN=1023 -I incdir --pedantic --Werror prog.c > prog.py  # -D/-U/-I, --pedantic, --Werror
 python3 stage1.py prog.c > prog.py                    # compile directly from file
 python3 prog.py < input > output                      # run (binary stdin/stdout)
 ```
@@ -43,14 +43,14 @@ cmp s1.py s2.py                          # identical, and equal to stage1.py
 
 Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89 (typed + unmodified), modular build, pyr53 (`-a 12/-a 14`), diagnostics, `--trap`: `sh check.sh`.
 
-## The dialect (v8.2)
+## The dialect (v8.3)
 
 - **Data model (LLP64):** `char` = 1, `short` = 2, `int` = 4, `long` = 4, pointer (`T *`) = 8. `long long` is rejected with a compile error.
 - **Types & `unsigned` rule:** `int`, `long`, `short`, `char`, `signed char`, `void`, and pointers/arrays of them (including `unsigned char *`, `unsigned short *`, `unsigned int *`, and fixed-size local/global arrays `T a[N]`). **Scalar `unsigned` variables/parameters are rejected at compile time** (`unsigned` is memory-only plus explicit casts `(unsigned int)x`, `(unsigned short)x`, `(unsigned char)x` and `u`/`U` integer literals).
 - **32-bit unsigned expressions (`u32`):** values from `(unsigned int)x`, `*p`/`p[i]` on `unsigned int *`, and `u`/`U` literals propagate `u32` semantics: `+`, `-`, `*`, `<<`, `~`, unary `-` wrap mod $2^{32}$; `>>`, `&`, `|`, `^`, `/`, `%` preserve `u32`; assigning `u32` to `int` narrows via `_i32()`; **mixed signed/unsigned comparisons (`-1 < 1u`) are rejected at compile time**.
 - **Statements and expressions:** `if/else`, `while`, `for` (including `continue`), `break`, `return`, `?:`, short-circuit `&&`/`||`, all arithmetic/bitwise/shift operators (including `<<=`/`>>=`), `*p = rhs`, `&local` and `&a[i]` (via escape analysis — non-escaped locals remain plain Python variables), C89 `sizeof(type)` and `sizeof unary-expression` (with or without parentheses), `static`, `const`, `extern` globals across modules.
 - **Library:** `getchar`, `putchar`, `printf`, `fprintf(stderr, ...)` (`%d %i %u %x %s %c %%`), `EOF`, `atoi`, `malloc`, `calloc`, `free`, `memcpy`, `memmove`, `memset`, `exit`.
-- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 820`, `EOF = -1`.
+- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 830`, `EOF = -1`.
 - **Intrinsic:** `__bitwidth(x)` = `x ? 32 - __builtin_clz((unsigned)x) : 0`.
 
 Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch`, `goto`, general pointers to pointers (beyond `char **argv`), variadic functions other than `printf`/`fprintf`, function-like macros.
@@ -60,7 +60,8 @@ Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch
 | C behaviour | otcc_py v8 |
 |---|---|
 | syntax / dialect / link error (`unsigned` scalar, `long long`, mixed compare, redefinition, undefined reference, `static` non-export) | `file.c:line: error: ...` on stderr, exit code 1 |
-| unsequenced side effects (`in_u8() | (in_u8() << 8)`, `a[i] = i++`) | `file.c:line: warning: unsequenced ...` on stderr (`--Werror` turns into error) |
+| unsequenced variable mod/access (`a[i] = i++`, `i = i++ + 1`) | `file.c:line: warning: unsequenced modification and access` on stderr by default (`--Werror` turns into error) |
+| same function called twice in one expression (`in_u8() | (in_u8() << 8)`) | under `--pedantic` only (`file.c:line: warning: ... called twice`; `--pedantic --Werror` turns into error) |
 | `/`, `%` | truncate toward zero, as in C; division by zero → C runtime error on stderr, exit 1 |
 | `int` in local variables | Python integer, unbounded by default; with `--trap`, signed `+`, `-`, `*`, `/`, unary `-`, `++`, `--`, `+=`, `-=`, `*=`, `/=` check `[-2^31, 2^31-1]` (`signed integer overflow`), and signed `<<`, `>>`, `<<=`, `>>=` also check `x < 0` on left shift (`left shift of negative value`) and shift exponent `< 0` or `>= 32` (`shift exponent out of range`), exit 1 |
 | store out of element type's range (incl. unsigned memory) | trap: `file.c:line: in func(): runtime error: value out of range for typed memory`, exit 1 (use explicit `(unsigned ...)(...)` for intentional wrap) |

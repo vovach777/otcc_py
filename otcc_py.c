@@ -84,6 +84,7 @@ int n_fn;
 int *inc_dirs;
 int n_inc;
 int opt_werror;
+int opt_pedantic;
 int *eu_calls;
 int n_eu_calls;
 int *eu_mod;
@@ -1372,7 +1373,7 @@ int parse_primary() {
                     fn_cfile[fidx] = cur_file;
                     fn_cline[fidx] = call_line;
                 }
-                if (eu_has(eu_calls, prev_calls, name)) {
+                if (opt_pedantic && eu_has(eu_calls, prev_calls, name)) {
                     warn_loc();
                     fprintf(stderr, "unsequenced side effects: '");
                     err_str(name);
@@ -3481,6 +3482,7 @@ int main(int argc, char **argv) {
     in_sizeof = 0;
     opt_trap = 0;
     opt_werror = 0;
+    opt_pedantic = 0;
 
     if (argc >= 2 && argv[1][0] == '-' && argv[1][1] == '-' && argv[1][2] == 'e') {
         emit_runtime();
@@ -3550,7 +3552,7 @@ int main(int argc, char **argv) {
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
     pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
     pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 820);
+    def_mac(m2, 830);
 
     int m3 = pool_len;
     pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;
@@ -3573,6 +3575,8 @@ int main(int argc, char **argv) {
                 opt_trap = 1;
             } else if (argv[ai][2] == 'W') {
                 opt_werror = 1;
+            } else if (argv[ai][2] == 'p') {
+                opt_pedantic = 1;
             } else {
                 fprintf(stderr, "error: unknown option '%s'\n", argv[ai]);
                 return 1;

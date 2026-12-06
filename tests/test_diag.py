@@ -127,11 +127,19 @@ with tempfile.TemporaryDirectory() as td:
     assert r_div.returncode != 0 and "div0.c:2: in f(): runtime error: integer division by zero" in r_div.stderr, r_div.stderr
     print("   long long + div0 diagnostics ok")
 
-    # v8.2: unsequenced side-effects warnings + --Werror
+    # v8.2/v8.3: unsequenced warnings (var mod/access by default; double-call under --pedantic)
+    c_fp = open(os.path.join(DIAG, "fp.c")).read()
+    r_fp0 = subprocess.run([sys.executable, STAGE1, "--Werror", "--src", "fp.c"], input=c_fp, capture_output=True, text=True)
+    assert r_fp0.returncode == 0 and r_fp0.stderr == "", r_fp0.stderr
+    r_fp1 = subprocess.run([sys.executable, STAGE1, "--pedantic", "--src", "fp.c"], input=c_fp, capture_output=True, text=True)
+    assert r_fp1.returncode == 0 and r_fp1.stderr.count("called twice") == 2, r_fp1.stderr
+
     c_uc = open(os.path.join(DIAG, "unseq_call.c")).read()
-    r_w = subprocess.run([sys.executable, STAGE1, "--src", "unseq_call.c"], input=c_uc, capture_output=True, text=True)
+    r_u0 = subprocess.run([sys.executable, STAGE1, "--src", "unseq_call.c"], input=c_uc, capture_output=True, text=True)
+    assert r_u0.returncode == 0 and r_u0.stderr == "", r_u0.stderr
+    r_w = subprocess.run([sys.executable, STAGE1, "--pedantic", "--src", "unseq_call.c"], input=c_uc, capture_output=True, text=True)
     assert r_w.returncode == 0 and "unseq_call.c:4: warning: unsequenced side effects: 'in_u8' called twice" in r_w.stderr, r_w.stderr
-    r_e = subprocess.run([sys.executable, STAGE1, "--Werror", "--src", "unseq_call.c"], input=c_uc, capture_output=True, text=True)
+    r_e = subprocess.run([sys.executable, STAGE1, "--pedantic", "--Werror", "--src", "unseq_call.c"], input=c_uc, capture_output=True, text=True)
     assert r_e.returncode == 1 and "unseq_call.c:4: error: unsequenced side effects: 'in_u8' called twice" in r_e.stderr, r_e.stderr
 
     c_uv = open(os.path.join(DIAG, "unseq_var.c")).read()
@@ -141,9 +149,9 @@ with tempfile.TemporaryDirectory() as td:
     assert r_e2.returncode == 1, r_e2.stderr
 
     c_ok = open(os.path.join(DIAG, "unseq_ok.c")).read()
-    r_ok = subprocess.run([sys.executable, STAGE1, "--Werror", "--src", "unseq_ok.c"], input=c_ok, capture_output=True, text=True)
+    r_ok = subprocess.run([sys.executable, STAGE1, "--pedantic", "--Werror", "--src", "unseq_ok.c"], input=c_ok, capture_output=True, text=True)
     assert r_ok.returncode == 0 and r_ok.stderr == "", r_ok.stderr
-    print("   unsequenced warnings + --Werror ok")
+    print("   unsequenced warnings + --pedantic + --Werror ok")
 
     # v8.2: CLI -D / -U / -I / unknown option
     c_pp = os.path.join(DIAG, "cli_pp.c")
