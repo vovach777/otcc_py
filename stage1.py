@@ -4,10 +4,11 @@ sys.setrecursionlimit(20000)
 _I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'
 _U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'
 
-_IN = sys.stdin.buffer.read()
-_INLEN = len(_IN)
+_IN = None
+_INLEN = 0
 _IPOS = 0
 _OUT = bytearray()
+_ARGV = [memoryview(bytearray(a.encode('latin1') + b'\x00')) for a in sys.argv]
 
 _LIVE = {}
 
@@ -161,12 +162,45 @@ def _memset(dst, c, n):
     return dst
 
 def _getchar():
-    global _IPOS
+    global _IN, _INLEN, _IPOS
+    if _IN is None:
+        _IN = sys.stdin.buffer.read()
+        _INLEN = len(_IN)
     if _IPOS >= _INLEN:
         return -1
     c = _IN[_IPOS]
     _IPOS += 1
     return c
+
+def _atoi(p):
+    i = 0
+    while p[i] in (32, 9, 10, 13): i += 1
+    s = 1
+    if p[i] == 45: s = -1; i += 1
+    elif p[i] == 43: i += 1
+    v = 0
+    while 48 <= p[i] <= 57:
+        v = v * 10 + (p[i] - 48)
+        i += 1
+    return s * v
+
+def ___fopen_r(p):
+    bs = bytearray()
+    i = 0
+    while p[i] != 0:
+        bs.append(p[i])
+        i += 1
+    try:
+        return open(bs.decode('latin1'), 'rb')
+    except OSError:
+        return 0
+
+def ___fgetc(f):
+    b = f.read(1)
+    return b[0] if b else -1
+
+def ___fclose(f):
+    f.close()
 
 def _putchar(c):
     _OUT.append(c & 255)
@@ -210,6 +244,8 @@ def _exit(code):
     _check_leaks()
     sys.exit(int(code))
 
+__all__ = ['_I32','_U32','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_printf','_exit']
+
 src = 0
 src_pos = 0
 src_len = 0
@@ -238,11 +274,21 @@ mac_def = 0
 n_mac = 0
 pp_active = 0
 pp_sp = 0
+out_mode = 0
+main_nparams = 0
+in_hdr_mod = 0
+self_mod = 0
+ext_name = 0
+ext_mod = 0
+ext_ptr = 0
+n_ext = 0
+imp_mod = 0
+n_imp = 0
 indent = 0
 for_id = 0
 expr_is_ptr = 0
 def pool_eq(a, b):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while 1:
         if (pool[(a + i)] != pool[(b + i)]):
@@ -253,7 +299,7 @@ def pool_eq(a, b):
     return 0
 
 def pool_eq_lit(a, c0, c1, c2, c3, c4, c5, c6, c7):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (pool[a] != c0):
         return 0
     if (c0 == 0):
@@ -291,17 +337,17 @@ def pool_eq_lit(a, c0, c1, c2, c3, c4, c5, c6, c7):
     return 1
 
 def ech(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     ebuf[epos] = c
     epos += 1
 
 def eend():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     ebuf[epos] = 0
     epos += 1
 
 def ecopy(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (ebuf[(off + i)] != 0):
         ebuf[epos] = ebuf[(off + i)]
@@ -309,7 +355,7 @@ def ecopy(off):
         i += 1
 
 def epool(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (pool[(off + i)] != 0):
         ebuf[epos] = pool[(off + i)]
@@ -317,7 +363,7 @@ def epool(off):
         i += 1
 
 def e_int(v):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (v < 0):
         ech(45)
         v = (-v)
@@ -326,13 +372,13 @@ def e_int(v):
     ech((48 + (_cmod(v, 10))))
 
 def e_s2(c0, c1):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     ech(c0)
     if c1:
         ech(c1)
 
 def e_s4(c0, c1, c2, c3):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     ech(c0)
     if c1:
         ech(c1)
@@ -342,7 +388,7 @@ def e_s4(c0, c1, c2, c3):
         ech(c3)
 
 def e_s6(c0, c1, c2, c3, c4, c5):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     ech(c0)
     if c1:
         ech(c1)
@@ -356,21 +402,21 @@ def e_s6(c0, c1, c2, c3, c4, c5):
         ech(c5)
 
 def print_ebuf(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (ebuf[(off + i)] != 0):
         _putchar(ebuf[(off + i)])
         i += 1
 
 def print_pool(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (pool[(off + i)] != 0):
         _putchar(pool[(off + i)])
         i += 1
 
 def is_py_kw(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if pool_eq_lit(off, 105, 110, 0, 0, 0, 0, 0, 0):
         return 1
     if pool_eq_lit(off, 105, 115, 0, 0, 0, 0, 0, 0):
@@ -415,28 +461,69 @@ def is_py_kw(off):
         return 1
     return 0
 
+def find_ext(name_off):
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
+    i = 0
+    while (i < n_ext):
+        if pool_eq(ext_name[i], name_off):
+            return i
+        i += 1
+    return (-1)
+
+def add_ext(name_off, mod_off, is_ptr):
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
+    if (find_ext(name_off) >= 0):
+        return
+    ext_name[n_ext] = name_off
+    ext_mod[n_ext] = mod_off
+    ext_ptr[n_ext] = is_ptr
+    n_ext += 1
+
+def ensure_mod_import(mod_off):
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
+    i = 0
+    while (i < n_imp):
+        if pool_eq(imp_mod[i], mod_off):
+            return
+        i += 1
+    imp_mod[n_imp] = mod_off
+    n_imp += 1
+    _printf("import ")
+    print_pool(mod_off)
+    _putchar(10)
+
 def e_py_ident(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
+    if (1 if ((find_loc(off) < 0) and (find_glb(off) < 0)) else 0):
+        ei = find_ext(off)
+        if (ei >= 0):
+            epool(ext_mod[ei])
+            ech(46)
     if is_py_kw(off):
         ech(118)
         ech(95)
     epool(off)
 
 def print_py_ident(off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
+    if (1 if ((find_loc(off) < 0) and (find_glb(off) < 0)) else 0):
+        ei = find_ext(off)
+        if (ei >= 0):
+            print_pool(ext_mod[ei])
+            _putchar(46)
     if is_py_kw(off):
         _printf("v_")
     print_pool(off)
 
 def emit_indent():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (i < indent):
         _printf("    ")
         i += 1
 
 def e_py_string():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     ech(34)
     i = 0
     while (i < str_len):
@@ -467,7 +554,7 @@ def e_py_string():
     ech(34)
 
 def is_alpha(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (1 if ((c >= 97) and (c <= 122)) else 0):
         return 1
     if (1 if ((c >= 65) and (c <= 90)) else 0):
@@ -477,13 +564,13 @@ def is_alpha(c):
     return 0
 
 def is_digit(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (1 if ((c >= 48) and (c <= 57)) else 0):
         return 1
     return 0
 
 def is_hex(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (1 if ((c >= 48) and (c <= 57)) else 0):
         return 1
     if (1 if ((c >= 97) and (c <= 102)) else 0):
@@ -493,7 +580,7 @@ def is_hex(c):
     return 0
 
 def hex_val(c):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (1 if ((c >= 48) and (c <= 57)) else 0):
         return (c - 48)
     if (1 if ((c >= 97) and (c <= 102)) else 0):
@@ -501,7 +588,7 @@ def hex_val(c):
     return ((c - 65) + 10)
 
 def parse_esc():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     c = src[src_pos]
     src_pos += 1
     if (c == 110):
@@ -515,7 +602,7 @@ def parse_esc():
     return c
 
 def find_mac(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (i < n_mac):
         if pool_eq(mac_name[i], name_off):
@@ -524,14 +611,14 @@ def find_mac(name_off):
     return (-1)
 
 def is_mac_def(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = find_mac(name_off)
     if (1 if ((i >= 0) and mac_def[i]) else 0):
         return 1
     return 0
 
 def def_mac(name_off, val):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = find_mac(name_off)
     if (i >= 0):
         mac_val[i] = val
@@ -543,18 +630,18 @@ def def_mac(name_off, val):
     n_mac += 1
 
 def undef_mac(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = find_mac(name_off)
     if (i >= 0):
         mac_def[i] = 0
 
 def pp_skip_hspace():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     while (1 if ((src_pos < src_len) and ((1 if ((src[src_pos] == 32) or (src[src_pos] == 9)) else 0))) else 0):
         src_pos += 1
 
 def pp_skip_line():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     while (1 if ((src_pos < src_len) and (src[src_pos] != 10)) else 0):
         src_pos += 1
     if (src_pos < src_len):
@@ -562,7 +649,7 @@ def pp_skip_line():
         src_pos += 1
 
 def pp_read_ident():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     start = pool_len
     while (1 if ((src_pos < src_len) and ((1 if (is_alpha(src[src_pos]) or is_digit(src[src_pos])) else 0))) else 0):
         pool[pool_len] = src[src_pos]
@@ -573,7 +660,7 @@ def pp_read_ident():
     return start
 
 def pp_read_atom():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     pp_skip_hspace()
     if (1 if ((1 if ((src_pos >= src_len) or (src[src_pos] == 10)) else 0) or (src[src_pos] == 13)) else 0):
         return 0
@@ -604,7 +691,7 @@ def pp_read_atom():
     return 0
 
 def pp_eval_if():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     lhs = pp_read_atom()
     pp_skip_hspace()
     if (1 if ((1 if ((src_pos >= src_len) or (src[src_pos] == 10)) else 0) or (src[src_pos] == 13)) else 0):
@@ -634,7 +721,7 @@ def pp_eval_if():
     return (lhs != 0)
 
 def handle_pp():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     src_pos += 1
     pp_skip_hspace()
     dir = pp_read_ident()
@@ -674,10 +761,84 @@ def handle_pp():
             pp_skip_hspace()
             id = pp_read_ident()
             undef_mac(id)
+    elif pool_eq_lit(dir, 105, 110, 99, 108, 117, 100, 101, 0):
+        if cur_act:
+            pp_skip_hspace()
+            if (1 if ((src_pos < src_len) and (src[src_pos] == 34)) else 0):
+                src_pos += 1
+                fname = _cast(_malloc(256, 504), 'B')
+                fl = 0
+                while (1 if ((1 if ((src_pos < src_len) and (src[src_pos] != 34)) else 0) and (fl < 250)) else 0):
+                    fname[fl] = src[src_pos]
+                    fl += 1
+                    src_pos += 1
+                fname[fl] = 0
+                if (1 if ((src_pos < src_len) and (src[src_pos] == 34)) else 0):
+                    src_pos += 1
+                pp_skip_line()
+                base = 0
+                k = 0
+                while (k < fl):
+                    if (1 if ((fname[k] == 47) or (fname[k] == 92)) else 0):
+                        base = (k + 1)
+                    k += 1
+                mod_off = pool_len
+                k = base
+                while (1 if ((k < fl) and (fname[k] != 46)) else 0):
+                    pool[pool_len] = fname[k]
+                    pool_len += 1
+                    k += 1
+                pool[pool_len] = 0
+                pool_len += 1
+                fp = _cast(___fopen_r(fname), _I32)
+                _free(fname, 533)
+                if (fp != 0):
+                    hbuf = _cast(_malloc((65536 * 4), 535), _I32)
+                    hlen = 0
+                    while (hlen < 65530):
+                        ch = ___fgetc(fp)
+                        if (ch < 0):
+                            break
+                        hbuf[hlen] = ch
+                        hlen += 1
+                    ___fclose(fp)
+                    if (out_mode == 0):
+                        rem = (src_len - src_pos)
+                        if (((src_len + hlen) + 2) < 250000):
+                            _memmove(_padd(_padd(_padd(src, src_pos), hlen), 1), _padd(src, src_pos), (rem * 4))
+                            _memcpy(_padd(src, src_pos), hbuf, (hlen * 4))
+                            src[(src_pos + hlen)] = 10
+                            src_len = ((src_len + hlen) + 1)
+                    else:
+                        s_src = src
+                        s_pos = src_pos
+                        s_len = src_len
+                        s_line = src_line
+                        s_tok = tok
+                        s_num = tok_num
+                        s_id = tok_id
+                        s_hdr = in_hdr_mod
+                        src = hbuf
+                        src_pos = 0
+                        src_len = hlen
+                        src_line = 1
+                        in_hdr_mod = mod_off
+                        next_tok()
+                        parse_program()
+                        src = s_src
+                        src_pos = s_pos
+                        src_len = s_len
+                        src_line = s_line
+                        tok = s_tok
+                        tok_num = s_num
+                        tok_id = s_id
+                        in_hdr_mod = s_hdr
+                    _free(hbuf, 566)
+                return
     pp_skip_line()
 
 def is_mem_fn(a):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if pool_eq_lit(a, 109, 97, 108, 108, 111, 99, 0, 0):
         return 1
     if pool_eq_lit(a, 99, 97, 108, 108, 111, 99, 0, 0):
@@ -687,7 +848,7 @@ def is_mem_fn(a):
     return 0
 
 def is_bitwidth(a):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (1 if ((pool[a] != 95) or (pool[(a + 1)] != 95)) else 0):
         return 0
     if (1 if ((1 if ((pool[(a + 2)] != 98) or (pool[(a + 3)] != 105)) else 0) or (pool[(a + 4)] != 116)) else 0):
@@ -699,7 +860,7 @@ def is_bitwidth(a):
     return 1
 
 def next_tok():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     while 1:
         while (1 if ((src_pos < src_len) and ((1 if ((1 if ((1 if ((src[src_pos] == 32) or (src[src_pos] == 9)) else 0) or (src[src_pos] == 13)) else 0) or (src[src_pos] == 10)) else 0))) else 0):
             if (src[src_pos] == 10):
@@ -825,6 +986,9 @@ def next_tok():
         if pool_eq_lit(start, 115, 105, 122, 101, 111, 102, 0, 0):
             tok = 134
             return
+        if pool_eq_lit(start, 101, 120, 116, 101, 114, 110, 0, 0):
+            tok = 135
+            return
         midx = find_mac(start)
         if (1 if ((midx >= 0) and mac_def[midx]) else 0):
             tok = 1
@@ -899,13 +1063,13 @@ def next_tok():
     tok = c
 
 def expect(ch):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (tok != ch):
         _printf("# SYNTAX_ERROR expected %d got %d\n", ch, tok)
     next_tok()
 
 def is_type_tok(t):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (1 if ((t == 10) or (t == 11)) else 0):
         return 1
     if (1 if ((t >= 130) and (t <= 133)) else 0):
@@ -913,7 +1077,7 @@ def is_type_tok(t):
     return 0
 
 def parse_base_type():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     is_uns = 0
     kind = 0
     while is_type_tok(tok):
@@ -935,7 +1099,7 @@ def parse_base_type():
     return (6 if is_uns else 1)
 
 def e_fmt_tok(bt):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (bt == 2):
         ech(39)
         ech(98)
@@ -958,7 +1122,7 @@ def e_fmt_tok(bt):
         e_s4(95, 73, 51, 50)
 
 def print_fmt_tok(bt):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (bt == 2):
         _printf("'b'")
     elif (bt == 3):
@@ -973,7 +1137,7 @@ def print_fmt_tok(bt):
         _printf("_I32")
 
 def find_loc(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = (n_loc - 1)
     while (i >= 0):
         if pool_eq(loc_name[i], name_off):
@@ -982,7 +1146,7 @@ def find_loc(name_off):
     return (-1)
 
 def find_glb(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = (n_glb - 1)
     while (i >= 0):
         if pool_eq(glb_name[i], name_off):
@@ -991,13 +1155,13 @@ def find_glb(name_off):
     return (-1)
 
 def add_loc(name_off, is_ptr):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     loc_name[n_loc] = name_off
     loc_ptr[n_loc] = is_ptr
     n_loc += 1
 
 def reg_fn(name_off, ret_kind):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     i = 0
     while (i < n_fn):
         if pool_eq(fn_name[i], name_off):
@@ -1009,7 +1173,7 @@ def reg_fn(name_off, ret_kind):
     n_fn += 1
 
 def get_fn_ret(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if pool_eq_lit(name_off, 109, 97, 108, 108, 111, 99, 0, 0):
         return 7
     if pool_eq_lit(name_off, 99, 97, 108, 108, 111, 99, 0, 0):
@@ -1020,6 +1184,8 @@ def get_fn_ret(name_off):
         return 7
     if pool_eq_lit(name_off, 109, 101, 109, 115, 101, 116, 0, 0):
         return 7
+    if (1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((pool[name_off] == 95) and (pool[(name_off + 1)] == 95)) else 0) and (pool[(name_off + 2)] == 102)) else 0) and (pool[(name_off + 3)] == 111)) else 0) and (pool[(name_off + 4)] == 112)) else 0) and (pool[(name_off + 5)] == 101)) else 0) and (pool[(name_off + 6)] == 110)) else 0) and (pool[(name_off + 7)] == 95)) else 0) and (pool[(name_off + 8)] == 114)) else 0) and (pool[(name_off + 9)] == 0)) else 0):
+        return 7
     i = 0
     while (i < n_fn):
         if pool_eq(fn_name[i], name_off):
@@ -1028,17 +1194,20 @@ def get_fn_ret(name_off):
     return 0
 
 def is_sym_ptr(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     idx = find_loc(name_off)
     if (idx >= 0):
         return loc_ptr[idx]
     idx = find_glb(name_off)
     if (idx >= 0):
         return glb_ptr[idx]
+    idx = find_ext(name_off)
+    if (idx >= 0):
+        return ext_ptr[idx]
     return 0
 
 def is_builtin_fn(name_off):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if pool_eq_lit(name_off, 103, 101, 116, 99, 104, 97, 114, 0):
         return 1
     if pool_eq_lit(name_off, 112, 117, 116, 99, 104, 97, 114, 0):
@@ -1059,10 +1228,18 @@ def is_builtin_fn(name_off):
         return 1
     if pool_eq_lit(name_off, 109, 101, 109, 115, 101, 116, 0, 0):
         return 1
+    if pool_eq_lit(name_off, 97, 116, 111, 105, 0, 0, 0, 0):
+        return 1
+    if pool_eq_lit(name_off, 95, 95, 102, 103, 101, 116, 99, 0):
+        return 1
+    if pool_eq_lit(name_off, 95, 95, 102, 99, 108, 111, 115, 101):
+        return 1
+    if (1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((1 if ((pool[name_off] == 95) and (pool[(name_off + 1)] == 95)) else 0) and (pool[(name_off + 2)] == 102)) else 0) and (pool[(name_off + 3)] == 111)) else 0) and (pool[(name_off + 4)] == 112)) else 0) and (pool[(name_off + 5)] == 101)) else 0) and (pool[(name_off + 6)] == 110)) else 0) and (pool[(name_off + 7)] == 95)) else 0) and (pool[(name_off + 8)] == 114)) else 0) and (pool[(name_off + 9)] == 0)) else 0):
+        return 1
     return 0
 
 def parse_primary():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (tok == 1):
         s = epos
         e_int(tok_num)
@@ -1106,7 +1283,7 @@ def parse_primary():
         next_tok()
         if (tok == 40):
             next_tok()
-            args = _cast(_malloc((32 * 4), 779), _I32)
+            args = _cast(_malloc((32 * 4), 927), _I32)
             nargs = 0
             if (tok != 41):
                 while 1:
@@ -1128,7 +1305,7 @@ def parse_primary():
                 e_s6(116, 95, 108, 101, 110, 103)
                 e_s4(116, 104, 40, 41)
                 eend()
-                _free(args, 800)
+                _free(args, 948)
                 expr_is_ptr = 0
                 return s
             s = epos
@@ -1152,7 +1329,7 @@ def parse_primary():
                 e_int(src_line)
             ech(41)
             eend()
-            _free(args, 824)
+            _free(args, 972)
             expr_is_ptr = get_fn_ret(name)
             return s
         if (1 if ((tok == 28) or (tok == 29)) else 0):
@@ -1224,7 +1401,7 @@ def parse_primary():
     return s
 
 def parse_unary():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (tok == 134):
         next_tok()
         expect(40)
@@ -1400,7 +1577,7 @@ def parse_unary():
     return parse_primary()
 
 def parse_mul():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_unary()
     lp = expr_is_ptr
     while (1 if ((1 if ((tok == 42) or (tok == 47)) else 0) or (tok == 37)) else 0):
@@ -1435,7 +1612,7 @@ def parse_mul():
     return a
 
 def parse_add():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_mul()
     lp = expr_is_ptr
     while (1 if ((tok == 43) or (tok == 45)) else 0):
@@ -1474,7 +1651,7 @@ def parse_add():
     return a
 
 def parse_shift():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_add()
     lp = expr_is_ptr
     while (1 if ((tok == 26) or (tok == 27)) else 0):
@@ -1497,7 +1674,7 @@ def parse_shift():
     return a
 
 def parse_rel():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_shift()
     lp = expr_is_ptr
     while (1 if ((1 if ((1 if ((tok == 60) or (tok == 62)) else 0) or (tok == 22)) else 0) or (tok == 23)) else 0):
@@ -1524,7 +1701,7 @@ def parse_rel():
     return a
 
 def parse_eq():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_rel()
     lp = expr_is_ptr
     while (1 if ((tok == 20) or (tok == 21)) else 0):
@@ -1547,7 +1724,7 @@ def parse_eq():
     return a
 
 def parse_bitand():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_eq()
     lp = expr_is_ptr
     while (tok == 38):
@@ -1566,7 +1743,7 @@ def parse_bitand():
     return a
 
 def parse_bitxor():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_bitand()
     lp = expr_is_ptr
     while (tok == 94):
@@ -1585,7 +1762,7 @@ def parse_bitxor():
     return a
 
 def parse_bitor():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_bitxor()
     lp = expr_is_ptr
     while (tok == 124):
@@ -1604,7 +1781,7 @@ def parse_bitor():
     return a
 
 def parse_and():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_bitor()
     lp = expr_is_ptr
     while (tok == 24):
@@ -1627,7 +1804,7 @@ def parse_and():
     return a
 
 def parse_or():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     a = parse_and()
     lp = expr_is_ptr
     while (tok == 25):
@@ -1650,7 +1827,7 @@ def parse_or():
     return a
 
 def parse_ternary():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     c = parse_or()
     lp = expr_is_ptr
     if (tok == 63):
@@ -1674,7 +1851,7 @@ def parse_ternary():
     return c
 
 def parse_assign():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (tok == 3):
         saved_pos = src_pos
         saved_line = src_line
@@ -1776,11 +1953,11 @@ def parse_assign():
     return parse_ternary()
 
 def parse_expr():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     return parse_assign()
 
 def emit_expr_stmt_body():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (tok == 3):
         saved_pos = src_pos
         saved_line = src_line
@@ -1869,7 +2046,7 @@ def emit_expr_stmt_body():
     print_ebuf(e)
 
 def parse_local_decl():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     bt = parse_base_type()
     while 1:
         pk = 0
@@ -1904,7 +2081,7 @@ def parse_local_decl():
     expect(59)
 
 def parse_block():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     expect(123)
     saved_loc = n_loc
     count = 0
@@ -1924,7 +2101,7 @@ def parse_block():
     n_loc = saved_loc
 
 def parse_stmt_or_block():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     if (tok == 123):
         parse_block()
     elif (tok == 59):
@@ -1935,7 +2112,7 @@ def parse_stmt_or_block():
         parse_stmt()
 
 def parse_stmt():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     epos = 0
     if (tok == 123):
         parse_block()
@@ -2013,7 +2190,7 @@ def parse_stmt():
             has_cond = 1
             cond_off = parse_expr()
         expect(59)
-        cond_save = _cast(_malloc((1024 * 4), 1639), _I32)
+        cond_save = _cast(_malloc((1024 * 4), 1787), _I32)
         clen = 0
         if has_cond:
             while (ebuf[(cond_off + clen)] != 0):
@@ -2096,7 +2273,7 @@ def parse_stmt():
             indent += 1
             parse_stmt_or_block()
             indent -= 1
-        _free(cond_save, 1718)
+        _free(cond_save, 1866)
         n_loc = saved_loc
         return
     if (tok == 16):
@@ -2132,7 +2309,7 @@ def parse_stmt():
     expect(59)
 
 def emit_globals_decl(pnames, nparams):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     any = 0
     i = 0
     while (i < n_glb):
@@ -2155,8 +2332,12 @@ def emit_globals_decl(pnames, nparams):
         _putchar(10)
 
 def parse_program():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     while (tok != 0):
+        is_ext = 0
+        if (tok == 135):
+            is_ext = 1
+            next_tok()
         bt = parse_base_type()
         is_ptr = 0
         while (tok == 42):
@@ -2167,8 +2348,8 @@ def parse_program():
         if (tok == 40):
             reg_fn(name, is_ptr)
             next_tok()
-            pnames = _cast(_malloc((32 * 4), 1800), _I32)
-            pptr = _cast(_malloc((32 * 4), 1801), _I32)
+            pnames = _cast(_malloc((32 * 4), 1950), _I32)
+            pptr = _cast(_malloc((32 * 4), 1951), _I32)
             nparams = 0
             if (tok != 41):
                 while 1:
@@ -2179,10 +2360,11 @@ def parse_program():
                     while (tok == 42):
                         pp = pbt
                         next_tok()
-                    pnames[nparams] = tok_id
-                    pptr[nparams] = pp
-                    nparams += 1
-                    next_tok()
+                    if (tok == 3):
+                        pnames[nparams] = tok_id
+                        pptr[nparams] = pp
+                        nparams += 1
+                        next_tok()
                     if (tok == 44):
                         next_tok()
                         continue
@@ -2190,9 +2372,17 @@ def parse_program():
             expect(41)
             if (tok == 59):
                 next_tok()
-                _free(pnames, 1822)
-                _free(pptr, 1823)
+                if (1 if ((in_hdr_mod >= 0) and ((1 if ((self_mod < 0) or (0 if pool_eq(in_hdr_mod, self_mod) else 1)) else 0))) else 0):
+                    _printf("from ")
+                    print_pool(in_hdr_mod)
+                    _printf(" import ")
+                    print_py_ident(name)
+                    _putchar(10)
+                _free(pnames, 1981)
+                _free(pptr, 1982)
                 continue
+            if pool_eq_lit(name, 109, 97, 105, 110, 0, 0, 0, 0):
+                main_nparams = nparams
             n_loc = 0
             _printf("def ")
             print_py_ident(name)
@@ -2207,8 +2397,8 @@ def parse_program():
             _printf("):\n")
             indent = 1
             emit_globals_decl(pnames, nparams)
-            _free(pnames, 1841)
-            _free(pptr, 1842)
+            _free(pnames, 2001)
+            _free(pptr, 2002)
             parse_block()
             indent = 0
             _putchar(10)
@@ -2223,23 +2413,28 @@ def parse_program():
                     init_val = tok_num
                 next_tok()
             expect(59)
-            glb_name[n_glb] = name
-            glb_ptr[n_glb] = is_ptr
-            n_glb += 1
-            print_py_ident(name)
-            _printf(" = %d\n", init_val)
+            if (1 if ((1 if (is_ext and (in_hdr_mod >= 0)) else 0) and ((1 if ((self_mod < 0) or (0 if pool_eq(in_hdr_mod, self_mod) else 1)) else 0))) else 0):
+                ensure_mod_import(in_hdr_mod)
+                add_ext(name, in_hdr_mod, is_ptr)
+            elif (0 if is_ext else 1):
+                glb_name[n_glb] = name
+                glb_ptr[n_glb] = is_ptr
+                n_glb += 1
+                print_py_ident(name)
+                _printf(" = %d\n", init_val)
 
 def emit_runtime():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
     _printf("#!/usr/bin/env python3\n")
     _printf("import os, sys\n")
     _printf("sys.setrecursionlimit(20000)\n")
     _printf("_I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'\n")
     _printf("_U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'\n\n")
-    _printf("_IN = sys.stdin.buffer.read()\n")
-    _printf("_INLEN = len(_IN)\n")
+    _printf("_IN = None\n")
+    _printf("_INLEN = 0\n")
     _printf("_IPOS = 0\n")
-    _printf("_OUT = bytearray()\n\n")
+    _printf("_OUT = bytearray()\n")
+    _printf("_ARGV = [memoryview(bytearray(a.encode('latin1') + b'\\x00')) for a in sys.argv]\n\n")
     _printf("_LIVE = {}\n\n")
     _printf("class _Ptr:\n")
     _printf("    __slots__ = ('b', 'o')\n")
@@ -2373,12 +2568,41 @@ def emit_runtime():
     _printf("        if dr: db.release()\n")
     _printf("    return dst\n\n")
     _printf("def _getchar():\n")
-    _printf("    global _IPOS\n")
+    _printf("    global _IN, _INLEN, _IPOS\n")
+    _printf("    if _IN is None:\n")
+    _printf("        _IN = sys.stdin.buffer.read()\n")
+    _printf("        _INLEN = len(_IN)\n")
     _printf("    if _IPOS >= _INLEN:\n")
     _printf("        return -1\n")
     _printf("    c = _IN[_IPOS]\n")
     _printf("    _IPOS += 1\n")
     _printf("    return c\n\n")
+    _printf("def _atoi(p):\n")
+    _printf("    i = 0\n")
+    _printf("    while p[i] in (32, 9, 10, 13): i += 1\n")
+    _printf("    s = 1\n")
+    _printf("    if p[i] == 45: s = -1; i += 1\n")
+    _printf("    elif p[i] == 43: i += 1\n")
+    _printf("    v = 0\n")
+    _printf("    while 48 <= p[i] <= 57:\n")
+    _printf("        v = v * 10 + (p[i] - 48)\n")
+    _printf("        i += 1\n")
+    _printf("    return s * v\n\n")
+    _printf("def ___fopen_r(p):\n")
+    _printf("    bs = bytearray()\n")
+    _printf("    i = 0\n")
+    _printf("    while p[i] != 0:\n")
+    _printf("        bs.append(p[i])\n")
+    _printf("        i += 1\n")
+    _printf("    try:\n")
+    _printf("        return open(bs.decode('latin1'), 'rb')\n")
+    _printf("    except OSError:\n")
+    _printf("        return 0\n\n")
+    _printf("def ___fgetc(f):\n")
+    _printf("    b = f.read(1)\n")
+    _printf("    return b[0] if b else -1\n\n")
+    _printf("def ___fclose(f):\n")
+    _printf("    f.close()\n\n")
     _printf("def _putchar(c):\n")
     _printf("    _OUT.append(c & 255)\n")
     _printf("    return c & 255\n\n")
@@ -2418,25 +2642,53 @@ def emit_runtime():
     _printf("    sys.stdout.buffer.write(_OUT)\n")
     _printf("    _check_leaks()\n")
     _printf("    sys.exit(int(code))\n\n")
+    _printf("__all__ = ['_I32','_U32','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_printf','_exit']\n\n")
 
-def main():
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, indent, for_id, expr_is_ptr
-    src = _cast(_malloc((250000 * 4), 2079), _I32)
-    pool = _cast(_malloc((250000 * 4), 2080), _I32)
-    ebuf = _cast(_malloc((250000 * 4), 2081), _I32)
-    str_buf = _cast(_malloc((16384 * 4), 2082), _I32)
-    loc_name = _cast(_malloc((512 * 4), 2083), _I32)
-    loc_ptr = _cast(_malloc((512 * 4), 2084), _I32)
-    glb_name = _cast(_malloc((512 * 4), 2085), _I32)
-    glb_ptr = _cast(_malloc((512 * 4), 2086), _I32)
-    fn_name = _cast(_malloc((512 * 4), 2087), _I32)
-    fn_ret = _cast(_malloc((512 * 4), 2088), _I32)
-    mac_name = _cast(_malloc((256 * 4), 2089), _I32)
-    mac_val = _cast(_malloc((256 * 4), 2090), _I32)
-    mac_def = _cast(_malloc((256 * 4), 2091), _I32)
+def main(argc, argv):
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, epos, str_buf, str_len, tok, tok_num, tok_id, loc_name, loc_ptr, n_loc, glb_name, glb_ptr, n_glb, fn_name, fn_ret, n_fn, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, n_ext, imp_mod, n_imp, indent, for_id, expr_is_ptr
+    out_mode = 0
+    main_nparams = 0
+    in_hdr_mod = (-1)
+    self_mod = (-1)
+    if (1 if ((1 if ((argc >= 2) and (argv[1][0] == 45)) else 0) and (argv[1][1] == 45)) else 0):
+        if (argv[1][2] == 101):
+            emit_runtime()
+            return 0
+        if (argv[1][2] == 109):
+            out_mode = 1
+        if (argv[1][2] == 117):
+            out_mode = 2
+    src = _cast(_malloc((250000 * 4), 2291), _I32)
+    pool = _cast(_malloc((250000 * 4), 2292), _I32)
+    ebuf = _cast(_malloc((250000 * 4), 2293), _I32)
+    str_buf = _cast(_malloc((16384 * 4), 2294), _I32)
+    loc_name = _cast(_malloc((512 * 4), 2295), _I32)
+    loc_ptr = _cast(_malloc((512 * 4), 2296), _I32)
+    glb_name = _cast(_malloc((512 * 4), 2297), _I32)
+    glb_ptr = _cast(_malloc((512 * 4), 2298), _I32)
+    fn_name = _cast(_malloc((512 * 4), 2299), _I32)
+    fn_ret = _cast(_malloc((512 * 4), 2300), _I32)
+    mac_name = _cast(_malloc((256 * 4), 2301), _I32)
+    mac_val = _cast(_malloc((256 * 4), 2302), _I32)
+    mac_def = _cast(_malloc((256 * 4), 2303), _I32)
     n_mac = 0
-    pp_active = _cast(_malloc((64 * 4), 2093), _I32)
+    pp_active = _cast(_malloc((64 * 4), 2305), _I32)
     pp_sp = 0
+    ext_name = _cast(_malloc((256 * 4), 2307), _I32)
+    ext_mod = _cast(_malloc((256 * 4), 2308), _I32)
+    ext_ptr = _cast(_malloc((256 * 4), 2309), _I32)
+    n_ext = 0
+    imp_mod = _cast(_malloc((64 * 4), 2311), _I32)
+    n_imp = 0
+    if (1 if ((out_mode == 1) and (argc >= 3)) else 0):
+        self_mod = pool_len
+        ai = 0
+        while (argv[2][ai] != 0):
+            pool[pool_len] = argv[2][ai]
+            pool_len += 1
+            ai += 1
+        pool[pool_len] = 0
+        pool_len += 1
     m1 = pool_len
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
@@ -2450,7 +2702,7 @@ def main():
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 0
-    def_mac(m1, 5)
+    def_mac(m1, 6)
     m2 = pool_len
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
@@ -2472,7 +2724,7 @@ def main():
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 95
     pool[((pool_len := pool_len + 1) - 1)] = 0
-    def_mac(m2, 500)
+    def_mac(m2, 600)
     src_len = 0
     while 1:
         ch = _getchar()
@@ -2484,33 +2736,46 @@ def main():
     src_line = 1
     if (1 if ((1 if ((1 if ((src_len >= 3) and (src[0] == 239)) else 0) and (src[1] == 187)) else 0) and (src[2] == 191)) else 0):
         src_pos = 3
-    emit_runtime()
+    if (out_mode == 0):
+        emit_runtime()
+    else:
+        _printf("#!/usr/bin/env python3\n")
+        _printf("import sys\n")
+        _printf("from otcc_rt import *\n\n")
     next_tok()
     parse_program()
-    _printf("if __name__ == '__main__':\n")
-    _printf("    _rc = main()\n")
-    _printf("    sys.stdout.buffer.write(_OUT)\n")
-    _printf("    _check_leaks()\n")
-    _printf("    if isinstance(_rc, int) and _rc != 0:\n")
-    _printf("        sys.exit(_rc)\n")
-    _free(src, 2134)
-    _free(pool, 2134)
-    _free(ebuf, 2134)
-    _free(str_buf, 2134)
-    _free(loc_name, 2135)
-    _free(loc_ptr, 2135)
-    _free(glb_name, 2135)
-    _free(glb_ptr, 2135)
-    _free(fn_name, 2136)
-    _free(fn_ret, 2136)
-    _free(mac_name, 2137)
-    _free(mac_val, 2137)
-    _free(mac_def, 2137)
-    _free(pp_active, 2137)
+    if (out_mode != 1):
+        _printf("if __name__ == '__main__':\n")
+        if (main_nparams == 2):
+            _printf("    _rc = main(len(_ARGV), _ARGV)\n")
+        else:
+            _printf("    _rc = main()\n")
+        _printf("    sys.stdout.buffer.write(_OUT)\n")
+        _printf("    _check_leaks()\n")
+        _printf("    if isinstance(_rc, int) and _rc != 0:\n")
+        _printf("        sys.exit(_rc)\n")
+    _free(src, 2372)
+    _free(pool, 2372)
+    _free(ebuf, 2372)
+    _free(str_buf, 2372)
+    _free(loc_name, 2373)
+    _free(loc_ptr, 2373)
+    _free(glb_name, 2373)
+    _free(glb_ptr, 2373)
+    _free(fn_name, 2374)
+    _free(fn_ret, 2374)
+    _free(mac_name, 2375)
+    _free(mac_val, 2375)
+    _free(mac_def, 2375)
+    _free(pp_active, 2375)
+    _free(ext_name, 2376)
+    _free(ext_mod, 2376)
+    _free(ext_ptr, 2376)
+    _free(imp_mod, 2376)
     return 0
 
 if __name__ == '__main__':
-    _rc = main()
+    _rc = main(len(_ARGV), _ARGV)
     sys.stdout.buffer.write(_OUT)
     _check_leaks()
     if isinstance(_rc, int) and _rc != 0:

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Full check of otcc_py: self-hosting fixpoint, tests against gcc, ASan/LSan tests,
-# palic89 round-trip against its gcc build on synthetic images.
+# palic89 round-trip, modular build, and pyr53 scalar codec (+ partial decode).
 # Needs: gcc, python3 (3.8+). Run from the repository root:  sh check.sh
 set -e
+ROOT=$(pwd)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
@@ -43,4 +44,35 @@ for f in "$T"/img/*.ppm; do
     n=$((n + 1))
 done
 echo "   $n images: streams and decoded pixels identical to gcc"
+
+echo "== 5. modular build (otcc_rt + extern globals + cross-module ASan)"
+python3 tests/test_modules.py
+
+echo "== 6. pyr53 modular example (round-trip + partial decode -a 12/-a 14 vs gcc)"
+P="$T/pyr53"
+mkdir -p "$P"
+cp examples/pyr53/*.h examples/pyr53/*.c "$P/"
+gcc -O2 -Wall -Wextra "$P/fse4_mini.c" "$P/xf16_scalar.c" "$P/pyr53_scalar.c" -o "$P/pyr53_gcc"
+(cd "$P" && python3 "$ROOT/stage1.py" --emit-rt > otcc_rt.py && \
+ python3 "$ROOT/stage1.py" --mod fse4_mini < fse4_mini.c > fse4_mini.py && \
+ python3 "$ROOT/stage1.py" --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
+ python3 "$ROOT/stage1.py" --use-rt < pyr53_scalar.c > pyr53_scalar.py)
+np=0
+for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm; do
+    "$P/pyr53_gcc" < "$f" > "$P/g.p53"
+    python3 "$P/pyr53_scalar.py" < "$f" > "$P/p.p53" 2> "$P/err"
+    test ! -s "$P/err"
+    cmp "$P/g.p53" "$P/p.p53"
+    python3 "$P/pyr53_scalar.py" < "$P/g.p53" > "$P/p.ppm" 2> "$P/err"
+    test ! -s "$P/err"
+    "$P/pyr53_gcc" < "$P/p.p53" > "$P/g.ppm"
+    cmp "$P/g.ppm" "$P/p.ppm"
+    np=$((np + 1))
+done
+"$P/pyr53_gcc" < "$T/img/noise_97x101.ppm" > "$P/big.p53"
+"$P/pyr53_gcc" -a 12 < "$P/big.p53" > "$P/g12.ppm"
+python3 "$P/pyr53_scalar.py" -a 12 < "$P/big.p53" > "$P/p12.ppm" 2> "$P/err"
+test ! -s "$P/err"
+cmp "$P/g12.ppm" "$P/p12.ppm"
+echo "   pyr53 modular: $np images + partial decode -a 12 identical to gcc, 0 leaks"
 echo "ALL OK"

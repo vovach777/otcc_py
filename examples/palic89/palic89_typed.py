@@ -4,10 +4,11 @@ sys.setrecursionlimit(20000)
 _I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'
 _U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'
 
-_IN = sys.stdin.buffer.read()
-_INLEN = len(_IN)
+_IN = None
+_INLEN = 0
 _IPOS = 0
 _OUT = bytearray()
+_ARGV = [memoryview(bytearray(a.encode('latin1') + b'\x00')) for a in sys.argv]
 
 _LIVE = {}
 
@@ -161,12 +162,45 @@ def _memset(dst, c, n):
     return dst
 
 def _getchar():
-    global _IPOS
+    global _IN, _INLEN, _IPOS
+    if _IN is None:
+        _IN = sys.stdin.buffer.read()
+        _INLEN = len(_IN)
     if _IPOS >= _INLEN:
         return -1
     c = _IN[_IPOS]
     _IPOS += 1
     return c
+
+def _atoi(p):
+    i = 0
+    while p[i] in (32, 9, 10, 13): i += 1
+    s = 1
+    if p[i] == 45: s = -1; i += 1
+    elif p[i] == 43: i += 1
+    v = 0
+    while 48 <= p[i] <= 57:
+        v = v * 10 + (p[i] - 48)
+        i += 1
+    return s * v
+
+def ___fopen_r(p):
+    bs = bytearray()
+    i = 0
+    while p[i] != 0:
+        bs.append(p[i])
+        i += 1
+    try:
+        return open(bs.decode('latin1'), 'rb')
+    except OSError:
+        return 0
+
+def ___fgetc(f):
+    b = f.read(1)
+    return b[0] if b else -1
+
+def ___fclose(f):
+    f.close()
 
 def _putchar(c):
     _OUT.append(c & 255)
@@ -209,6 +243,8 @@ def _exit(code):
     sys.stdout.buffer.write(_OUT)
     _check_leaks()
     sys.exit(int(code))
+
+__all__ = ['_I32','_U32','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_printf','_exit']
 
 TILE = 64
 WLOG = 12

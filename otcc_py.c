@@ -1,5 +1,12 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#ifndef __OTCC_PY__
+int *__fopen_r(unsigned char *path) { return (int *)fopen((const char *)path, "rb"); }
+int __fgetc(int *f) { return fgetc((FILE *)f); }
+void __fclose(int *f) { fclose((FILE *)f); }
+#endif
 
 /*
  * otcc_py.c - Self-hosting single-pass C-to-Python compiler (structured output, no IR).
@@ -64,6 +71,18 @@ int n_mac;
 int *pp_active;
 int pp_sp;
 
+/* --- Modular Compilation State --- */
+int out_mode;      /* 0=standalone, 1=--mod (library), 2=--use-rt (main) */
+int main_nparams;  /* 0 or 2 (argc, argv) */
+int in_hdr_mod;    /* -1 if compiling .c, else pool offset of module name for #include "mod.h" */
+int self_mod;      /* -1 or pool offset of current module name (--mod <name>) */
+int *ext_name;
+int *ext_mod;
+int *ext_ptr;
+int n_ext;
+int *imp_mod;
+int n_imp;
+
 /* --- Codegen State --- */
 int indent;
 int for_id;
@@ -74,6 +93,8 @@ int parse_expr();
 int parse_assign();
 void parse_stmt();
 void parse_block();
+void next_tok();
+void parse_program();
 
 /* --- Pool & Arena Helpers --- */
 int pool_eq(int a, int b) {
@@ -206,7 +227,47 @@ int is_py_kw(int off) {
     return 0;
 }
 
+int find_loc(int name_off);
+int find_glb(int name_off);
+
+int find_ext(int name_off) {
+    int i = 0;
+    while (i < n_ext) {
+        if (pool_eq(ext_name[i], name_off)) return i;
+        i++;
+    }
+    return -1;
+}
+
+void add_ext(int name_off, int mod_off, int is_ptr) {
+    if (find_ext(name_off) >= 0) return;
+    ext_name[n_ext] = name_off;
+    ext_mod[n_ext] = mod_off;
+    ext_ptr[n_ext] = is_ptr;
+    n_ext++;
+}
+
+void ensure_mod_import(int mod_off) {
+    int i = 0;
+    while (i < n_imp) {
+        if (pool_eq(imp_mod[i], mod_off)) return;
+        i++;
+    }
+    imp_mod[n_imp] = mod_off;
+    n_imp++;
+    printf("import ");
+    print_pool(mod_off);
+    putchar(10);
+}
+
 void e_py_ident(int off) {
+    if (find_loc(off) < 0 && find_glb(off) < 0) {
+        int ei = find_ext(off);
+        if (ei >= 0) {
+            epool(ext_mod[ei]);
+            ech('.');
+        }
+    }
     if (is_py_kw(off)) {
         ech('v');
         ech('_');
@@ -215,6 +276,13 @@ void e_py_ident(int off) {
 }
 
 void print_py_ident(int off) {
+    if (find_loc(off) < 0 && find_glb(off) < 0) {
+        int ei = find_ext(off);
+        if (ei >= 0) {
+            print_pool(ext_mod[ei]);
+            putchar('.');
+        }
+    }
     if (is_py_kw(off)) printf("v_");
     print_pool(off);
 }
@@ -428,6 +496,78 @@ void handle_pp() {
             int id = pp_read_ident();
             undef_mac(id);
         }
+    } else if (pool_eq_lit(dir, 'i', 'n', 'c', 'l', 'u', 'd', 'e', 0)) {
+        if (cur_act) {
+            pp_skip_hspace();
+            if (src_pos < src_len && src[src_pos] == '"') {
+                src_pos++;
+                unsigned char *fname = malloc(256);
+                int fl = 0;
+                while (src_pos < src_len && src[src_pos] != '"' && fl < 250) {
+                    fname[fl] = src[src_pos];
+                    fl++;
+                    src_pos++;
+                }
+                fname[fl] = 0;
+                if (src_pos < src_len && src[src_pos] == '"') src_pos++;
+                pp_skip_line();
+
+                /* Compute module name (strip path and .h/.c extension) */
+                int base = 0;
+                int k = 0;
+                while (k < fl) {
+                    if (fname[k] == '/' || fname[k] == '\\') base = k + 1;
+                    k++;
+                }
+                int mod_off = pool_len;
+                k = base;
+                while (k < fl && fname[k] != '.') {
+                    pool[pool_len] = fname[k];
+                    pool_len++;
+                    k++;
+                }
+                pool[pool_len] = 0;
+                pool_len++;
+
+                int *fp = __fopen_r(fname);
+                free(fname);
+                if (fp != 0) {
+                    int *hbuf = malloc(65536 * 4);
+                    int hlen = 0;
+                    while (hlen < 65530) {
+                        int ch = __fgetc(fp);
+                        if (ch < 0) break;
+                        hbuf[hlen] = ch;
+                        hlen++;
+                    }
+                    __fclose(fp);
+                    if (out_mode == 0) {
+                        /* Standalone unity build: splice header into src */
+                        int rem = src_len - src_pos;
+                        if (src_len + hlen + 2 < 250000) {
+                            memmove(src + src_pos + hlen + 1, src + src_pos, rem * 4);
+                            memcpy(src + src_pos, hbuf, hlen * 4);
+                            src[src_pos + hlen] = 10;
+                            src_len = src_len + hlen + 1;
+                        }
+                    } else {
+                        /* Modular mode: parse header declarations as imports */
+                        int *s_src = src; int s_pos = src_pos; int s_len = src_len; int s_line = src_line;
+                        int s_tok = tok; int s_num = tok_num; int s_id = tok_id;
+                        int s_hdr = in_hdr_mod;
+                        src = hbuf; src_pos = 0; src_len = hlen; src_line = 1;
+                        in_hdr_mod = mod_off;
+                        next_tok();
+                        parse_program();
+                        src = s_src; src_pos = s_pos; src_len = s_len; src_line = s_line;
+                        tok = s_tok; tok_num = s_num; tok_id = s_id;
+                        in_hdr_mod = s_hdr;
+                    }
+                    free(hbuf);
+                }
+                return;
+            }
+        }
     }
     pp_skip_line();
 }
@@ -567,6 +707,7 @@ void next_tok() {
         if (pool_eq_lit(start, 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd')) { tok = 132; return; }
         if (pool_eq_lit(start, 's', 'i', 'g', 'n', 'e', 'd', 0, 0)) { tok = 133; return; }
         if (pool_eq_lit(start, 's', 'i', 'z', 'e', 'o', 'f', 0, 0)) { tok = 134; return; }
+        if (pool_eq_lit(start, 'e', 'x', 't', 'e', 'r', 'n', 0, 0)) { tok = 135; return; }
         int midx = find_mac(start);
         if (midx >= 0 && mac_def[midx]) {
             tok = 1;
@@ -694,6 +835,7 @@ int get_fn_ret(int name_off) {
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 'c', 'p', 'y', 0, 0)) return 7;
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 'm', 'o', 'v', 'e', 0)) return 7;
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 's', 'e', 't', 0, 0)) return 7;
+    if (pool[name_off] == '_' && pool[name_off + 1] == '_' && pool[name_off + 2] == 'f' && pool[name_off + 3] == 'o' && pool[name_off + 4] == 'p' && pool[name_off + 5] == 'e' && pool[name_off + 6] == 'n' && pool[name_off + 7] == '_' && pool[name_off + 8] == 'r' && pool[name_off + 9] == 0) return 7;
     int i = 0;
     while (i < n_fn) {
         if (pool_eq(fn_name[i], name_off)) return fn_ret[i];
@@ -707,6 +849,8 @@ int is_sym_ptr(int name_off) {
     if (idx >= 0) return loc_ptr[idx];
     idx = find_glb(name_off);
     if (idx >= 0) return glb_ptr[idx];
+    idx = find_ext(name_off);
+    if (idx >= 0) return ext_ptr[idx];
     return 0;
 }
 
@@ -721,6 +865,10 @@ int is_builtin_fn(int name_off) {
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 'c', 'p', 'y', 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 'm', 'o', 'v', 'e', 0)) return 1;
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 's', 'e', 't', 0, 0)) return 1;
+    if (pool_eq_lit(name_off, 'a', 't', 'o', 'i', 0, 0, 0, 0)) return 1;
+    if (pool_eq_lit(name_off, '_', '_', 'f', 'g', 'e', 't', 'c', 0)) return 1;
+    if (pool_eq_lit(name_off, '_', '_', 'f', 'c', 'l', 'o', 's', 'e')) return 1;
+    if (pool[name_off] == '_' && pool[name_off + 1] == '_' && pool[name_off + 2] == 'f' && pool[name_off + 3] == 'o' && pool[name_off + 4] == 'p' && pool[name_off + 5] == 'e' && pool[name_off + 6] == 'n' && pool[name_off + 7] == '_' && pool[name_off + 8] == 'r' && pool[name_off + 9] == 0) return 1;
     return 0;
 }
 
@@ -1788,6 +1936,8 @@ void emit_globals_decl(int *pnames, int nparams) {
 
 void parse_program() {
     while (tok != 0) {
+        int is_ext = 0;
+        if (tok == 135) { is_ext = 1; next_tok(); }
         int bt = parse_base_type();
         int is_ptr = 0;
         while (tok == '*') { is_ptr = bt; next_tok(); }
@@ -1806,24 +1956,34 @@ void parse_program() {
                     if (is_type_tok(tok)) pbt = parse_base_type();
                     int pp = 0;
                     while (tok == '*') { pp = pbt; next_tok(); }
-                    pnames[nparams] = tok_id;
-                    pptr[nparams] = pp;
-                    nparams++;
-                    next_tok();
+                    if (tok == 3) {
+                        pnames[nparams] = tok_id;
+                        pptr[nparams] = pp;
+                        nparams++;
+                        next_tok();
+                    }
                     if (tok == ',') { next_tok(); continue; }
                     break;
                 }
             }
             expect(')');
 
-            /* Forward declaration */
+            /* Forward declaration or imported header prototype */
             if (tok == ';') {
                 next_tok();
+                if (in_hdr_mod >= 0 && (self_mod < 0 || !pool_eq(in_hdr_mod, self_mod))) {
+                    printf("from ");
+                    print_pool(in_hdr_mod);
+                    printf(" import ");
+                    print_py_ident(name);
+                    putchar(10);
+                }
                 free(pnames);
                 free(pptr);
                 continue;
             }
 
+            if (pool_eq_lit(name, 'm', 'a', 'i', 'n', 0, 0, 0, 0)) main_nparams = nparams;
             n_loc = 0;
             printf("def ");
             print_py_ident(name);
@@ -1844,7 +2004,7 @@ void parse_program() {
             indent = 0;
             putchar(10);
         } else {
-            /* Global variable with optional integer initializer */
+            /* Global or extern variable */
             int init_val = 0;
             if (tok == '=') {
                 next_tok();
@@ -1853,11 +2013,16 @@ void parse_program() {
                 next_tok();
             }
             expect(';');
-            glb_name[n_glb] = name;
-            glb_ptr[n_glb] = is_ptr;
-            n_glb++;
-            print_py_ident(name);
-            printf(" = %d\n", init_val);
+            if (is_ext && in_hdr_mod >= 0 && (self_mod < 0 || !pool_eq(in_hdr_mod, self_mod))) {
+                ensure_mod_import(in_hdr_mod);
+                add_ext(name, in_hdr_mod, is_ptr);
+            } else if (!is_ext) {
+                glb_name[n_glb] = name;
+                glb_ptr[n_glb] = is_ptr;
+                n_glb++;
+                print_py_ident(name);
+                printf(" = %d\n", init_val);
+            }
         }
     }
 }
@@ -1868,10 +2033,11 @@ void emit_runtime() {
     printf("sys.setrecursionlimit(20000)\n");
     printf("_I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'\n");
     printf("_U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'\n\n");
-    printf("_IN = sys.stdin.buffer.read()\n");
-    printf("_INLEN = len(_IN)\n");
+    printf("_IN = None\n");
+    printf("_INLEN = 0\n");
     printf("_IPOS = 0\n");
-    printf("_OUT = bytearray()\n\n");
+    printf("_OUT = bytearray()\n");
+    printf("_ARGV = [memoryview(bytearray(a.encode('latin1') + b'\\x00')) for a in sys.argv]\n\n");
 
     printf("_LIVE = {}\n\n");
 
@@ -2025,12 +2191,45 @@ void emit_runtime() {
     printf("    return dst\n\n");
 
     printf("def _getchar():\n");
-    printf("    global _IPOS\n");
+    printf("    global _IN, _INLEN, _IPOS\n");
+    printf("    if _IN is None:\n");
+    printf("        _IN = sys.stdin.buffer.read()\n");
+    printf("        _INLEN = len(_IN)\n");
     printf("    if _IPOS >= _INLEN:\n");
     printf("        return -1\n");
     printf("    c = _IN[_IPOS]\n");
     printf("    _IPOS += 1\n");
     printf("    return c\n\n");
+
+    printf("def _atoi(p):\n");
+    printf("    i = 0\n");
+    printf("    while p[i] in (32, 9, 10, 13): i += 1\n");
+    printf("    s = 1\n");
+    printf("    if p[i] == 45: s = -1; i += 1\n");
+    printf("    elif p[i] == 43: i += 1\n");
+    printf("    v = 0\n");
+    printf("    while 48 <= p[i] <= 57:\n");
+    printf("        v = v * 10 + (p[i] - 48)\n");
+    printf("        i += 1\n");
+    printf("    return s * v\n\n");
+
+    printf("def ___fopen_r(p):\n");
+    printf("    bs = bytearray()\n");
+    printf("    i = 0\n");
+    printf("    while p[i] != 0:\n");
+    printf("        bs.append(p[i])\n");
+    printf("        i += 1\n");
+    printf("    try:\n");
+    printf("        return open(bs.decode('latin1'), 'rb')\n");
+    printf("    except OSError:\n");
+    printf("        return 0\n\n");
+
+    printf("def ___fgetc(f):\n");
+    printf("    b = f.read(1)\n");
+    printf("    return b[0] if b else -1\n\n");
+
+    printf("def ___fclose(f):\n");
+    printf("    f.close()\n\n");
 
     printf("def _putchar(c):\n");
     printf("    _OUT.append(c & 255)\n");
@@ -2073,9 +2272,22 @@ void emit_runtime() {
     printf("    sys.stdout.buffer.write(_OUT)\n");
     printf("    _check_leaks()\n");
     printf("    sys.exit(int(code))\n\n");
+    printf("__all__ = ['_I32','_U32','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_u32','_i32','_cdiv','_cmod','_aset','_ainc','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_printf','_exit']\n\n");
 }
 
-int main() {
+int main(int argc, char **argv) {
+    out_mode = 0;
+    main_nparams = 0;
+    in_hdr_mod = -1;
+    self_mod = -1;
+    if (argc >= 2 && argv[1][0] == '-' && argv[1][1] == '-') {
+        if (argv[1][2] == 'e') {
+            emit_runtime();
+            return 0;
+        }
+        if (argv[1][2] == 'm') out_mode = 1;
+        if (argv[1][2] == 'u') out_mode = 2;
+    }
     src = malloc(250000 * 4);
     pool = malloc(250000 * 4);
     ebuf = malloc(250000 * 4);
@@ -2092,13 +2304,30 @@ int main() {
     n_mac = 0;
     pp_active = malloc(64 * 4);
     pp_sp = 0;
+    ext_name = malloc(256 * 4);
+    ext_mod = malloc(256 * 4);
+    ext_ptr = malloc(256 * 4);
+    n_ext = 0;
+    imp_mod = malloc(64 * 4);
+    n_imp = 0;
+    if (out_mode == 1 && argc >= 3) {
+        self_mod = pool_len;
+        int ai = 0;
+        while (argv[2][ai] != 0) {
+            pool[pool_len] = argv[2][ai];
+            pool_len++;
+            ai++;
+        }
+        pool[pool_len] = 0;
+        pool_len++;
+    }
 
     /* Predefined dialect macros: __OTCC_PY__ = 4, __OTCC_PY_VERSION__ = 400 */
     int m1 = pool_len;
     pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
     pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m1, 5);
+    def_mac(m1, 6);
 
     int m2 = pool_len;
     pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
@@ -2106,7 +2335,7 @@ int main() {
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
     pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
     pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 500);
+    def_mac(m2, 600);
 
     src_len = 0;
     while (1) {
@@ -2121,19 +2350,29 @@ int main() {
         src_pos = 3;
     }
 
-    emit_runtime();
+    if (out_mode == 0) {
+        emit_runtime();
+    } else {
+        printf("#!/usr/bin/env python3\n");
+        printf("import sys\n");
+        printf("from otcc_rt import *\n\n");
+    }
     next_tok();
     parse_program();
 
-    printf("if __name__ == '__main__':\n");
-    printf("    _rc = main()\n");
-    printf("    sys.stdout.buffer.write(_OUT)\n");
-    printf("    _check_leaks()\n");
-    printf("    if isinstance(_rc, int) and _rc != 0:\n");
-    printf("        sys.exit(_rc)\n");
+    if (out_mode != 1) {
+        printf("if __name__ == '__main__':\n");
+        if (main_nparams == 2) printf("    _rc = main(len(_ARGV), _ARGV)\n");
+        else printf("    _rc = main()\n");
+        printf("    sys.stdout.buffer.write(_OUT)\n");
+        printf("    _check_leaks()\n");
+        printf("    if isinstance(_rc, int) and _rc != 0:\n");
+        printf("        sys.exit(_rc)\n");
+    }
     free(src); free(pool); free(ebuf); free(str_buf);
     free(loc_name); free(loc_ptr); free(glb_name); free(glb_ptr);
     free(fn_name); free(fn_ret);
     free(mac_name); free(mac_val); free(mac_def); free(pp_active);
+    free(ext_name); free(ext_mod); free(ext_ptr); free(imp_mod);
     return 0;
 }
