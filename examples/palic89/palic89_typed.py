@@ -386,107 +386,101 @@ ipos = 0
 iend = 0
 BWT = 0
 def bw_init():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global BWT
     v = 0
     n = 0
-    BWT = _cast(_malloc((8192 * 1), 51), 'B')
+    BWT = _cast(_malloc(8192 * 1, 51), 'B')
     BWT[0] = 0
     v = 1
     n = 1
-    while (v < 8192):
-        if (v == ((1 << n))):
-            n = (n + 1)
+    while v < 8192:
+        if v == 1 << n:
+            n = n + 1
         BWT[v] = n
-        v = (v + 1)
+        v = v + 1
 
 def bit_width(v):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
-    return ((v) & 4294967295).bit_length()
+    return (v & 4294967295).bit_length()
 
 def asr2(v):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
-    if (v >= 0):
-        return (v >> 2)
-    return ((-(((((-v) - 1)) >> 2))) - 1)
+    if v >= 0:
+        return v >> 2
+    return -(-v - 1 >> 2) - 1
 
 def min_int(a, b):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
-    if (a < b):
+    if a < b:
         return a
     return b
 
 def enc_emit(b):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
-    opos = (opos - 1)
+    global opos
+    opos = opos - 1
     obuf[opos] = b
 
 def enc_raw(v, n):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global rs
     x = 0
-    if (n == 0):
+    if n == 0:
         return
     x = rs
-    while (((x >> ((31 - n)))) != 0):
-        enc_emit((x & 255))
-        x = (x >> 8)
-    rs = (((x << n)) | v)
+    while x >> 31 - n != 0:
+        enc_emit(x & 255)
+        x = x >> 8
+    rs = x << n | v
 
 def enc_sym(freq, start):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global rs
     x = 0
     x = rs
-    while (((x >> 19)) >= freq):
-        enc_emit((x & 255))
-        x = (x >> 8)
-    rs = ((((_cdiv(x, freq)) * W) + _cmod(x, freq)) + start)
+    while x >> 19 >= freq:
+        enc_emit(x & 255)
+        x = x >> 8
+    rs = _cdiv(x, freq) * W + _cmod(x, freq) + start
 
 def enc_value(s, z, freq, start):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
-    if (s > 1):
-        enc_raw((z - ((1 << ((s - 1))))), (s - 1))
+    if s > 1:
+        enc_raw(z - (1 << s - 1), s - 1)
     enc_sym(freq[s], start[s])
 
 def enc_split(v, m):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     kk = 0
     u = 0
     is_long = 0
     t = 0
     code = 0
-    kk = (bit_width(m) - 1)
-    u = (((2 << kk)) - m)
+    kk = bit_width(m) - 1
+    u = (2 << kk) - m
     is_long = 0
-    if (v >= u):
+    if v >= u:
         is_long = 1
-    t = (v + u)
+    t = v + u
     code = v
     if is_long:
-        code = (((t >> 1)) | ((((t & 1)) << kk)))
-    enc_raw(code, (kk + is_long))
+        code = t >> 1 | (t & 1) << kk
+    enc_raw(code, kk + is_long)
 
 def enc_histogram(freq, start):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     m = 0
     i = 0
     f = 0
     left = 0
     m = 0
-    while (1 if ((m < (NSYM - 1)) and (start[m] < W)) else 0):
-        m = (m + 1)
-    i = (m - 1)
-    while (i >= 0):
+    while 1 if m < NSYM - 1 and start[m] < W else 0:
+        m = m + 1
+    i = m - 1
+    while i >= 0:
         f = freq[i]
-        left = (W - start[i])
+        left = W - start[i]
         if f:
             enc_raw(f, bit_width(left))
-        if (f == 0):
+        if f == 0:
             enc_raw(1, 1)
         else:
             enc_raw(0, 1)
-        i = (i - 1)
+        i = i - 1
 
 def encode_plane(zz, n, split):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global rs
     nwin = 0
     win = 0
     base = 0
@@ -501,55 +495,55 @@ def encode_plane(zz, n, split):
     start = 0
     x = 0
     j = 0
-    val = _cast(_malloc((W * 2), 180), 'H')
-    sym = _cast(_malloc((W * 1), 181), 'B')
-    spl = _cast(_malloc((W * 2), 182), 'H')
-    freq = _cast(_malloc((16 * 2), 183), 'H')
-    start = _cast(_malloc((16 * 2), 184), 'H')
+    val = _cast(_malloc(W * 2, 180), 'H')
+    sym = _cast(_malloc(W * 1, 181), 'B')
+    spl = _cast(_malloc(W * 2, 182), 'H')
+    freq = _cast(_malloc(16 * 2, 183), 'H')
+    start = _cast(_malloc(16 * 2, 184), 'H')
     rs = RANS_L
-    nwin = _cdiv((((n + W) - 1)), W)
-    win = (nwin - 1)
-    while (win >= 0):
-        base = (win * W)
-        count = min_int(W, (n - base))
+    nwin = _cdiv(n + W - 1, W)
+    win = nwin - 1
+    while win >= 0:
+        base = win * W
+        count = min_int(W, n - base)
         i = 0
-        while (i < W):
-            if (i < count):
-                val[i] = zz[(base + i)]
+        while i < W:
+            if i < count:
+                val[i] = zz[base + i]
                 if split:
-                    spl[i] = split[(base + i)]
+                    spl[i] = split[base + i]
                 else:
                     spl[i] = 0
             else:
                 val[i] = 0
                 spl[i] = 0
             sym[i] = bit_width(val[i])
-            i = (i + 1)
-        _memset(freq, 0, (16 * 2))
-        _memset(start, 0, (16 * 2))
+            i = i + 1
+        _memset(freq, 0, 16 * 2)
+        _memset(start, 0, 16 * 2)
         i = 0
-        while (i < W):
-            freq[sym[i]] = (freq[sym[i]] + 1)
-            i = (i + 1)
+        while i < W:
+            freq[sym[i]] = freq[sym[i]] + 1
+            i = i + 1
         c = 0
         s = 0
-        while (s < NSYM):
+        while s < NSYM:
             start[s] = c
-            c = (c + freq[s])
-            s = (s + 1)
-        j = (W - 1)
-        while (j >= 0):
+            c = c + freq[s]
+            s = s + 1
+        j = W - 1
+        while j >= 0:
             if split:
-                enc_split(spl[j], (val[j] + 1))
+                enc_split(spl[j], val[j] + 1)
             enc_value(sym[j], val[j], freq, start)
-            j = (j - 1)
+            j = j - 1
         enc_histogram(freq, start)
-        win = (win - 1)
+        win = win - 1
     x = rs
-    enc_emit((x & 255))
-    enc_emit((((x >> 8)) & 255))
-    enc_emit((((x >> 16)) & 255))
-    enc_emit((x >> 24))
+    enc_emit(x & 255)
+    enc_emit(x >> 8 & 255)
+    enc_emit(x >> 16 & 255)
+    enc_emit(x >> 24)
     _free(val, 237)
     _free(sym, 238)
     _free(spl, 239)
@@ -557,30 +551,29 @@ def encode_plane(zz, n, split):
     _free(start, 241)
 
 def rd():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global ipos
     b = 0
-    if (ipos >= iend):
+    if ipos >= iend:
         return 0
     b = ibuf[ipos]
-    ipos = (ipos + 1)
+    ipos = ipos + 1
     return b
 
 def dec_raw(n):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global rs
     x = 0
     v = 0
-    if (n == 0):
+    if n == 0:
         return 0
     x = rs
-    v = (x & ((((1 << n)) - 1)))
-    x = (x >> n)
-    while (x < RANS_L):
-        x = (((x << 8)) | rd())
+    v = x & (1 << n) - 1
+    x = x >> n
+    while x < RANS_L:
+        x = x << 8 | rd()
     rs = x
     return v
 
 def dec_histogram(freq, start):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     left = 0
     cum = 0
     i = 0
@@ -588,22 +581,22 @@ def dec_histogram(freq, start):
     left = W
     cum = 0
     i = 0
-    while (i < (NSYM - 1)):
+    while i < NSYM - 1:
         start[i] = cum
         f = 0
         if left:
-            if (dec_raw(1) == 0):
+            if dec_raw(1) == 0:
                 f = dec_raw(bit_width(left))
         freq[i] = f
-        cum = (cum + f)
-        left = (left - f)
-        i = (i + 1)
-    start[(NSYM - 1)] = cum
-    freq[(NSYM - 1)] = left
+        cum = cum + f
+        left = left - f
+        i = i + 1
+    start[NSYM - 1] = cum
+    freq[NSYM - 1] = left
     start[NSYM] = W
 
 def dec_value(freq, start, dst, sp, di):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global rs
     x = 0
     r = 0
     s = 0
@@ -615,183 +608,175 @@ def dec_value(freq, start, dst, sp, di):
     is_long = 0
     t = 0
     x = rs
-    r = (x & ((W - 1)))
+    r = x & W - 1
     s = 0
-    while (1 if ((s < (NSYM - 1)) and (start[(s + 1)] <= r)) else 0):
-        s = (s + 1)
-    x = (((freq[s] * ((x >> WLOG))) + r) - start[s])
-    while (x < RANS_L):
-        x = (((x << 8)) | rd())
+    while 1 if s < NSYM - 1 and start[s + 1] <= r else 0:
+        s = s + 1
+    x = freq[s] * (x >> WLOG) + r - start[s]
+    while x < RANS_L:
+        x = x << 8 | rd()
     rs = x
     z = s
-    if (s > 1):
-        z = (((1 << ((s - 1)))) + dec_raw((s - 1)))
+    if s > 1:
+        z = (1 << s - 1) + dec_raw(s - 1)
     dst[di] = z
     if sp:
-        m = (z + 1)
-        kk = (bit_width(m) - 1)
-        u = (((2 << kk)) - m)
+        m = z + 1
+        kk = bit_width(m) - 1
+        u = (2 << kk) - m
         x = rs
-        prefix = (x & ((((1 << kk)) - 1)))
+        prefix = x & (1 << kk) - 1
         is_long = 0
-        if (prefix >= u):
+        if prefix >= u:
             is_long = 1
-        t = (((prefix << 1)) | ((((x >> kk)) & 1)))
+        t = prefix << 1 | x >> kk & 1
         if is_long:
-            sp[di] = (t - u)
+            sp[di] = t - u
         else:
             sp[di] = prefix
-        x = (x >> ((kk + is_long)))
-        while (x < RANS_L):
-            x = (((x << 8)) | rd())
+        x = x >> kk + is_long
+        while x < RANS_L:
+            x = x << 8 | rd()
         rs = x
 
 def decode_plane(n, zz, split):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
+    global rs
     nwin = 0
     win = 0
     i = 0
     freq = 0
     start = 0
-    freq = _cast(_malloc((16 * 2), 345), 'H')
-    start = _cast(_malloc((16 * 2), 346), 'H')
-    rs = (rd() << 24)
-    rs = (rs | ((rd() << 16)))
-    rs = (rs | ((rd() << 8)))
-    rs = (rs | rd())
-    nwin = _cdiv((((n + W) - 1)), W)
+    freq = _cast(_malloc(16 * 2, 345), 'H')
+    start = _cast(_malloc(16 * 2, 346), 'H')
+    rs = rd() << 24
+    rs = rs | rd() << 16
+    rs = rs | rd() << 8
+    rs = rs | rd()
+    nwin = _cdiv(n + W - 1, W)
     win = 0
-    while (win < nwin):
+    while win < nwin:
         dec_histogram(freq, start)
         i = 0
-        while (i < W):
-            dec_value(freq, start, zz, split, ((win * W) + i))
-            i = (i + 1)
-        win = (win + 1)
+        while i < W:
+            dec_value(freq, start, zz, split, win * W + i)
+            i = i + 1
+        win = win + 1
     _free(freq, 362)
     _free(start, 363)
 
 def seg_pos(y, x0, width, height):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     ty = 0
     yy = 0
     th = 0
     tw = 0
     ty = _cdiv(y, TILE)
     yy = _cmod(y, TILE)
-    th = min_int(TILE, (height - (ty * TILE)))
-    tw = min_int(TILE, (width - x0))
-    return ((((ty * TILE) * width) + (x0 * th)) + (yy * tw))
+    th = min_int(TILE, height - ty * TILE)
+    tw = min_int(TILE, width - x0)
+    return ty * TILE * width + x0 * th + yy * tw
 
 def med(a, b, c):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     lo = 0
     hi = 0
     p = 0
     lo = a
     hi = b
-    if (b < a):
+    if b < a:
         lo = b
         hi = a
-    p = ((a + b) - c)
-    if (p < lo):
+    p = a + b - c
+    if p < lo:
         p = lo
-    if (p > hi):
+    if p > hi:
         p = hi
     return p
 
 def zz9(e):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     r = 0
-    r = (((((e + 1280)) & 511)) - 256)
-    if (r >= 0):
-        return (r + r)
-    return (((-r) - r) - 1)
+    r = (e + 1280 & 511) - 256
+    if r >= 0:
+        return r + r
+    return -r - r - 1
 
 def zz8(e):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
     r = 0
-    r = (((e + 512)) & 255)
-    if (r > 127):
-        r = (r - 256)
-    if (r >= 0):
-        return (r + r)
-    return (((-r) - r) - 1)
+    r = e + 512 & 255
+    if r > 127:
+        r = r - 256
+    if r >= 0:
+        return r + r
+    return -r - r - 1
 
 def unzz(q):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT
-    if (q & 1):
-        return (-((((q + 1)) >> 1)))
-    return (q >> 1)
+    if q & 1:
+        return -(q + 1 >> 1)
+    return q >> 1
 
 inb = 0
 inlen = 0
 def read_all():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen
+    global inb, inlen
     cap = 0
     c = 0
     nb = 0
-    cap = (1 << 16)
+    cap = 1 << 16
     inb = _cast(_malloc(cap, 435), 'B')
     inlen = 0
     c = _getchar()
-    while (c != (-1)):
-        if (inlen == cap):
-            nb = _cast(_malloc((cap * 2), 440), 'B')
+    while c != -1:
+        if inlen == cap:
+            nb = _cast(_malloc(cap * 2, 440), 'B')
             _memcpy(nb, inb, cap)
             _free(inb, 442)
             inb = nb
-            cap = (cap * 2)
+            cap = cap * 2
         inb[inlen] = c
-        inlen = (inlen + 1)
+        inlen = inlen + 1
         c = _getchar()
 
 hpos = 0
 def is_space(c):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
-    return (1 if ((1 if ((1 if ((1 if ((1 if ((c == 32) or (c == 9)) else 0) or (c == 10)) else 0) or (c == 13)) else 0) or (c == 11)) else 0) or (c == 12)) else 0)
+    return 1 if (1 if (1 if (1 if (1 if c == 32 or c == 9 else 0) or c == 10 else 0) or c == 13 else 0) or c == 11 else 0) or c == 12 else 0
 
 def header_num():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
+    global hpos
     v = 0
     c = 0
-    while (hpos < inlen):
+    while hpos < inlen:
         c = inb[hpos]
-        if (c == 35):
-            while (1 if ((hpos < inlen) and (inb[hpos] != 10)) else 0):
-                hpos = (hpos + 1)
+        if c == 35:
+            while 1 if hpos < inlen and inb[hpos] != 10 else 0:
+                hpos = hpos + 1
         elif is_space(c):
-            hpos = (hpos + 1)
+            hpos = hpos + 1
         else:
             v = 0
-            while (1 if ((1 if ((hpos < inlen) and (inb[hpos] >= 48)) else 0) and (inb[hpos] <= 57)) else 0):
-                v = (((v * 10) + inb[hpos]) - 48)
-                hpos = (hpos + 1)
+            while 1 if (1 if hpos < inlen and inb[hpos] >= 48 else 0) and inb[hpos] <= 57 else 0:
+                v = v * 10 + inb[hpos] - 48
+                hpos = hpos + 1
             return v
-    return (-1)
+    return -1
 
 def put_le(v, nbytes):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
     i = 0
     i = 0
-    while (i < nbytes):
-        _putchar((v & 255))
-        v = (v >> 8)
-        i = (i + 1)
+    while i < nbytes:
+        _putchar(v & 255)
+        v = v >> 8
+        i = i + 1
 
 def get_le(at, nbytes):
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
     v = 0
     i = 0
     v = 0
-    i = (nbytes - 1)
-    while (i >= 0):
-        v = (((v << 8)) | inb[(at + i)])
-        i = (i - 1)
+    i = nbytes - 1
+    while i >= 0:
+        v = v << 8 | inb[at + i]
+        i = i - 1
     return v
 
 def compress():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
+    global obuf, opos, hpos
     width = 0
     height = 0
     maxval = 0
@@ -830,75 +815,75 @@ def compress():
     width = header_num()
     height = header_num()
     maxval = header_num()
-    hpos = (hpos + 1)
-    if (1 if ((1 if ((1 if ((1 if ((width < 1) or (height < 1)) else 0) or (width > 65535)) else 0) or (height > 65535)) else 0) or (maxval != 255)) else 0):
-        _printf(_str(b"palic89: bad PPM header\n"))
+    hpos = hpos + 1
+    if 1 if (1 if (1 if (1 if width < 1 or height < 1 else 0) or width > 65535 else 0) or height > 65535 else 0) or maxval != 255 else 0:
+        _printf("palic89: bad PPM header\n")
         return 1
-    if (height > _cdiv(40000000, width)):
-        _printf(_str(b"palic89: image too large\n"))
+    if height > _cdiv(40000000, width):
+        _printf("palic89: image too large\n")
         return 1
-    n = (width * height)
-    if ((inlen - hpos) < (n * 3)):
-        _printf(_str(b"palic89: truncated PPM\n"))
+    n = width * height
+    if inlen - hpos < n * 3:
+        _printf("palic89: truncated PPM\n")
         return 1
-    npad = (n + W)
-    S = _cast(_malloc((npad * 2), 564), 'H')
-    ZU = _cast(_malloc((npad * 2), 565), 'H')
-    ZY = _cast(_malloc((npad * 2), 566), 'H')
-    zu = _cast(_malloc((width * 2), 567), 'H')
-    zv = _cast(_malloc((width * 2), 568), 'H')
-    zl = _cast(_malloc((width * 1), 569), 'B')
-    cu = _cast(_malloc((width * 2), 570), 'h')
-    cv = _cast(_malloc((width * 2), 571), 'h')
-    cy = _cast(_malloc((width * 1), 572), 'B')
-    pu = _cast(_malloc((width * 2), 573), 'h')
-    pv = _cast(_malloc((width * 2), 574), 'h')
-    py = _cast(_malloc((width * 1), 575), 'B')
+    npad = n + W
+    S = _cast(_malloc(npad * 2, 564), 'H')
+    ZU = _cast(_malloc(npad * 2, 565), 'H')
+    ZY = _cast(_malloc(npad * 2, 566), 'H')
+    zu = _cast(_malloc(width * 2, 567), 'H')
+    zv = _cast(_malloc(width * 2, 568), 'H')
+    zl = _cast(_malloc(width * 1, 569), 'B')
+    cu = _cast(_malloc(width * 2, 570), 'h')
+    cv = _cast(_malloc(width * 2, 571), 'h')
+    cy = _cast(_malloc(width * 1, 572), 'B')
+    pu = _cast(_malloc(width * 2, 573), 'h')
+    pv = _cast(_malloc(width * 2, 574), 'h')
+    py = _cast(_malloc(width * 1, 575), 'B')
     y = 0
-    while (y < height):
+    while y < height:
         x = 0
-        while (x < width):
-            i = (hpos + ((((y * width) + x)) * 3))
+        while x < width:
+            i = hpos + (y * width + x) * 3
             R = inb[i]
-            G = inb[(i + 1)]
-            B = inb[(i + 2)]
-            U = (R - G)
-            V = (B - G)
+            G = inb[i + 1]
+            B = inb[i + 2]
+            U = R - G
+            V = B - G
             cu[x] = U
-            cv[x] = (V - asr2(U))
-            cy[x] = (G + asr2(((U + V) + 2)))
-            x = (x + 1)
-        if (y == 0):
+            cv[x] = V - asr2(U)
+            cy[x] = G + asr2(U + V + 2)
+            x = x + 1
+        if y == 0:
             zu[0] = zz9(cu[0])
             zv[0] = zz9(cv[0])
             zl[0] = zz8(cy[0])
             x = 1
-            while (x < width):
-                zu[x] = zz9((cu[x] - cu[(x - 1)]))
-                zv[x] = zz9((cv[x] - cv[(x - 1)]))
-                zl[x] = zz8((cy[x] - cy[(x - 1)]))
-                x = (x + 1)
+            while x < width:
+                zu[x] = zz9(cu[x] - cu[x - 1])
+                zv[x] = zz9(cv[x] - cv[x - 1])
+                zl[x] = zz8(cy[x] - cy[x - 1])
+                x = x + 1
         else:
-            zu[0] = zz9((cu[0] - pu[0]))
-            zv[0] = zz9((cv[0] - pv[0]))
-            zl[0] = zz8((cy[0] - py[0]))
+            zu[0] = zz9(cu[0] - pu[0])
+            zv[0] = zz9(cv[0] - pv[0])
+            zl[0] = zz8(cy[0] - py[0])
             x = 1
-            while (x < width):
-                zu[x] = zz9((cu[x] - med(cu[(x - 1)], pu[x], pu[(x - 1)])))
-                zv[x] = zz9((cv[x] - med(cv[(x - 1)], pv[x], pv[(x - 1)])))
-                zl[x] = zz8((cy[x] - med(cy[(x - 1)], py[x], py[(x - 1)])))
-                x = (x + 1)
+            while x < width:
+                zu[x] = zz9(cu[x] - med(cu[x - 1], pu[x], pu[x - 1]))
+                zv[x] = zz9(cv[x] - med(cv[x - 1], pv[x], pv[x - 1]))
+                zl[x] = zz8(cy[x] - med(cy[x - 1], py[x], py[x - 1]))
+                x = x + 1
         x0 = 0
-        while (x0 < width):
-            len = min_int(TILE, (width - x0))
+        while x0 < width:
+            len = min_int(TILE, width - x0)
             pos = seg_pos(y, x0, width, height)
             i = 0
-            while (i < len):
-                S[(pos + i)] = (zu[(x0 + i)] + zv[(x0 + i)])
-                ZU[(pos + i)] = zu[(x0 + i)]
-                ZY[(pos + i)] = zl[(x0 + i)]
-                i = (i + 1)
-            x0 = (x0 + TILE)
+            while i < len:
+                S[pos + i] = zu[x0 + i] + zv[x0 + i]
+                ZU[pos + i] = zu[x0 + i]
+                ZY[pos + i] = zl[x0 + i]
+                i = i + 1
+            x0 = x0 + TILE
         tmps = cu
         cu = pu
         pu = tmps
@@ -908,12 +893,12 @@ def compress():
         tmpb = cy
         cy = py
         py = tmpb
-        y = (y + 1)
-    cap = (((5 * npad) + (64 * ((_cdiv(npad, W) + 1)))) + 64)
+        y = y + 1
+    cap = 5 * npad + 64 * (_cdiv(npad, W) + 1) + 64
     obuf = _cast(_malloc(cap, 640), 'B')
     opos = cap
     encode_plane(S, n, ZU)
-    clen = (cap - opos)
+    clen = cap - opos
     cstart = opos
     cbytes = obuf
     obuf = _cast(_malloc(cap, 646), 'B')
@@ -927,17 +912,17 @@ def compress():
     put_le(height, 2)
     put_le(clen, 4)
     i = cstart
-    while (i < cap):
+    while i < cap:
         _putchar(cbytes[i])
-        i = (i + 1)
+        i = i + 1
     i = opos
-    while (i < cap):
+    while i < cap:
         _putchar(obuf[i])
-        i = (i + 1)
+        i = i + 1
     return 0
 
 def decompress():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
+    global ibuf, ipos, iend
     width = 0
     height = 0
     n = 0
@@ -968,73 +953,73 @@ def decompress():
     l = 0
     V = 0
     g = 0
-    if (inlen < 12):
-        _printf(_str(b"palic89: truncated stream\n"))
+    if inlen < 12:
+        _printf("palic89: truncated stream\n")
         return 1
     width = get_le(4, 2)
     height = get_le(6, 2)
     clen = get_le(8, 4)
-    n = (width * height)
-    npad = (n + W)
-    S = _cast(_malloc((npad * 2), 709), 'H')
-    ZU = _cast(_malloc((npad * 2), 710), 'H')
-    ZY = _cast(_malloc((npad * 2), 711), 'H')
+    n = width * height
+    npad = n + W
+    S = _cast(_malloc(npad * 2, 709), 'H')
+    ZU = _cast(_malloc(npad * 2, 710), 'H')
+    ZY = _cast(_malloc(npad * 2, 711), 'H')
     ibuf = inb
     ipos = 12
-    iend = (12 + clen)
+    iend = 12 + clen
     decode_plane(n, S, ZU)
-    ipos = (12 + clen)
+    ipos = 12 + clen
     iend = inlen
     decode_plane(n, ZY, 0)
-    cu = _cast(_malloc((width * 2), 721), 'h')
-    cv = _cast(_malloc((width * 2), 722), 'h')
-    cy = _cast(_malloc((width * 1), 723), 'B')
-    pu = _cast(_malloc((width * 2), 724), 'h')
-    pv = _cast(_malloc((width * 2), 725), 'h')
-    py = _cast(_malloc((width * 1), 726), 'B')
-    _printf(_str(b"P6\n%d %d\n255\n"), width, height)
+    cu = _cast(_malloc(width * 2, 721), 'h')
+    cv = _cast(_malloc(width * 2, 722), 'h')
+    cy = _cast(_malloc(width * 1, 723), 'B')
+    pu = _cast(_malloc(width * 2, 724), 'h')
+    pv = _cast(_malloc(width * 2, 725), 'h')
+    py = _cast(_malloc(width * 1, 726), 'B')
+    _printf("P6\n%d %d\n255\n", width, height)
     y = 0
-    while (y < height):
+    while y < height:
         x0 = 0
-        while (x0 < width):
-            len = min_int(TILE, (width - x0))
+        while x0 < width:
+            len = min_int(TILE, width - x0)
             pos = seg_pos(y, x0, width, height)
             i = 0
-            while (i < len):
-                x = (x0 + i)
-                eu = unzz(ZU[(pos + i)])
-                ev = unzz((S[(pos + i)] - ZU[(pos + i)]))
-                el = unzz(ZY[(pos + i)])
-                if (y == 0):
-                    if (x == 0):
+            while i < len:
+                x = x0 + i
+                eu = unzz(ZU[pos + i])
+                ev = unzz(S[pos + i] - ZU[pos + i])
+                el = unzz(ZY[pos + i])
+                if y == 0:
+                    if x == 0:
                         u = eu
                         v = ev
                         l = el
                     else:
-                        u = (cu[(x - 1)] + eu)
-                        v = (cv[(x - 1)] + ev)
-                        l = (cy[(x - 1)] + el)
-                elif (x == 0):
-                    u = (pu[0] + eu)
-                    v = (pv[0] + ev)
-                    l = (py[0] + el)
+                        u = cu[x - 1] + eu
+                        v = cv[x - 1] + ev
+                        l = cy[x - 1] + el
+                elif x == 0:
+                    u = pu[0] + eu
+                    v = pv[0] + ev
+                    l = py[0] + el
                 else:
-                    u = (med(cu[(x - 1)], pu[x], pu[(x - 1)]) + eu)
-                    v = (med(cv[(x - 1)], pv[x], pv[(x - 1)]) + ev)
-                    l = (med(cy[(x - 1)], py[x], py[(x - 1)]) + el)
-                cu[x] = (((((u + 1280)) & 511)) - 256)
-                cv[x] = (((((v + 1280)) & 511)) - 256)
-                cy[x] = (((l + 512)) & 255)
-                i = (i + 1)
-            x0 = (x0 + TILE)
+                    u = med(cu[x - 1], pu[x], pu[x - 1]) + eu
+                    v = med(cv[x - 1], pv[x], pv[x - 1]) + ev
+                    l = med(cy[x - 1], py[x], py[x - 1]) + el
+                cu[x] = (u + 1280 & 511) - 256
+                cv[x] = (v + 1280 & 511) - 256
+                cy[x] = l + 512 & 255
+                i = i + 1
+            x0 = x0 + TILE
         x = 0
-        while (x < width):
-            V = (cv[x] + asr2(cu[x]))
-            g = (cy[x] - asr2(((cu[x] + V) + 2)))
-            _putchar((cu[x] + g))
+        while x < width:
+            V = cv[x] + asr2(cu[x])
+            g = cy[x] - asr2(cu[x] + V + 2)
+            _putchar(cu[x] + g)
             _putchar(g)
-            _putchar((V + g))
-            x = (x + 1)
+            _putchar(V + g)
+            x = x + 1
         tmps = cu
         cu = pu
         pu = tmps
@@ -1044,20 +1029,19 @@ def decompress():
         tmpb = cy
         cy = py
         py = tmpb
-        y = (y + 1)
+        y = y + 1
     return 0
 
 def main():
-    global TILE, WLOG, W, NSYM, RANS_L, rs, obuf, opos, ibuf, ipos, iend, BWT, inb, inlen, hpos
     bw_init()
     read_all()
-    if (1 if ((1 if ((inlen >= 2) and (inb[0] == 80)) else 0) and (inb[1] == 54)) else 0):
+    if 1 if (1 if inlen >= 2 and inb[0] == 80 else 0) and inb[1] == 54 else 0:
         return compress()
-    if (1 if ((1 if ((1 if ((1 if ((inlen >= 4) and (inb[0] == 80)) else 0) and (inb[1] == 56)) else 0) and (inb[2] == 57)) else 0) and (inb[3] == 0)) else 0):
+    if 1 if (1 if (1 if (1 if inlen >= 4 and inb[0] == 80 else 0) and inb[1] == 56 else 0) and inb[2] == 57 else 0) and inb[3] == 0 else 0:
         return decompress()
-    _printf(_str(b"palic89: input is neither PPM P6 nor P89\n"))
+    _printf("palic89: input is neither PPM P6 nor P89\n")
     return 1
 
-_LMAP = [(13,48),(15,49),(16,50),(17,51),(18,52),(19,53),(20,54),(21,55),(22,56),(24,57),(25,58),(27,64),(29,66),(31,74),(33,75),(35,76),(37,80),(39,81),(41,82),(43,88),(45,89),(46,90),(48,95),(50,96),(51,97),(53,98),(54,99),(55,100),(56,101),(57,103),(59,108),(61,109),(62,110),(63,111),(64,112),(65,113),(66,115),(68,119),(70,120),(72,121),(74,126),(76,127),(77,128),(78,129),(79,130),(80,131),(81,132),(82,133),(83,134),(84,135),(86,136),(87,137),(88,138),(90,139),(92,143),(94,144),(95,145),(96,146),(97,147),(98,148),(99,149),(101,150),(102,151),(103,152),(104,153),(105,154),(107,155),(110,156),(111,157),(113,164),(115,165),(116,166),(117,167),(118,168),(119,169),(120,170),(121,171),(122,172),(123,173),(124,174),(125,175),(126,176),(127,177),(128,178),(129,180),(130,181),(131,182),(132,183),(133,184),(134,185),(135,187),(136,188),(137,189),(138,190),(139,191),(140,192),(141,193),(142,194),(143,195),(144,196),(147,197),(149,199),(150,200),(151,202),(152,203),(153,205),(154,206),(155,207),(156,208),(157,209),(158,210),(159,212),(160,213),(161,214),(162,215),(163,216),(164,217),(165,221),(166,222),(167,223),(169,224),(170,225),(171,227),(172,228),(173,232),(174,233),(175,234),(176,235),(177,236),(178,237),(179,238),(180,239),(181,240),(182,241),(184,247),(186,248),(187,249),(189,250),(190,251),(191,252),(193,256),(195,257),(196,258),(197,259),(199,260),(200,261),(201,262),(202,263),(204,264),(205,265),(207,269),(209,270),(210,271),(211,272),(212,273),(213,274),(214,275),(215,276),(216,277),(217,278),(218,279),(219,280),(220,281),(222,283),(223,284),(224,285),(225,286),(226,288),(227,289),(228,290),(230,295),(232,296),(233,297),(234,298),(235,299),(236,300),(237,301),(238,302),(239,303),(240,304),(241,305),(242,307),(243,308),(244,309),(245,310),(247,311),(248,312),(250,313),(251,315),(252,316),(254,317),(255,319),(256,320),(257,321),(258,322),(259,323),(260,324),(261,325),(262,326),(264,327),(265,328),(268,329),(269,330),(270,331),(272,332),(274,338),(276,339),(277,340),(278,341),(279,342),(280,343),(281,345),(282,346),(283,347),(284,348),(285,349),(286,350),(287,351),(288,352),(289,353),(290,354),(291,355),(292,356),(293,357),(294,358),(295,360),(296,362),(297,363),(299,370),(301,371),(302,372),(303,373),(304,374),(305,375),(306,376),(307,377),(308,378),(309,379),(311,383),(313,384),(314,385),(315,386),(316,387),(317,388),(318,389),(319,390),(320,391),(321,393),(322,394),(324,395),(326,396),(328,401),(330,402),(331,403),(332,404),(334,405),(336,410),(338,411),(339,412),(340,413),(342,414),(344,415),(346,419),(348,420),(350,421),(354,430),(356,431),(357,432),(358,433),(359,434),(360,435),(361,436),(362,437),(363,438),(364,439),(365,440),(366,441),(367,442),(368,443),(369,444),(370,446),(371,447),(372,448),(375,455),(377,456),(379,461),(381,462),(382,463),(383,464),(384,465),(385,466),(386,467),(388,468),(389,469),(391,471),(392,472),(393,473),(394,474),(395,476),(396,479),(398,483),(400,484),(401,485),(402,486),(403,487),(404,488),(405,489),(407,494),(409,495),(410,496),(411,497),(412,498),(413,499),(414,500),(415,501),(416,503),(418,509),(420,510),(421,511),(422,512),(423,513),(424,514),(425,515),(426,516),(427,517),(428,518),(429,519),(430,520),(431,521),(432,522),(433,523),(434,524),(435,525),(436,526),(437,527),(438,528),(439,529),(440,530),(441,531),(442,532),(443,533),(444,534),(445,535),(446,536),(447,537),(448,538),(449,539),(450,540),(451,541),(452,542),(453,543),(454,545),(455,546),(456,547),(457,548),(458,549),(459,550),(460,551),(461,552),(462,554),(463,555),(464,556),(465,558),(466,559),(467,560),(468,561),(469,563),(470,564),(471,565),(472,566),(473,567),(474,568),(475,569),(476,570),(477,571),(478,572),(479,573),(480,574),(481,575),(482,577),(483,578),(484,580),(485,581),(486,582),(487,583),(488,584),(489,585),(490,586),(491,587),(492,588),(493,589),(494,590),(495,591),(496,594),(497,595),(498,596),(499,597),(500,598),(501,599),(502,600),(503,601),(504,602),(505,603),(507,606),(508,607),(509,608),(510,609),(511,610),(512,611),(513,612),(514,613),(515,614),(516,618),(517,619),(518,620),(519,621),(520,622),(521,623),(522,624),(523,625),(524,626),(525,627),(526,629),(527,632),(530,633),(533,634),(536,635),(537,639),(538,640),(539,641),(540,642),(541,643),(542,644),(543,645),(544,646),(545,647),(546,648),(547,650),(551,651),(552,652),(553,653),(554,654),(555,655),(556,656),(557,657),(558,659),(559,660),(560,661),(561,662),(562,664),(564,668),(566,669),(567,670),(568,671),(569,672),(570,673),(571,674),(572,675),(573,676),(574,677),(575,678),(576,679),(577,680),(578,681),(579,682),(580,683),(581,684),(582,685),(583,686),(584,687),(585,688),(586,689),(587,690),(588,691),(589,692),(590,693),(591,694),(592,695),(593,696),(594,697),(595,698),(596,700),(597,701),(598,702),(599,704),(600,705),(601,706),(602,707),(603,708),(604,709),(605,710),(606,711),(607,713),(608,714),(609,715),(610,716),(611,717),(612,718),(613,719),(614,721),(615,722),(616,723),(617,724),(618,725),(619,726),(620,728),(621,729),(622,730),(623,731),(624,732),(625,733),(626,734),(627,735),(628,736),(629,737),(630,738),(631,739),(632,740),(633,741),(634,742),(635,743),(636,744),(637,745),(639,747),(640,748),(641,749),(642,751),(643,752),(644,753),(645,754),(647,756),(648,757),(649,758),(650,760),(651,761),(652,762),(653,763),(654,765),(655,768),(656,769),(657,770),(658,771),(659,772),(660,773),(661,774),(662,775),(663,777),(666,778),(669,779),(672,780),(673,782),(675,786),(677,787),(678,788),(679,789),(681,790),(683,791),(684,792)]
+_LMAP = [(13,48),(15,49),(16,50),(17,51),(18,52),(19,53),(20,54),(21,55),(22,56),(24,57),(25,58),(27,64),(28,66),(30,74),(31,75),(33,76),(35,80),(36,81),(38,82),(40,88),(42,89),(43,90),(45,95),(47,96),(48,97),(50,98),(51,99),(52,100),(53,101),(54,103),(56,108),(58,109),(59,110),(60,111),(61,112),(62,113),(63,115),(65,119),(66,120),(68,121),(70,126),(71,127),(72,128),(73,129),(74,130),(75,131),(76,132),(77,133),(78,134),(79,135),(81,136),(82,137),(83,138),(85,139),(87,143),(88,144),(89,145),(90,146),(91,147),(92,148),(93,149),(95,150),(96,151),(97,152),(98,153),(99,154),(101,155),(104,156),(105,157),(107,164),(109,165),(110,166),(111,167),(112,168),(113,169),(114,170),(115,171),(116,172),(117,173),(118,174),(119,175),(120,176),(121,177),(122,178),(123,180),(124,181),(125,182),(126,183),(127,184),(128,185),(129,187),(130,188),(131,189),(132,190),(133,191),(134,192),(135,193),(136,194),(137,195),(138,196),(141,197),(143,199),(144,200),(145,202),(146,203),(147,205),(148,206),(149,207),(150,208),(151,209),(152,210),(153,212),(154,213),(155,214),(156,215),(157,216),(158,217),(159,221),(160,222),(161,223),(163,224),(164,225),(165,227),(166,228),(167,232),(168,233),(169,234),(170,235),(171,236),(172,237),(173,238),(174,239),(175,240),(176,241),(178,247),(180,248),(181,249),(183,250),(184,251),(185,252),(187,256),(189,257),(190,258),(191,259),(193,260),(194,261),(195,262),(196,263),(198,264),(199,265),(201,269),(202,270),(203,271),(204,272),(205,273),(206,274),(207,275),(208,276),(209,277),(210,278),(211,279),(212,280),(213,281),(215,283),(216,284),(217,285),(218,286),(219,288),(220,289),(221,290),(223,295),(225,296),(226,297),(227,298),(228,299),(229,300),(230,301),(231,302),(232,303),(233,304),(234,305),(235,307),(236,308),(237,309),(238,310),(240,311),(241,312),(243,313),(244,315),(245,316),(247,317),(248,319),(249,320),(250,321),(251,322),(252,323),(253,324),(254,325),(255,326),(257,327),(258,328),(261,329),(262,330),(263,331),(265,332),(267,338),(269,339),(270,340),(271,341),(272,342),(273,343),(274,345),(275,346),(276,347),(277,348),(278,349),(279,350),(280,351),(281,352),(282,353),(283,354),(284,355),(285,356),(286,357),(287,358),(288,360),(289,362),(290,363),(292,370),(293,371),(294,372),(295,373),(296,374),(297,375),(298,376),(299,377),(300,378),(301,379),(303,383),(304,384),(305,385),(306,386),(307,387),(308,388),(309,389),(310,390),(311,391),(312,393),(313,394),(315,395),(317,396),(319,401),(320,402),(321,403),(322,404),(324,405),(326,410),(327,411),(328,412),(329,413),(331,414),(333,415),(335,419),(336,420),(338,421),(342,430),(344,431),(345,432),(346,433),(347,434),(348,435),(349,436),(350,437),(351,438),(352,439),(353,440),(354,441),(355,442),(356,443),(357,444),(358,446),(359,447),(360,448),(363,455),(364,456),(366,461),(368,462),(369,463),(370,464),(371,465),(372,466),(373,467),(375,468),(376,469),(378,471),(379,472),(380,473),(381,474),(382,476),(383,479),(385,483),(386,484),(387,485),(388,486),(389,487),(390,488),(391,489),(393,494),(394,495),(395,496),(396,497),(397,498),(398,499),(399,500),(400,501),(401,503),(403,509),(405,510),(406,511),(407,512),(408,513),(409,514),(410,515),(411,516),(412,517),(413,518),(414,519),(415,520),(416,521),(417,522),(418,523),(419,524),(420,525),(421,526),(422,527),(423,528),(424,529),(425,530),(426,531),(427,532),(428,533),(429,534),(430,535),(431,536),(432,537),(433,538),(434,539),(435,540),(436,541),(437,542),(438,543),(439,545),(440,546),(441,547),(442,548),(443,549),(444,550),(445,551),(446,552),(447,554),(448,555),(449,556),(450,558),(451,559),(452,560),(453,561),(454,563),(455,564),(456,565),(457,566),(458,567),(459,568),(460,569),(461,570),(462,571),(463,572),(464,573),(465,574),(466,575),(467,577),(468,578),(469,580),(470,581),(471,582),(472,583),(473,584),(474,585),(475,586),(476,587),(477,588),(478,589),(479,590),(480,591),(481,594),(482,595),(483,596),(484,597),(485,598),(486,599),(487,600),(488,601),(489,602),(490,603),(492,606),(493,607),(494,608),(495,609),(496,610),(497,611),(498,612),(499,613),(500,614),(501,618),(502,619),(503,620),(504,621),(505,622),(506,623),(507,624),(508,625),(509,626),(510,627),(511,629),(512,632),(515,633),(518,634),(521,635),(522,639),(523,640),(524,641),(525,642),(526,643),(527,644),(528,645),(529,646),(530,647),(531,648),(532,650),(536,651),(537,652),(538,653),(539,654),(540,655),(541,656),(542,657),(543,659),(544,660),(545,661),(546,662),(547,664),(549,668),(551,669),(552,670),(553,671),(554,672),(555,673),(556,674),(557,675),(558,676),(559,677),(560,678),(561,679),(562,680),(563,681),(564,682),(565,683),(566,684),(567,685),(568,686),(569,687),(570,688),(571,689),(572,690),(573,691),(574,692),(575,693),(576,694),(577,695),(578,696),(579,697),(580,698),(581,700),(582,701),(583,702),(584,704),(585,705),(586,706),(587,707),(588,708),(589,709),(590,710),(591,711),(592,713),(593,714),(594,715),(595,716),(596,717),(597,718),(598,719),(599,721),(600,722),(601,723),(602,724),(603,725),(604,726),(605,728),(606,729),(607,730),(608,731),(609,732),(610,733),(611,734),(612,735),(613,736),(614,737),(615,738),(616,739),(617,740),(618,741),(619,742),(620,743),(621,744),(622,745),(624,747),(625,748),(626,749),(627,751),(628,752),(629,753),(630,754),(632,756),(633,757),(634,758),(635,760),(636,761),(637,762),(638,763),(639,765),(640,768),(641,769),(642,770),(643,771),(644,772),(645,773),(646,774),(647,775),(648,777),(651,778),(654,779),(657,780),(658,782),(660,786),(661,787),(662,788),(663,789),(665,790),(667,791),(668,792)]
 if __name__ == '__main__':
     _run_main(main, 0)

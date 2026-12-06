@@ -3,7 +3,7 @@
 import os, subprocess, sys, tempfile
 
 ROOT = os.getcwd()
-STAGE1 = os.path.join(ROOT, "stage1.py")
+STAGE1 = os.path.join(ROOT, "otcc_py.py")
 DIAG = os.path.join(ROOT, "tests", "diag")
 
 GCC_MATCH_TESTS = [

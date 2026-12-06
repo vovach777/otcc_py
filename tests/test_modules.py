@@ -3,7 +3,7 @@
 import os, subprocess, sys, tempfile
 
 ROOT = os.getcwd()
-STAGE1 = os.path.join(ROOT, "stage1.py")
+STAGE1 = os.path.join(ROOT, "otcc_py.py")
 
 MOD_H = """#define MOD_MAGIC 77
 extern int g_counter;

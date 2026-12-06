@@ -3,7 +3,7 @@
 import os, subprocess, sys, tempfile
 
 ROOT = os.getcwd()
-STAGE1 = os.path.join(ROOT, "stage1.py")
+STAGE1 = os.path.join(ROOT, "otcc_py.py")
 
 with tempfile.TemporaryDirectory() as td:
     # 1. Amalgamation a.c + b.c (both static h) -> compile error redefinition + note

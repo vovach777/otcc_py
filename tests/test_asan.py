@@ -3,7 +3,7 @@
 import os, subprocess, sys
 
 def compile_and_run(c_code, env=None, stdin=b""):
-    py = subprocess.run([sys.executable, "stage1.py"], input=c_code.encode(), capture_output=True, check=True).stdout
+    py = subprocess.run([sys.executable, "otcc_py.py"], input=c_code.encode(), capture_output=True, check=True).stdout
     open("_asan_tmp.py", "wb").write(py)
     r = subprocess.run([sys.executable, "_asan_tmp.py"], input=stdin, capture_output=True, env=env)
     os.remove("_asan_tmp.py")
@@ -11,8 +11,8 @@ def compile_and_run(c_code, env=None, stdin=b""):
 
 # 1. Self-hosting fixpoint + 0 leaks in otcc_py itself
 src = open("otcc_py.c", "rb").read()
-st1 = open("stage1.py", "rb").read()
-r_self = subprocess.run([sys.executable, "stage1.py"], input=src, capture_output=True, check=True)
+st1 = open("otcc_py.py", "rb").read()
+r_self = subprocess.run([sys.executable, "otcc_py.py"], input=src, capture_output=True, check=True)
 assert r_self.stdout == st1, "Fixpoint mismatch!"
 assert r_self.stderr == b"", f"Compiler leaked memory: {r_self.stderr}"
 print("0. Self-hosting fixpoint + 0 compiler leaks OK")

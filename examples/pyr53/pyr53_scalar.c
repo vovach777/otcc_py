@@ -2,10 +2,10 @@
  * pyr53_scalar.c - Portable scalar pyr53 (.p53 v1) codec for otcc_py v6 & gcc -O2.
  *
  * Modular build (shared otcc_rt.py + ASan/LSan):
- *   python3 stage1.py --emit-rt             > otcc_rt.py
- *   python3 stage1.py --mod fse4_mini       < fse4_mini.c    > fse4_mini.py
- *   python3 stage1.py --mod xf16_scalar     < xf16_scalar.c  > xf16_scalar.py
- *   python3 stage1.py --use-rt              < pyr53_scalar.c > pyr53_scalar.py
+ *   python3 otcc_py.py --emit-rt             > otcc_rt.py
+ *   python3 otcc_py.py --mod fse4_mini       < fse4_mini.c    > fse4_mini.py
+ *   python3 otcc_py.py --mod xf16_scalar     < xf16_scalar.c  > xf16_scalar.py
+ *   python3 otcc_py.py --use-rt              < pyr53_scalar.c > pyr53_scalar.py
  *
  * CLI (stdin -> stdout):
  *   Auto-detects "P6"/"P5" (encode -> .p53 v1) or "P53\x01"/"P53G" (decode -> PPM/PGM).

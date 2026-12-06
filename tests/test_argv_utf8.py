@@ -3,7 +3,7 @@
 import os, subprocess, sys, tempfile
 
 ROOT = os.getcwd()
-STAGE1 = os.path.join(ROOT, "stage1.py")
+STAGE1 = os.path.join(ROOT, "otcc_py.py")
 
 with tempfile.TemporaryDirectory() as td:
     # 1. argv_utf8.c: Cyrillic, Latin-1, invalid UTF-8 byte in argv + filenames

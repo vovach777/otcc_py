@@ -13,14 +13,14 @@ gcc -O2 -Wall -Wextra otcc_py.c -o "$T/stage0"
 "$T/stage0" < otcc_py.c > "$T/s1.py"
 python3 "$T/s1.py" < otcc_py.c > "$T/s2.py"
 cmp "$T/s1.py" "$T/s2.py"
-cmp "$T/s1.py" stage1.py
-echo "   stage0 -> s1.py -> s2.py identical, s1.py == stage1.py"
+cmp "$T/s1.py" otcc_py.py
+echo "   stage0 -> s1.py -> s2.py identical, s1.py == otcc_py.py"
 
 echo "== 2. tests: output of the Python build == gcc build"
 for t in test_semantics test_types test_pp_intrinsics; do
     gcc -O2 -fno-strict-aliasing -w "tests/$t.c" -o "$T/$t"
     "$T/$t" < /dev/null > "$T/$t.gcc"
-    python3 stage1.py < "tests/$t.c" > "$T/$t.py"
+    python3 otcc_py.py < "tests/$t.c" > "$T/$t.py"
     OTCC_LSAN=0 python3 "$T/$t.py" < /dev/null | grep -v '^dialect=' > "$T/$t.out"
     cmp "$T/$t.gcc" "$T/$t.out"
     echo "   $t ok"
@@ -31,7 +31,7 @@ python3 tests/test_asan.py
 
 echo "== 4. palic89: Python stream == gcc stream, round-trip"
 gcc -std=c89 -pedantic -Wall -Wextra -O2 examples/palic89/palic89_typed.c -o "$T/palic89"
-python3 stage1.py < examples/palic89/palic89_typed.c > "$T/palic89.py"
+python3 otcc_py.py < examples/palic89/palic89_typed.c > "$T/palic89.py"
 cmp "$T/palic89.py" examples/palic89/palic89_typed.py
 python3 examples/palic89/make_tests.py "$T/img" > /dev/null
 n=0
@@ -54,10 +54,10 @@ P="$T/pyr53"
 mkdir -p "$P"
 cp examples/pyr53/*.h examples/pyr53/*.c "$P/"
 gcc -O2 -Wall -Wextra "$P/fse4_mini.c" "$P/xf16_scalar.c" "$P/pyr53_scalar.c" -o "$P/pyr53_gcc"
-(cd "$P" && python3 "$ROOT/stage1.py" --emit-rt > otcc_rt.py && \
- python3 "$ROOT/stage1.py" --mod fse4_mini < fse4_mini.c > fse4_mini.py && \
- python3 "$ROOT/stage1.py" --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
- python3 "$ROOT/stage1.py" --use-rt < pyr53_scalar.c > pyr53_scalar.py)
+(cd "$P" && python3 "$ROOT/otcc_py.py" --emit-rt > otcc_rt.py && \
+ python3 "$ROOT/otcc_py.py" --mod fse4_mini < fse4_mini.c > fse4_mini.py && \
+ python3 "$ROOT/otcc_py.py" --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
+ python3 "$ROOT/otcc_py.py" --use-rt < pyr53_scalar.c > pyr53_scalar.py)
 np=0
 for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm; do
     "$P/pyr53_gcc" < "$f" > "$P/g.p53"
@@ -86,7 +86,7 @@ python3 tests/test_argv_utf8.py
 
 echo "== 8. palic89 (codec-Argon unmodified palic89_codec.c vs gcc)"
 gcc -O2 -w examples/palic89/palic89_codec.c -o "$T/palic89_codec"
-python3 stage1.py --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/palic89_codec.py"
+python3 otcc_py.py --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/palic89_codec.py"
 nc=0
 for f in "$T"/img/*.ppm; do
     "$T/palic89_codec" c < "$f" > "$T/cg.p89"
@@ -101,15 +101,15 @@ done
 echo "   palic89_codec.c unmodified: $nc images identical to gcc, 0 leaks"
 
 echo "== 9. --trap on three codecs (5 synthetic + 4 real crops incl. CLIC 1000x333)"
-python3 stage1.py --trap --src palic89_typed.c < examples/palic89/palic89_typed.c > "$T/p89t_trap.py"
-python3 stage1.py --trap --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/p89c_trap.py"
+python3 otcc_py.py --trap --src palic89_typed.c < examples/palic89/palic89_typed.c > "$T/p89t_trap.py"
+python3 otcc_py.py --trap --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/p89c_trap.py"
 PT="$T/pyr53_trap"
 mkdir -p "$PT"
 cp examples/pyr53/*.h examples/pyr53/*.c "$PT/"
-(cd "$PT" && python3 "$ROOT/stage1.py" --emit-rt > otcc_rt.py && \
- python3 "$ROOT/stage1.py" --trap --mod fse4_mini < fse4_mini.c > fse4_mini.py && \
- python3 "$ROOT/stage1.py" --trap --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
- python3 "$ROOT/stage1.py" --trap --use-rt --src pyr53_scalar.c < pyr53_scalar.c > pyr53_scalar.py)
+(cd "$PT" && python3 "$ROOT/otcc_py.py" --emit-rt > otcc_rt.py && \
+ python3 "$ROOT/otcc_py.py" --trap --mod fse4_mini < fse4_mini.c > fse4_mini.py && \
+ python3 "$ROOT/otcc_py.py" --trap --mod xf16_scalar < xf16_scalar.c > xf16_scalar.py && \
+ python3 "$ROOT/otcc_py.py" --trap --use-rt --src pyr53_scalar.c < pyr53_scalar.c > pyr53_scalar.py)
 nt=0
 for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm "$T"/img/noise_97x101.ppm "$T"/img/white_65x129.ppm tests/data/photo128.ppm tests/data/screen128.ppm tests/data/photo256.ppm tests/data/clic_caroline_1000x333.ppm; do
     OTCC_LSAN=0 python3 "$T/p89t_trap.py" < "$f" > "$T/t.p89"
@@ -148,11 +148,15 @@ for f in "$T"/img/grad_1x1.ppm "$T"/img/grad_64x64.ppm "$T"/img/noise_65x63.ppm 
 done
 echo "   gcc UBSan: palic89_typed, palic89_codec, pyr53 ($nu images each): 0 UB"
 echo "== 11. --pedantic scan on otcc_py.c and three codecs"
-python3 stage1.py --pedantic --Werror --src otcc_py.c < otcc_py.c > /dev/null
-python3 stage1.py --pedantic --Werror --src palic89_typed.c < examples/palic89/palic89_typed.c > /dev/null
-python3 stage1.py --pedantic --Werror --src palic89_codec.c < examples/palic89/palic89_codec.c > /dev/null
-python3 stage1.py --pedantic --Werror --mod fse4_mini -I examples/pyr53 < examples/pyr53/fse4_mini.c > /dev/null
-python3 stage1.py --pedantic --Werror --mod xf16_scalar -I examples/pyr53 < examples/pyr53/xf16_scalar.c > /dev/null
-python3 stage1.py --pedantic --Werror --use-rt -I examples/pyr53 --src pyr53_scalar.c < examples/pyr53/pyr53_scalar.c > /dev/null
+python3 otcc_py.py --pedantic --Werror --src otcc_py.c < otcc_py.c > /dev/null
+python3 otcc_py.py --pedantic --Werror --src palic89_typed.c < examples/palic89/palic89_typed.c > /dev/null
+python3 otcc_py.py --pedantic --Werror --src palic89_codec.c < examples/palic89/palic89_codec.c > /dev/null
+python3 otcc_py.py --pedantic --Werror --mod fse4_mini -I examples/pyr53 < examples/pyr53/fse4_mini.c > /dev/null
+python3 otcc_py.py --pedantic --Werror --mod xf16_scalar -I examples/pyr53 < examples/pyr53/xf16_scalar.c > /dev/null
+python3 otcc_py.py --pedantic --Werror --use-rt -I examples/pyr53 --src pyr53_scalar.c < examples/pyr53/pyr53_scalar.c > /dev/null
 echo "   --pedantic: otcc_py.c, palic89_typed, palic89_codec, pyr53: 0 warnings"
+echo "== 12. expression precedence fuzzer & v8.5 codegen checks"
+python3 tests/test_expr_fuzz.py
+python3 tests/test_v85_codegen.py
+
 echo "ALL OK"

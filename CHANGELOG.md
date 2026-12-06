@@ -1,5 +1,14 @@
 # Changelog
 
+## v8.5 — 2026-12-06
+- Renamed `stage1.py` → `otcc_py.py` (`git mv`) and updated `check.sh`, `README.md`, tests, and examples; fixpoint check remains `otcc_py.c` → gcc → `s1.py` → `s2.py` == `otcc_py.py`.
+- Minimal parentheses in generated Python using Python's exact operator precedence table (correctly preserving parens where Python differs from C, e.g. `a & (b == c)` and `(a == b) == c` to prevent Python comparison chaining).
+- Scoped `global` declarations: emit `global` only for non-shadowed scalar globals actually written by the function (`=`, `+=`, `++`/`--`, etc.), omitting read-only globals and global arrays.
+- Direct plain ASCII string literals in `printf`/`fprintf` format arguments (`_printf("...", ...)` instead of `_printf(_str(b"..."), ...)`), keeping `_str(b"...")` for non-ASCII or embedded-NUL strings.
+- Clean `for` loops without `_f1 = True; while True:`: emits `for i in range(...)` when loop variable and bound are unmodified in the body, the variable is dead after the loop (and not read before write in an enclosing loop), the bound is a side-effect-free variable/constant, and `--trap` is off; falls back to clean `while cond:` when the body has no `continue`, and keeps `_f1` only when `continue` is present. On `palic89_codec` (`photo256.ppm`), `range()` beats `while`-only by 9.5% encode / 7.0% decode.
+- Added `--strip` CLI flag to omit `_LMAP` (default keeps `_LMAP` for C `file:line` runtime diagnostics).
+- Bumped `__OTCC_PY_VERSION__` to `850` (`__OTCC_PY__ = 8`). Added `tests/test_expr_fuzz.py` (3050 expressions / 24,400 evaluations vs `gcc -O1 -fsanitize=undefined`) and `tests/test_v85_codegen.py` as section 12 of `check.sh`.
+
 ## v8.4 — 2026-12-06
 - Switched `_ARGV` to `os.fsencode(a) + b'\x00'` (`.cast('b')`) and `___fopen_r` to `open(bytes(bs), 'rb')`, supporting UTF-8/Cyrillic and arbitrary raw-byte filenames and arguments without `latin1` encoding errors.
 - Made plain `char` consistently **signed** (`int8`, `-128..127`, matching x86-64 `gcc`) everywhere: `_ARGV` (`memoryview.cast('b')`), string literals (`_str(b"...")` with `\xHH` escaping), `char` local narrowing (`_i8`), and `\xHH` escapes in char/string literals. All three codecs (`palic89_typed`, `palic89_codec`, `pyr53`) are unaffected (they use `unsigned char *` for byte buffers).
