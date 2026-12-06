@@ -1,5 +1,16 @@
 # Changelog
 
+## v7 — 2026-12-06
+- Replaced silent `# SYNTAX_ERROR` comments with real compile errors (`file:line: error: ...` on stderr, exit code 1) and added `--src <name>` / positional input file CLI support.
+- Added per-module C line mapping (`_CFILE`, `_LBASE`, `_LMAP`) and `_run_main` runtime error reporting in C terms (`file.c:line: in func(): runtime error: ...`) across both standalone and split-runtime modular builds, pinpointing the deepest compiled C frame (skipping `otcc_rt.py`) and reporting released `memoryview` as `use-after-free`.
+- Enforced memory-only `unsigned` rule: scalar `unsigned` locals/params/globals are compile errors; pointers, arrays, explicit casts, and `u`/`U` literals are supported. Documented out-of-range store trap on unsigned memory.
+- Added full `u32` expression propagation (`+`, `-`, `*`, `<<`, `~`, unary `-` wrap mod 2^32; `>>`, `&`, `|`, `^`, `/`, `%` preserve `u32`; narrowing `_i32()` on assignment to `int`; compile error on mixed signed/unsigned comparisons).
+- Added LLP64 `long` (= 4 bytes, `long long` rejected at compile time) and `sizeof(expr)` (variables, `*p`, `p[i]`, arrays).
+- Added local and global fixed-size arrays (`T a[N]`), `&local` / `&a[i]` via function-body escape analysis (zero overhead on non-escaped locals), `*p = rhs` dereference assignment, and mandatory `.release()` on local stack arrays/slots via `try/finally` to trap stack-use-after-return.
+- Added `static`, `const`, predefined `EOF = -1`, and `fprintf(stderr, ...)` (`%d %i %u %x %s %c %%`), enabling codec-Argon's `palic89.c` to compile and match `gcc` unmodified.
+- Bumped predefined dialect macros to `__OTCC_PY__ = 7` and `__OTCC_PY_VERSION__ = 700`.
+- Added `tests/diag/` + `tests/test_diag.py` and `examples/palic89/palic89_codec.c` to `check.sh`.
+
 ## v6 — 2026-12-06
 - Added split-runtime modular compilation (`--emit-rt` -> `otcc_rt.py`, `--mod <name>`, `--use-rt`), sharing a single `_LIVE` ASan/LSan registry across compiled Python modules.
 - Added `#include "file.h"` preprocessor support: unity-build splice in standalone mode, header prototype & `extern` import generation in modular mode.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Full check of otcc_py: self-hosting fixpoint, tests against gcc, ASan/LSan tests,
-# palic89 round-trip, modular build, and pyr53 scalar codec (+ partial decode).
+# palic89 round-trip (typed & unmodified codec-Argon), modular build, pyr53, and diag suite.
 # Needs: gcc, python3 (3.8+). Run from the repository root:  sh check.sh
 set -e
 ROOT=$(pwd)
@@ -75,4 +75,23 @@ python3 "$P/pyr53_scalar.py" -a 12 < "$P/big.p53" > "$P/p12.ppm" 2> "$P/err"
 test ! -s "$P/err"
 cmp "$P/g12.ppm" "$P/p12.ppm"
 echo "   pyr53 modular: $np images + partial decode -a 12 identical to gcc, 0 leaks"
+
+echo "== 7. diagnostics & dialect rules (tests/diag/*)"
+python3 tests/test_diag.py
+
+echo "== 8. palic89 (codec-Argon unmodified palic89_codec.c vs gcc)"
+gcc -O2 -w examples/palic89/palic89_codec.c -o "$T/palic89_codec"
+python3 stage1.py --src palic89_codec.c < examples/palic89/palic89_codec.c > "$T/palic89_codec.py"
+nc=0
+for f in "$T"/img/*.ppm; do
+    "$T/palic89_codec" c < "$f" > "$T/cg.p89"
+    python3 "$T/palic89_codec.py" c < "$f" > "$T/cp.p89" 2> "$T/cerr"
+    test ! -s "$T/cerr"
+    cmp "$T/cg.p89" "$T/cp.p89"
+    python3 "$T/palic89_codec.py" d < "$T/cp.p89" > "$T/cp.ppm" 2> "$T/cerr"
+    test ! -s "$T/cerr"
+    cmp "$f" "$T/cp.ppm"
+    nc=$((nc + 1))
+done
+echo "   palic89_codec.c unmodified: $nc images identical to gcc, 0 leaks"
 echo "ALL OK"

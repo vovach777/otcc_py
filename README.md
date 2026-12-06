@@ -2,12 +2,12 @@
 
 A small self-hosting compiler from a C dialect **straight to structured Python** — no IR, no label dispatcher, standard library only. Inspired by Fabrice Bellard's OTCC.
 
-Purpose: let an agent in a Python-only sandbox run and check the C it generated. `otcc_py` executes it with C semantics and catches memory errors the way ASan does.
+Purpose: let an agent in a Python-only sandbox run and check the C it generated. `otcc_py` executes it with C semantics and catches memory, type, and syntax errors with C file:line diagnostics.
 
-- One file, ~2750 lines: `otcc_py.c` (the compiler, written in its own dialect) and `stage1.py` (the same compiler compiled to Python — the one you run).
+- One file, ~3300 lines: `otcc_py.c` (the compiler, written in its own dialect) and `stage1.py` (the same compiler compiled to Python — the one you run).
 - Self-hosting: `gcc otcc_py.c` → compiles itself to `stage1.py` → `stage1.py` compiles itself to an identical file with 0 leaks.
 - Real workloads:
-  - [`examples/palic89`](examples/palic89) — lossless image codec (PALIC-1 in C89, rANS on 32-bit `int`) whose Python build produces **byte-for-byte the same stream as its gcc build**.
+  - [`examples/palic89`](examples/palic89) — lossless image codec (PALIC-1 in C89, rANS on 32-bit `int`), both the typed version (`palic89_typed.c`) and codec-Argon's unmodified `palic89_codec.c`, whose Python builds produce **byte-for-byte the same stream as their gcc builds**.
   - [`examples/pyr53`](examples/pyr53) — modular scalar `pyr53` (`.p53` v1 bit-compatible with C++ `pyr53`, RGB8 + Gray8, plus `-a <bits>` partial pyramid decoding from 12 bits of area / ~64×64 and up).
 
 ## Usage
@@ -15,11 +15,13 @@ Purpose: let an agent in a Python-only sandbox run and check the C it generated.
 Single-file standalone build:
 
 ```sh
-python3 stage1.py < prog.c > prog.py     # compile (embedded runtime)
-python3 prog.py < input > output         # run (binary stdin/stdout)
+python3 stage1.py < prog.c > prog.py                  # compile from stdin
+python3 stage1.py --src prog.c < prog.c > prog.py     # attach C filename for diagnostics
+python3 stage1.py prog.c > prog.py                    # compile directly from file
+python3 prog.py < input > output                      # run (binary stdin/stdout)
 ```
 
-Modular build (shared `otcc_rt.py` runtime and cross-module ASan/LSan):
+Modular build (shared `otcc_rt.py` runtime and cross-module ASan/LSan + per-module `_LMAP`):
 
 ```sh
 python3 stage1.py --emit-rt        > otcc_rt.py
@@ -37,28 +39,31 @@ python3 s1.py < otcc_py.c > s2.py
 cmp s1.py s2.py                          # identical, and equal to stage1.py
 ```
 
-Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89, modular build, pyr53: `sh check.sh`.
+Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89 (typed + unmodified), modular build, pyr53, diagnostics: `sh check.sh`.
 
-## The dialect (v6)
+## The dialect (v7)
 
-- **Types:** `int`, `unsigned int`, `short`, `unsigned short`, `char`, `signed char`, `unsigned char`, `void`, and pointers to them (plus `char **argv` in `main(int argc, char **argv)`). Memory is a `bytearray` per allocation with typed `memoryview` windows (1/2/4 bytes per element). Pointer casts are zero-copy, so aliasing works as in C.
-- **Statements and expressions:** `if/else`, `while`, `for` (including `continue`), `break`, `return`, `?:`, short-circuit `&&`/`||`, all arithmetic, bitwise and shift operators, assignments inside expressions (`a[i++] = …`, `x = y = 0`), `sizeof`, scalar casts with masking, `p + k`, negative indices, `extern` globals across modules.
-- **Library:** `getchar`, `putchar`, `printf` (`%d %i %s %c %%`), `atoi`, `malloc`, `calloc`, `free`, `memcpy`, `memmove`, `memset`, `exit`.
-- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"` (unity-build splice in standalone mode; header import + `extern` module binding in `--mod`/`--use-rt` mode; `<...>` system headers skipped). Predefined `__OTCC_PY__ = 6`, `__OTCC_PY_VERSION__ = 600`.
+- **Data model (LLP64):** `char` = 1, `short` = 2, `int` = 4, `long` = 4, pointer (`T *`) = 8. `long long` is rejected with a compile error.
+- **Types & `unsigned` rule:** `int`, `long`, `short`, `char`, `signed char`, `void`, and pointers/arrays of them (including `unsigned char *`, `unsigned short *`, `unsigned int *`, and fixed-size local/global arrays `T a[N]`). **Scalar `unsigned` variables/parameters are rejected at compile time** (`unsigned` is memory-only plus explicit casts `(unsigned int)x`, `(unsigned short)x`, `(unsigned char)x` and `u`/`U` integer literals).
+- **32-bit unsigned expressions (`u32`):** values from `(unsigned int)x`, `*p`/`p[i]` on `unsigned int *`, and `u`/`U` literals propagate `u32` semantics: `+`, `-`, `*`, `<<`, `~`, unary `-` wrap mod $2^{32}$; `>>`, `&`, `|`, `^`, `/`, `%` preserve `u32`; assigning `u32` to `int` narrows via `_i32()`; **mixed signed/unsigned comparisons (`-1 < 1u`) are rejected at compile time**.
+- **Statements and expressions:** `if/else`, `while`, `for` (including `continue`), `break`, `return`, `?:`, short-circuit `&&`/`||`, all arithmetic/bitwise/shift operators, `*p = rhs`, `&local` and `&a[i]` (via escape analysis — non-escaped locals remain plain Python variables), `sizeof(type)` and `sizeof(expr)`, `static`, `const`, `extern` globals across modules.
+- **Library:** `getchar`, `putchar`, `printf`, `fprintf(stderr, ...)` (`%d %i %u %x %s %c %%`), `EOF`, `atoi`, `malloc`, `calloc`, `free`, `memcpy`, `memmove`, `memset`, `exit`.
+- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 7`, `__OTCC_PY_VERSION__ = 700`, `EOF = -1`.
 - **Intrinsic:** `__bitwidth(x)` = `x ? 32 - __builtin_clz((unsigned)x) : 0`.
 
-Not supported: `struct`, `union`, `enum`, `long`/`long long`, `float`/`double`, `switch`, `goto`, general pointers to pointers (beyond `char **argv`), variadic functions other than `printf`, function-like macros.
+Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch`, `goto`, general pointers to pointers (beyond `char **argv`), variadic functions other than `printf`/`fprintf`, function-like macros.
 
 ## Semantics and error checking
 
-| C behaviour | otcc_py |
+| C behaviour | otcc_py v7 |
 |---|---|
-| `/`, `%` | truncate toward zero, as in C |
+| syntax / dialect error (`unsigned` scalar, `long long`, mixed signed/unsigned compare) | `file.c:line: error: ...` on stderr, exit code 1 |
+| `/`, `%` | truncate toward zero, as in C; division by zero → C runtime error on stderr, exit 1 |
 | `int` in local variables | Python integer, unbounded (signed overflow is UB in C; here it is not wrapped) |
-| store out of the element type's range | `ValueError` |
-| out-of-bounds read/write | `IndexError` (negative offsets too) |
-| use after `free` (also through casts, `p + k`, and across modules) | `ValueError: operation forbidden on released memoryview object` |
-| double `free`, `free` of an interior pointer | `RuntimeError: [ASan] … at C line N` |
+| store out of element type's range (incl. unsigned memory) | trap: `file.c:line: in func(): runtime error: value out of range for typed memory`, exit 1 (use explicit `(unsigned ...)(...)` for intentional wrap) |
+| out-of-bounds read/write (negative offsets too) | `file.c:line: in func(): runtime error: out-of-bounds memory access`, exit 1 |
+| use after `free` or stack-use-after-return (`&a[0]` of local array) | `file.c:line: in func(): runtime error: use-after-free (operation forbidden on released memoryview object)`, exit 1 |
+| double `free`, `free` of an interior pointer | `file.c:line: in func(): runtime error: [ASan] ... at C line N`, exit 1 |
 | leaks | `[ASan/LSan] leaked N block(s), M byte(s): line X (B bytes), …` on stderr at exit; `OTCC_LSAN=0` silences it |
 
 ## Speed
@@ -75,7 +80,9 @@ palic89 on CPython 3.11: about 170–260 thousand pixels per second for photos, 
 | `tests/test_semantics.c`, `tests/test_types.c`, `tests/test_pp_intrinsics.c` | output is compared with gcc |
 | `tests/test_asan.py` | use-after-free, double/interior free, negative pointers, leaks |
 | `tests/test_modules.py` | split `otcc_rt.py`, `#include`, `extern` globals, `argc/argv`, cross-module UAF |
-| `examples/palic89/palic89_typed.c` / `.py` | PALIC-1 codec and its compiled Python |
+| `tests/test_diag.py`, `tests/diag/` | v7 dialect & diagnostics suite (compile errors, runtime C-line errors, `u32`, `sizeof(expr)`, local arrays, `&local`, `stack_uar`) |
+| `examples/palic89/palic89_typed.c` / `.py` | PALIC-1 typed codec and its compiled Python |
+| `examples/palic89/palic89_codec.c` | codec-Argon's unmodified PALIC-1 C89 codec |
 | `examples/palic89/make_tests.py` | edge-size test images (noise, gradients, flat, extremes) |
 | `examples/pyr53/` | modular scalar `pyr53` (`.p53` v1 + partial decode `-a 12+`) |
 | `check.sh` | runs all of the above |
