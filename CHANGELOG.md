@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.6 — 2026-12-07
+- C-standard `stdio` buffering by default: `stdout` auto-detects `isatty()` (line-buffered on a terminal so interactive/infinite programs like IOCCC `donut89.c` stream frames without any flag; 64 KiB block-buffered on pipes/files so infinite loops never grow unbounded in RAM). `--line-buffered` remains as an explicit override to force line-buffering on pipes/files.
+- Fixed `exit(nonzero)` to flush `stdout` on any exit code (matching C `exit()`), while still running leak checks only on exit code 0.
+- Made `getchar()` read in 64 KiB chunks via `read1(65536)` (falling back to `read(65536)` on `BytesIO`) and flush pending line-buffered `stdout` before blocking, enabling interactive line-by-line input and prompts without waiting for EOF.
+- Handled `BrokenPipeError` (`prog.py | head`) cleanly in `_flush_out()`: redirects stdout fd to `/dev/null` to silence interpreter-shutdown stderr noise and exits quietly with code 141 (SIGPIPE).
+- Bumped `__OTCC_PY_VERSION__` to `860` (`__OTCC_PY__ = 8`). Expanded `tests/test_linebuf.py` to cover TTY auto line-buffering, 64 KiB pipe block-buffering, `exit(nonzero)`, interactive `getchar()`, and `BrokenPipeError` 141; re-recorded `sandbox/golden.json`.
+
 ## v8.5 — 2026-12-06
 - Renamed `stage1.py` → `otcc_py.py` (`git mv`) and updated `check.sh`, `README.md`, tests, and examples; fixpoint check remains `otcc_py.c` → gcc → `s1.py` → `s2.py` == `otcc_py.py`.
 - Minimal parentheses in generated Python using Python's exact operator precedence table (correctly preserving parens where Python differs from C, e.g. `a & (b == c)` and `(a == b) == c` to prevent Python comparison chaining).

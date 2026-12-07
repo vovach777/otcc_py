@@ -3732,11 +3732,11 @@ void emit_runtime() {
     printf("_FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4}\n");
     printf("stdout = 1\n");
     printf("stderr = 2\n\n");
-    printf("_IN = None\n");
+    printf("_IN = b''\n");
     printf("_INLEN = 0\n");
     printf("_IPOS = 0\n");
     printf("_OUT = bytearray()\n");
-    printf("_LINEBUF = 0\n");
+    printf("_LINEBUF = -1\n");
     printf("_ARGV = [memoryview(bytearray(os.fsencode(a) + b'\\x00')).cast('b') for a in sys.argv]\n\n");
 
     printf("def _str(b):\n");
@@ -3926,11 +3926,15 @@ void emit_runtime() {
 
     printf("def _getchar():\n");
     printf("    global _IN, _INLEN, _IPOS\n");
-    printf("    if _IN is None:\n");
-    printf("        _IN = sys.stdin.buffer.read()\n");
-    printf("        _INLEN = len(_IN)\n");
     printf("    if _IPOS >= _INLEN:\n");
-    printf("        return -1\n");
+    printf("        if _LINEBUF == 1 and _OUT:\n");
+    printf("            _flush_out()\n");
+    printf("        b = sys.stdin.buffer\n");
+    printf("        _IN = b.read1(65536) if hasattr(b, 'read1') else b.read(65536)\n");
+    printf("        _INLEN = len(_IN)\n");
+    printf("        _IPOS = 0\n");
+    printf("        if _INLEN == 0:\n");
+    printf("            return -1\n");
     printf("    c = _IN[_IPOS]\n");
     printf("    _IPOS += 1\n");
     printf("    return c\n\n");
@@ -3971,15 +3975,27 @@ void emit_runtime() {
 
     printf("def _flush_out():\n");
     printf("    if _OUT:\n");
-    printf("        sys.stdout.buffer.write(_OUT)\n");
-    printf("        sys.stdout.buffer.flush()\n");
+    printf("        try:\n");
+    printf("            sys.stdout.buffer.write(_OUT)\n");
+    printf("            sys.stdout.buffer.flush()\n");
+    printf("        except BrokenPipeError:\n");
+    printf("            del _OUT[:]\n");
+    printf("            try:\n");
+    printf("                fd = sys.stdout.fileno()\n");
+    printf("                dn = os.open(os.devnull, os.O_WRONLY)\n");
+    printf("                os.dup2(dn, fd)\n");
+    printf("                os.close(dn)\n");
+    printf("            except Exception:\n");
+    printf("                pass\n");
+    printf("            sys.exit(141)\n");
     printf("        del _OUT[:]\n\n");
 
     printf("def _putchar(c):\n");
-    printf("    _OUT.append(c & 255)\n");
-    printf("    if _LINEBUF and ((c & 255) == 10 or len(_OUT) >= 65536):\n");
+    printf("    b = c & 255\n");
+    printf("    _OUT.append(b)\n");
+    printf("    if (_LINEBUF == 1 and b == 10) or len(_OUT) >= 65536:\n");
     printf("        _flush_out()\n");
-    printf("    return c & 255\n\n");
+    printf("    return b\n\n");
 
     printf("def _cstr(x):\n");
     printf("    if isinstance(x, str):\n");
@@ -4037,7 +4053,7 @@ void emit_runtime() {
     printf("def _printf(fmt, *args):\n");
     printf("    data = _fmt_c(fmt, args)\n");
     printf("    _OUT.extend(data)\n");
-    printf("    if _LINEBUF and (10 in data or len(_OUT) >= 65536):\n");
+    printf("    if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:\n");
     printf("        _flush_out()\n");
     printf("    return len(data)\n\n");
 
@@ -4048,13 +4064,13 @@ void emit_runtime() {
     printf("        sys.stderr.buffer.flush()\n");
     printf("    else:\n");
     printf("        _OUT.extend(data)\n");
-    printf("        if _LINEBUF and (10 in data or len(_OUT) >= 65536):\n");
+    printf("        if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:\n");
     printf("            _flush_out()\n");
     printf("    return len(data)\n\n");
 
     printf("def _exit(code):\n");
+    printf("    _flush_out()\n");
     printf("    if int(code) == 0:\n");
-    printf("        sys.stdout.buffer.write(_OUT)\n");
     printf("        _check_leaks()\n");
     printf("    sys.exit(int(code))\n\n");
 
@@ -4066,13 +4082,16 @@ void emit_runtime() {
     printf("    return getattr(mod, name)\n\n");
 
     printf("def _run_main(fn, nparams):\n");
+    printf("    global _LINEBUF\n");
+    printf("    if _LINEBUF < 0:\n");
+    printf("        _LINEBUF = 1 if (hasattr(sys.stdout, 'isatty') and sys.stdout.isatty()) else 0\n");
     printf("    try:\n");
     printf("        rc = fn(len(_ARGV), _ARGV) if nparams == 2 else fn()\n");
     printf("    except BaseException as e:\n");
     printf("        if isinstance(e, SystemExit):\n");
     printf("            raise\n");
     printf("        if isinstance(e, KeyboardInterrupt):\n");
-    printf("            if _LINEBUF:\n");
+    printf("            if _LINEBUF == 1:\n");
     printf("                _flush_out()\n");
     printf("            sys.exit(130)\n");
     printf("        tb = e.__traceback__\n");
@@ -4110,7 +4129,7 @@ void emit_runtime() {
     printf("            msg = str(e)\n");
     printf("        sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n");
     printf("        sys.exit(1)\n");
-    printf("    sys.stdout.buffer.write(_OUT)\n");
+    printf("    _flush_out()\n");
     printf("    if isinstance(rc, int) and rc != 0:\n");
     printf("        sys.exit(rc)\n");
     printf("    _check_leaks()\n\n");
@@ -4201,7 +4220,7 @@ int main(int argc, char **argv) {
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
     pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
     pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 850);
+    def_mac(m2, 860);
 
     int m3 = pool_len;
     pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;

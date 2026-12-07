@@ -7,11 +7,11 @@ _FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4}
 stdout = 1
 stderr = 2
 
-_IN = None
+_IN = b''
 _INLEN = 0
 _IPOS = 0
 _OUT = bytearray()
-_LINEBUF = 0
+_LINEBUF = -1
 _ARGV = [memoryview(bytearray(os.fsencode(a) + b'\x00')).cast('b') for a in sys.argv]
 
 def _str(b):
@@ -201,11 +201,15 @@ def _memset(dst, c, n):
 
 def _getchar():
     global _IN, _INLEN, _IPOS
-    if _IN is None:
-        _IN = sys.stdin.buffer.read()
-        _INLEN = len(_IN)
     if _IPOS >= _INLEN:
-        return -1
+        if _LINEBUF == 1 and _OUT:
+            _flush_out()
+        b = sys.stdin.buffer
+        _IN = b.read1(65536) if hasattr(b, 'read1') else b.read(65536)
+        _INLEN = len(_IN)
+        _IPOS = 0
+        if _INLEN == 0:
+            return -1
     c = _IN[_IPOS]
     _IPOS += 1
     return c
@@ -246,15 +250,27 @@ def _linebuf_on():
 
 def _flush_out():
     if _OUT:
-        sys.stdout.buffer.write(_OUT)
-        sys.stdout.buffer.flush()
+        try:
+            sys.stdout.buffer.write(_OUT)
+            sys.stdout.buffer.flush()
+        except BrokenPipeError:
+            del _OUT[:]
+            try:
+                fd = sys.stdout.fileno()
+                dn = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(dn, fd)
+                os.close(dn)
+            except Exception:
+                pass
+            sys.exit(141)
         del _OUT[:]
 
 def _putchar(c):
-    _OUT.append(c & 255)
-    if _LINEBUF and ((c & 255) == 10 or len(_OUT) >= 65536):
+    b = c & 255
+    _OUT.append(b)
+    if (_LINEBUF == 1 and b == 10) or len(_OUT) >= 65536:
         _flush_out()
-    return c & 255
+    return b
 
 def _cstr(x):
     if isinstance(x, str):
@@ -312,7 +328,7 @@ def _fmt_c(fmt, args):
 def _printf(fmt, *args):
     data = _fmt_c(fmt, args)
     _OUT.extend(data)
-    if _LINEBUF and (10 in data or len(_OUT) >= 65536):
+    if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:
         _flush_out()
     return len(data)
 
@@ -323,13 +339,13 @@ def _fprintf(stream, fmt, *args):
         sys.stderr.buffer.flush()
     else:
         _OUT.extend(data)
-        if _LINEBUF and (10 in data or len(_OUT) >= 65536):
+        if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:
             _flush_out()
     return len(data)
 
 def _exit(code):
+    _flush_out()
     if int(code) == 0:
-        sys.stdout.buffer.write(_OUT)
         _check_leaks()
     sys.exit(int(code))
 
@@ -341,13 +357,16 @@ def _link(mod, name, cfile, cline):
     return getattr(mod, name)
 
 def _run_main(fn, nparams):
+    global _LINEBUF
+    if _LINEBUF < 0:
+        _LINEBUF = 1 if (hasattr(sys.stdout, 'isatty') and sys.stdout.isatty()) else 0
     try:
         rc = fn(len(_ARGV), _ARGV) if nparams == 2 else fn()
     except BaseException as e:
         if isinstance(e, SystemExit):
             raise
         if isinstance(e, KeyboardInterrupt):
-            if _LINEBUF:
+            if _LINEBUF == 1:
                 _flush_out()
             sys.exit(130)
         tb = e.__traceback__
@@ -385,7 +404,7 @@ def _run_main(fn, nparams):
             msg = str(e)
         sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
         sys.exit(1)
-    sys.stdout.buffer.write(_OUT)
+    _flush_out()
     if isinstance(rc, int) and rc != 0:
         sys.exit(rc)
     _check_leaks()
