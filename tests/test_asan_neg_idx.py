@@ -14,7 +14,7 @@ def build_and_run(td, name, src, flags=None):
     p = os.path.join(td, name + ".py")
     with open(p, "wb") as f:
         f.write(r.stdout)
-    res = subprocess.run([sys.executable, p], capture_output=True)
+    res = subprocess.run([sys.executable, p], input=b"", capture_output=True)
     return r.stdout.decode(), res
 
 
@@ -140,7 +140,7 @@ int main() {
 """
         code, res = build_and_run(td, "noasan", no_asan_prog, ["--no-asan"])
         assert res.returncode == 0 and res.stdout == b"42\n" and res.stderr == b"", (res.returncode, res.stdout, res.stderr)
-        assert "_LIVE" not in code and "_rd(" not in code and "_wr(" not in code and "_stk" not in code and "_check_leaks" not in code
+        assert "_LIVE" not in code and "_rd(" not in code and "_neg(" not in code and "_stk" not in code and "_check_leaks" not in code
 
         # 4. Modular --emit-rt --no-asan + mismatch check
         md = os.path.join(td, "mod_na")
@@ -151,12 +151,12 @@ int main() {
         m_ok = subprocess.run([sys.executable, OTCC, "--use-rt", "--no-asan"], input=no_asan_prog.encode(), capture_output=True, check=True).stdout
         with open(os.path.join(md, "main_ok.py"), "wb") as f:
             f.write(m_ok)
-        res = subprocess.run([sys.executable, os.path.join(md, "main_ok.py")], cwd=md, capture_output=True)
+        res = subprocess.run([sys.executable, os.path.join(md, "main_ok.py")], cwd=md, input=b"", capture_output=True)
         assert res.returncode == 0 and res.stdout == b"42\n" and res.stderr == b"", (res.returncode, res.stdout, res.stderr)
         m_bad = subprocess.run([sys.executable, OTCC, "--use-rt"], input=no_asan_prog.encode(), capture_output=True, check=True).stdout
         with open(os.path.join(md, "main_bad.py"), "wb") as f:
             f.write(m_bad)
-        res_bad = subprocess.run([sys.executable, os.path.join(md, "main_bad.py")], cwd=md, capture_output=True)
+        res_bad = subprocess.run([sys.executable, os.path.join(md, "main_bad.py")], cwd=md, input=b"", capture_output=True)
         assert res_bad.returncode != 0 and b"ASan mode mismatch" in res_bad.stderr, (res_bad.returncode, res_bad.stderr)
 
         # 5. --indent=1, --indent=2, and invalid --indent=0

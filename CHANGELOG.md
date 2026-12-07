@@ -1,5 +1,11 @@
 # Changelog
 
+## v8.8 — 2026-12-07
+- Replaced per-access `_rd(p, i)` / `_wr(p, i, v)` function calls with zero-call inline guards (`p[i if i >= 0 else _neg(p, i)]` for plain variables and `p[_i0 if (_i0 := expr) >= 0 else _neg(p, _i0)]` for compound expressions), where `_neg(p, i)` allows valid interior `_Ptr` negative offsets (`p = buf + 4; p[-1]`) and raises `IndexError('[ASan] negative out-of-bounds memory access')` on bare `memoryview`.
+- Added sound compile-time monotonic non-negative local variable analysis (`scan_fn_nonneg`): non-escaped local `int` variables initialized to `>= 0` and only assigned non-negative constants/macros or incremented (`++`, `+= const`, `v = v + const`) are proven `>= 0` across the function body, eliminating millions of redundant guards in hot loops (including `s` in `dec_value`, `x`/`y`/`x0` in `compress`/`decompress`, `i`/`s` in `encode_plane`).
+- Overhead of full ASan negative-index protection on `palic89_typed` (`clic_caroline_1000x333.ppm`, CPython 3.11.2, best of 5): dropped from **+49.6% / +34.2%** (`2.330 / 1.798 s`) down to **+7.7% / +7.8%** (`1.678 / 1.445 s` vs `1.558 / 1.340 s` baseline).
+- Bumped `__OTCC_PY_VERSION__` to `880` (`__OTCC_PY__ = 8`), added explicit `input=b""` in `tests/test_asan_neg_idx.py`, and re-recorded `sandbox/golden.json`.
+
 ## v8.7 — 2026-12-07
 - Fixed ASan hole: negative indexing on bare pointers (`malloc`), local arrays, and global arrays (`p[-1]`, `a[i]` with `i < 0`, read/write/`_aset`/`_ainc`) is now caught via `_rd`/`_wr` (with compile-time `expr_nonneg` elimination for provably non-negative indices) while preserving valid interior pointer negative indexing (`p = buf + 4; p[-1]`).
 - Added `--no-asan` CLI flag (standalone and modular `--emit-rt --no-asan` with import-time `_ASAN` consistency check): disables negative-index checks, `_LIVE` tracking, `_free` validation/UAF release, `_check_leaks`, `_stk`/`try-finally` stack release, and `_ln` line args; restores full baseline codec speed (`palic89_typed` on CLIC 1000×333: `1.57 s / 1.36 s` vs `2.35 s / 1.85 s` with ASan negative-index checks).
