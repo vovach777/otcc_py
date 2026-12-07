@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Build a single-file sandbox check: otcc_check_<commit>.py
+
+The output embeds (zip, base64) everything check_sandbox.py needs: the
+compiler, its C source, tests/, examples/, the checker and golden.json.
+Run it in the sandbox as a normal Python file; it unpacks into
+./otcc_check/ (working directory) and runs all sections.
+
+    python3 sandbox/check_sandbox.py --record     # refresh golden.json (needs gcc)
+    python3 sandbox/make_bundle.py [outdir]
+"""
+import base64
+import io
+import os
+import subprocess
+import sys
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FILES = ["otcc_py.c", "otcc_py.py", "sandbox/check_sandbox.py", "sandbox/golden.json"]
+DIRS = ["tests", "examples"]
+
+STUB = '''#!/usr/bin/env python3
+"""otcc_py full check for a Python-only sandbox (commit {commit}).
+
+Run this file as is. It unpacks otcc_py + tests + gcc goldens into
+./otcc_check/ and runs the check.sh sections in-process (no gcc, no
+subprocess). Last line: ALL OK or FAILED sections: ...
+To run only some sections: SECTIONS = ["4", "9"]   (1..12, see check.sh)
+"""
+SECTIONS = None
+
+import base64, io, os, shutil, sys, zipfile
+
+_ZIP = (
+{chunks}
+)
+
+
+def unpack(dest="otcc_check"):
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(_ZIP)))) as z:
+        z.extractall(dest)
+    return os.path.abspath(dest)
+
+
+def run(sections=SECTIONS):
+    root = unpack()
+    sys.path.insert(0, os.path.join(root, "sandbox"))
+    sys.modules.pop("check_sandbox", None)
+    import check_sandbox
+    print("otcc_py commit {commit}, files in", root)
+    return check_sandbox.main(sections)
+
+
+run()
+'''
+
+
+def main():
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else ROOT
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
+                            capture_output=True, text=True, check=True).stdout.strip()
+    tracked = subprocess.run(["git", "ls-files"] + DIRS, cwd=ROOT, capture_output=True,
+                             text=True, check=True).stdout.split()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for rel in FILES + tracked:
+            z.write(os.path.join(ROOT, rel), rel)
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    chunks = "\n".join(f'    "{b64[i:i + 100]}"' for i in range(0, len(b64), 100))
+    path = os.path.join(out_dir, f"otcc_check_{commit}.py")
+    with open(path, "w") as f:
+        f.write(STUB.format(commit=commit, chunks=chunks))
+    print(f"{path}: {os.path.getsize(path)} bytes, {len(FILES) + len(tracked)} files")
+
+
+if __name__ == "__main__":
+    main()

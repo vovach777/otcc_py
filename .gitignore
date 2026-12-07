@@ -4,3 +4,6 @@ __pycache__/
 /s1.py
 /s2.py
 _asan_tmp.py
+_sbx/
+_sbx_tmp/
+otcc_check_*.py
