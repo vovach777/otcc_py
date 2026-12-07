@@ -13,10 +13,10 @@ Same checks as check.sh, but
 Usage (from the repository root, or via the bundle):
     import check_sandbox; check_sandbox.main()          # all sections
     check_sandbox.main(["4", "9:7-9"])                 # some sections / images of 9
-    check_sandbox.main(budget=40)                       # resumable: stop after ~40 s,
+    check_sandbox.main(budget=6)                        # resumable: ~6 s per call,
                                                         # the next call continues
 Sections 1..12 follow check.sh (10 = gcc UBSan, replayed as recorded);
-section 9 is split per image and codec (9:1.1 .. 9:9.3).
+section 9 is split per image, codec and phase (9:1.1.e .. 9:9.3.d).
 Sandbox limits it is built for: <=100 files in the working directory (test
 images live in memory / one zip, no __pycache__, scratch removed after each
 unit) and a wall-clock limit per call (budget + state file).
@@ -523,38 +523,103 @@ def s8():
 
 
 CODECS9 = ["palic89_typed", "palic89_codec", "pyr53"]
+CACHE = os.path.join(ROOT, "_sbx_cache.zip")   # trap builds + streams between units
+_cache = None
 
 
-def s9(only=None, codecs=(1, 2, 3)):
-    """--trap on three codecs (5 synthetic + 4 real crops incl. CLIC 1000x333)"""
+def _cache_load():
+    global _cache
+    if _cache is None:
+        import zipfile
+        _cache = {}
+        if os.path.exists(CACHE):
+            with zipfile.ZipFile(CACHE) as z:
+                for n in z.namelist():
+                    _cache[n] = z.read(n)
+    return _cache
+
+
+def _cache_save():
+    import zipfile
+    with zipfile.ZipFile(CACHE + ".new", "w", zipfile.ZIP_STORED) as z:   # fast: no compression
+        for n, b in sorted(_cache.items()):
+            z.writestr(n, b)
+    os.replace(CACHE + ".new", CACHE)
+
+
+def cache_get(n):
+    return _cache_load().get(n)
+
+
+def cache_put(n, b):
+    _cache_load()[n] = bytes(b)
+    _cache_save()
+
+
+def cache_del(n):
+    if _cache_load().pop(n, None) is not None:
+        _cache_save()
+
+
+def _trap_codec(c):
+    """--trap build of codec c (1..3), cached; returns script, cwd, enc/dec args, env"""
     O = os.path.join(ROOT, "otcc_py.py")
-    t1, t2 = os.path.join(T, "p89t_trap.py"), os.path.join(T, "p89c_trap.py")
-    PT = os.path.join(T, "pyr53_trap")
-    t3 = os.path.join(PT, "pyr53_scalar.py")
-    if 1 in codecs:
-        wr(t1, py(O, "--trap", "--src", "palic89_typed.c", stdin=rd(f"{ROOT}/examples/palic89/palic89_typed.c")))
-    if 2 in codecs:
-        wr(t2, py(O, "--trap", "--src", "palic89_codec.c", stdin=rd(f"{ROOT}/examples/palic89/palic89_codec.c")))
-    if 3 in codecs:
-        _pyr53_build(PT, True)
-    n = 0
-    for k, f in enumerate(nine(), 1):
-        if only and k not in only:
-            continue
-        img = rd(f)
-        b = os.path.basename(f)
-        if 1 in codecs:
-            same(img, py(t1, stdin=py(t1, stdin=img, env=nolsan()), env=nolsan()), f"trap palic89_typed {b}")
-        if 2 in codecs:
-            same(img, py(t2, "d", stdin=py(t2, "c", stdin=img)), f"trap palic89_codec {b}")
-        if 3 in codecs:
-            same(img, py(t3, stdin=py(t3, stdin=img, cwd=PT), cwd=PT), f"trap pyr53 {b}")
-        n += 1
-        if not only:
-            print(f"   .. {b} ok", flush=True)
-    names = ", ".join(CODECS9[c - 1] for c in codecs)
-    what = ", ".join(os.path.basename(f) for k, f in enumerate(nine(), 1) if only and k in only)
-    return f"{names} ({what or f'{n} images each'}): 0 traps, 0 leaks"
+    pre = f"trap{c}/"
+    names = {1: ["p89t_trap.py"], 2: ["p89c_trap.py"],
+             3: ["otcc_rt.py", "fse4_mini.py", "xf16_scalar.py", "pyr53_scalar.py"]}[c]
+    if any(cache_get(pre + n) is None for n in names):
+        if c == 1:
+            built = {names[0]: py(O, "--trap", "--src", "palic89_typed.c",
+                                  stdin=rd(f"{ROOT}/examples/palic89/palic89_typed.c"))}
+        elif c == 2:
+            built = {names[0]: py(O, "--trap", "--src", "palic89_codec.c",
+                                  stdin=rd(f"{ROOT}/examples/palic89/palic89_codec.c"))}
+        else:
+            bd = os.path.join(T, "pyr53_build")
+            _pyr53_build(bd, True)
+            built = {n: rd(os.path.join(bd, n)) for n in names}
+        for n, b in built.items():
+            _cache_load()[pre + n] = b
+        _cache_save()
+    d = os.path.join(T, f"trap{c}")
+    os.makedirs(d, exist_ok=True)
+    for n in names:
+        wr(os.path.join(d, n), cache_get(pre + n))
+    script = os.path.join(d, names[-1])
+    if c == 1:
+        return script, d, [], [], nolsan()
+    if c == 2:
+        return script, d, ["c"], ["d"], None
+    return script, d, [], [], None
+
+
+def s9_unit(k, c, phase):
+    """one image x one codec of section 9; phase 'e' encodes (stream kept in the
+    cache), 'd' decodes and compares with the original"""
+    f = nine()[k - 1]
+    img = rd(f)
+    b = os.path.basename(f)
+    script, cwd, ea, da, env = _trap_codec(c)
+    key = f"stream/{k}.{c}"
+    if phase == "e":
+        st = py(script, *ea, stdin=img, cwd=cwd, env=env)
+        cache_put(key, st)
+        return f"{CODECS9[c - 1]} {b}: encoded {len(st)} bytes, 0 traps"
+    st = cache_get(key)
+    if st is None:                       # decode unit run alone
+        st = py(script, *ea, stdin=img, cwd=cwd, env=env)
+    same(img, py(script, *da, stdin=st, cwd=cwd, env=env), f"trap {CODECS9[c - 1]} {b}")
+    cache_del(key)
+    return f"{CODECS9[c - 1]} {b}: decoded == original, 0 traps, 0 leaks"
+
+
+def s9():
+    """--trap on three codecs (5 synthetic + 4 real crops incl. CLIC 1000x333)"""
+    for k in range(1, len(nine()) + 1):
+        for c in (1, 2, 3):
+            s9_unit(k, c, "e")
+            s9_unit(k, c, "d")
+    return f"palic89_typed, palic89_codec, modular pyr53 ({len(nine())} images each): 0 traps, 0 leaks"
 
 
 def s10():
@@ -632,72 +697,105 @@ def _prepare():
     _load_imgs()
 
 
+U9 = [f"9:{k}.{c}.{ph}" for k in range(1, 10) for c in (1, 2, 3) for ph in "ed"]
+
+
 def _units(which):
-    """'4' -> section 4; '9' -> all of 9; '9:3' / '9:7-9' -> those images of 9.
-    A unit of 9 is one image x one codec: 9:<image>.<codec 1..3>"""
+    """'4' -> section 4; '9' -> all of 9; '9:3' / '9:7-9' -> those images of 9;
+    '9:9.3' -> image 9 x codec 3; '9:9.3.e' -> just its encode step.
+    A unit of 9 is one image x one codec x one phase: 9:<image>.<codec>.<e|d>"""
     all_u = []
     for num, _ in SECTIONS:
-        all_u += [f"9:{k}.{c}" for k in range(1, 10) for c in (1, 2, 3)] if num == "9" else [num]
+        all_u += U9 if num == "9" else [num]
     if not which:
         return all_u
-    out = []
+    out = set()
     for w in which:
         w = str(w)
         if w == "9":
-            out += [u for u in all_u if u.startswith("9:")]
+            out |= set(U9)
         elif w.startswith("9:"):
             spec = w[2:]
-            lo, hi = (spec.split("-") + [spec])[:2] if "-" in spec else (spec, spec)
-            out += [f"9:{k}.{c}" for k in range(int(lo), int(hi) + 1) for c in (1, 2, 3)]
+            if "." in spec:
+                out |= {u for u in U9 if u == w or u.startswith(w + ".")}
+            else:
+                lo, hi = spec.split("-") if "-" in spec else (spec, spec)
+                ks = range(int(lo), int(hi) + 1)
+                out |= {u for u in U9 if int(u[2:].split(".")[0]) in ks}
         else:
-            out.append(w)
+            out.add(w)
+    unknown = out - set(all_u)
+    if unknown:
+        raise SystemExit(f"unknown section/unit: {sorted(unknown)}")
     return [u for u in all_u if u in out]
 
 
 def _run_unit(u):
-    fns = dict(SECTIONS)
     if u.startswith("9:"):
-        k, c = u[2:].split(".")
-        return s9([int(k)], (int(c),))
-    return fns[u]()
+        k, c, ph = u[2:].split(".")
+        return s9_unit(int(k), int(c), ph)
+    return dict(SECTIONS)[u]()
 
 
 def _title(u):
-    fns = dict(SECTIONS)
     if u.startswith("9:"):
-        k, c = u[2:].split(".")
-        return f"--trap {CODECS9[int(c) - 1]}, image {k}/9"
-    return fns[u].__doc__
+        k, c, ph = u[2:].split(".")
+        return f"--trap {CODECS9[int(c) - 1]}, image {k}/9, {'encode' if ph == 'e' else 'decode'}"
+    return dict(SECTIONS)[u].__doc__
 
 
-def main(which=None, record=False, budget=None, reset=False):
-    """budget (seconds): stop starting new units after that, save progress in
-    _sbx_state.json; the next call with the same arguments continues."""
-    global MODE
+def _save_state(state):
+    with open(STATE + ".new", "w") as f:
+        json.dump(state, f)
+    os.replace(STATE + ".new", STATE)
+
+
+def main(which=None, record=False, budget=None, reset=False, t_start=None, times=False):
+    """budget (seconds, counted from t_start): a unit is not started when its
+    expected time (recorded here x measured sandbox speed) would not fit; at
+    least one unit runs per call. Progress is kept in _sbx_state.json; the next
+    call with the same selection continues. A unit that killed the previous
+    call (container time limit) is reported as TIMEOUT instead of retried."""
+    global MODE, _cache
     MODE = "record" if record else "replay"
+    t_start = t_start or time.time()
     _golden.clear()
     if not record:
         with open(GOLDEN_PATH, "r") as f:
             _golden.update(json.load(f))
+    exp_t = _golden.get("_times", {})
     units = _units(which)
-    state = {"units": units, "done": {}}
-    if budget and not reset and os.path.exists(STATE):
+    state = {"units": units, "done": {}, "factor": 1.5, "running": None}
+    if reset:
+        for p in (STATE, CACHE):
+            if os.path.exists(p):
+                os.remove(p)
+    elif budget and os.path.exists(STATE):
         with open(STATE) as f:
             old = json.load(f)
         if old.get("units") == units:
             state = old
-    if reset and os.path.exists(STATE):
-        os.remove(STATE)
+    _cache = None
     _prepare()
-    t_all = time.time()
+    if state.get("running"):
+        u = state["running"]
+        print(f"!! unit {u} did not finish last call (killed by the container time limit?) "
+              f"- marked TIMEOUT; run it alone: SECTIONS = ['{u}'], BUDGET_S = None", flush=True)
+        state["done"][u] = [False, "TIMEOUT: killed before it finished"]
+        state["running"] = None
     todo = [u for u in units if u not in state["done"]]
     if state["done"]:
         print(f"continuing: {len(state['done'])}/{len(units)} units already done", flush=True)
+    measured, ran = {}, 0
     for u in todo:
-        if budget and time.time() - t_all > budget:
+        est = exp_t.get(u, 1.0) * state["factor"]
+        if budget and ran and (time.time() - t_start) + est > budget:
             break
         print(f"== {u}. {_title(u)}", flush=True)
         tempfile._name_sequence = _Names()   # per unit: same temp paths in any selection
+        if budget:
+            state["running"] = u
+            _save_state(state)
         t0 = time.time()
         try:
             msg = _run_unit(u)
@@ -708,27 +806,38 @@ def main(which=None, record=False, budget=None, reset=False):
             print(f"   FAIL {type(e).__name__}: {e}  [{time.time() - t0:.1f}s]", flush=True)
             if not isinstance(e, AssertionError):
                 print(traceback.format_exc(limit=4))
+        dt = time.time() - t0
+        measured[u] = round(dt, 3)
+        ran += 1
+        if exp_t.get(u, 0) >= 0.3:             # learn how fast this machine is
+            state["factor"] = round(0.5 * state["factor"] + 0.5 * dt / exp_t[u], 3)
+        state["running"] = None
         _clean()
         if budget:
-            with open(STATE, "w") as f:
-                json.dump(state, f)
+            _save_state(state)
     if record:
         with open(GOLDEN_PATH, "w") as f:
             json.dump(_golden, f, sort_keys=True, separators=(",", ":"))
         print(f"golden.json: {len(_golden)} records")
+    if times:                                   # replay timings for the budget
+        _golden["_times"] = measured
+        with open(GOLDEN_PATH, "w") as f:
+            json.dump(_golden, f, sort_keys=True, separators=(",", ":"))
+        print(f"golden.json: unit times stored ({len(measured)})")
     left = [u for u in units if u not in state["done"]]
     if left:
         print(f"PAUSED: {len(units) - len(left)}/{len(units)} units done, {len(left)} left "
-              f"({time.time() - t_all:.0f}s this call) - run again to continue")
+              f"({time.time() - t_start:.1f}s this call, speed x{state['factor']}) - run again to continue")
         return None
     bad = [u for u in units if not state["done"][u][0]]
-    if budget and os.path.exists(STATE):
-        os.remove(STATE)                    # finished: the next call starts over
-    if len(state["done"]) > len(todo):
+    for p in (STATE, CACHE):                    # finished: the next call starts over
+        if budget and os.path.exists(p):
+            os.remove(p)
+    if len(state["done"]) > ran:
         print("summary:")
         for u in units:
             ok, msg = state["done"][u]
-            print(f"   {u:>4} {'OK  ' if ok else 'FAIL'} {msg[:150]}")
+            print(f"   {u:>8} {'OK  ' if ok else 'FAIL'} {msg[:150]}")
     print(("ALL OK" if not bad else "FAILED: " + ", ".join(bad))
           + f"  ({len(units)} units, Python {sys.version.split()[0]})")
     return not bad
@@ -736,5 +845,9 @@ def main(which=None, record=False, budget=None, reset=False):
 
 if __name__ == "__main__":
     sel = [a for a in sys.argv[1:] if a[:1].isdigit()]
-    ok = main(sel or None, record="--record" in sys.argv)
+    if "--record" in sys.argv:                  # gcc results, then replay unit times
+        ok = main(sel or None, record=True)
+        ok = ok and main(sel or None, times=True)
+    else:
+        ok = main(sel or None, times="--times" in sys.argv)
     sys.exit(0 if ok else 1)
