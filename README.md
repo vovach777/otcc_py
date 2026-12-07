@@ -20,6 +20,10 @@ python3 otcc_py.py --src prog.c < prog.c > prog.py     # attach C filename for d
 python3 otcc_py.py --trap --src prog.c < prog.c > prog.py  # trap signed int32 & shift UB (-ftrapv)
 python3 otcc_py.py -DN=1023 -I incdir --pedantic --Werror prog.c > prog.py  # -D/-U/-I, --pedantic, --Werror
 python3 otcc_py.py --strip prog.c > prog.py            # omit _LMAP for cleaner standalone output
+python3 otcc_py.py --no-asan prog.c > prog.py          # disable ASan/LSan memory checks (faster)
+python3 otcc_py.py --indent=2 prog.c > prog.py         # custom indentation width (default 4, min 1)
+python3 otcc_py.py --compact prog.c > prog.py          # minimal release build (strip + no-asan + tree-shake + indent=1)
+python3 tools/pack_py.py prog.py -o prog_packed.py     # lzma+base85 self-extracting .py (works on modules too)
 python3 otcc_py.py --line-buffered prog.c > prog.py    # stdout flushed at each newline (animations, endless main)
 python3 otcc_py.py prog.c > prog.py                    # compile directly from file
 python3 prog.py < input > output                      # run (binary stdin/stdout)
@@ -45,14 +49,14 @@ cmp s1.py s2.py                          # identical, and equal to otcc_py.py
 
 Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89 (typed + unmodified), modular build, pyr53 (`-a 12/-a 14`), diagnostics, `--trap`: `sh check.sh`.
 
-## The dialect (v8.6)
+## The dialect (v8.7)
 
 - **Data model (LLP64, signed `char`):** `char` = 1 (signed `int8`, `-128..127`, matching x86-64 `gcc` across locals, `char *`, string literals, and `argv`), `short` = 2, `int` = 4, `long` = 4, pointer (`T *`) = 8. `long long` is rejected with a compile error. `argv` and file paths use `os.fsencode()` / raw bytes (UTF-8, Cyrillic, and non-UTF-8 byte filenames work as in C).
 - **Types & `unsigned` rule:** `int`, `long`, `short`, `char`, `signed char`, `void`, and pointers/arrays of them (including `unsigned char *`, `unsigned short *`, `unsigned int *`, and fixed-size local/global arrays `T a[N]`). **Scalar `unsigned` variables/parameters are rejected at compile time** (`unsigned` is memory-only plus explicit casts `(unsigned int)x`, `(unsigned short)x`, `(unsigned char)x` and `u`/`U` integer literals).
 - **32-bit unsigned expressions (`u32`):** values from `(unsigned int)x`, `*p`/`p[i]` on `unsigned int *`, and `u`/`U` literals propagate `u32` semantics: `+`, `-`, `*`, `<<`, `~`, unary `-` wrap mod $2^{32}$; `>>`, `&`, `|`, `^`, `/`, `%` preserve `u32`; assigning `u32` to `int` narrows via `_i32()`; **mixed signed/unsigned comparisons (`-1 < 1u`) are rejected at compile time**.
 - **Statements and expressions:** `if/else`, `while`, `for` (including `continue`), `break`, `return`, `?:`, short-circuit `&&`/`||`, all arithmetic/bitwise/shift operators (including `<<=`/`>>=`), `*p = rhs`, `&local` and `&a[i]` (via escape analysis — non-escaped locals remain plain Python variables), C89 `sizeof(type)` and `sizeof unary-expression` (with or without parentheses), `static`, `const`, `extern` globals across modules.
 - **Library:** `getchar`, `putchar`, `printf`, `fprintf(stderr, ...)` (`%d %i %u %x %s %c %%`), `EOF`, `atoi`, `malloc`, `calloc`, `free`, `memcpy`, `memmove`, `memset`, `exit`.
-- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 860`, `EOF = -1`.
+- **Preprocessor:** `#define NAME [int]`, `#undef`, `#ifdef`, `#ifndef`, `#if` with comparisons, `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 870`, `EOF = -1`.
 - **Intrinsic:** `__bitwidth(x)` = `x ? 32 - __builtin_clz((unsigned)x) : 0`.
 
 Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch`, `goto`, general pointers to pointers (beyond `char **argv`), variadic functions other than `printf`/`fprintf`, function-like macros.
@@ -67,10 +71,11 @@ Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch
 | `/`, `%` | truncate toward zero, as in C; division by zero → C runtime error on stderr, exit 1 |
 | `int` in local variables | Python integer, unbounded by default; with `--trap`, signed `+`, `-`, `*`, `/`, unary `-`, `++`, `--`, `+=`, `-=`, `*=`, `/=` check `[-2^31, 2^31-1]` (`signed integer overflow`), and signed `<<`, `>>`, `<<=`, `>>=` also check `x < 0` on left shift (`left shift of negative value`) and shift exponent `< 0` or `>= 32` (`shift exponent out of range`), exit 1 |
 | store out of element type's range (incl. unsigned memory) | trap: `file.c:line: in func(): runtime error: value out of range for typed memory`, exit 1 (use explicit `(unsigned ...)(...)` for intentional wrap) |
-| out-of-bounds read/write (negative offsets too) | `file.c:line: in func(): runtime error: out-of-bounds memory access`, exit 1 |
-| use after `free` or stack-use-after-return (`&a[0]` of local array) | `file.c:line: in func(): runtime error: use-after-free (operation forbidden on released memoryview object)`, exit 1 |
-| double `free`, `free` of an interior pointer | `file.c:line: in func(): runtime error: [ASan] ... at C line N`, exit 1 |
-| leaks | `[ASan/LSan] leaked N block(s), M byte(s): line X (B bytes), …` on stderr at exit; `OTCC_LSAN=0` silences it |
+| out-of-bounds read/write (past end of buffer) | always caught (`memoryview` `IndexError`), even with `--no-asan` |
+| negative index on bare pointer/array (`p[-1]`, `a[i]` with `i < 0`) or `_Ptr` | caught by default (`[ASan] negative out-of-bounds ...`, exit 1); disabled by `--no-asan` (valid interior `p = buf + 4; p[-1]` still works) |
+| use after `free` or stack-use-after-return (`&a[0]` of local array) | caught by default (`use-after-free`, exit 1); disabled by `--no-asan` |
+| double `free`, `free` of an interior pointer | caught by default (`[ASan] ... at C line N`, exit 1); disabled by `--no-asan` |
+| leaks | caught by default (`[ASan/LSan] leaked ...` on stderr; `OTCC_LSAN=0` silences it); disabled by `--no-asan` |
 
 ## Speed
 
@@ -92,6 +97,7 @@ palic89 on CPython 3.11: about 170–260 thousand pixels per second for photos, 
 | `examples/palic89/palic89_codec.c` | codec-Argon's unmodified PALIC-1 C89 codec |
 | `examples/palic89/make_tests.py` | edge-size test images (noise, gradients, flat, extremes) |
 | `examples/pyr53/` | modular scalar `pyr53` (`.p53` v1 + partial decode `-a 12/-a 14`) |
+| `tools/pack_py.py` | standalone/modular `lzma`+`base85` self-extracting packer |
 | `check.sh` | runs all of the above |
 
 ## Credits

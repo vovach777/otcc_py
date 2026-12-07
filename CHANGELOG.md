@@ -1,5 +1,13 @@
 # Changelog
 
+## v8.7 — 2026-12-07
+- Fixed ASan hole: negative indexing on bare pointers (`malloc`), local arrays, and global arrays (`p[-1]`, `a[i]` with `i < 0`, read/write/`_aset`/`_ainc`) is now caught via `_rd`/`_wr` (with compile-time `expr_nonneg` elimination for provably non-negative indices) while preserving valid interior pointer negative indexing (`p = buf + 4; p[-1]`).
+- Added `--no-asan` CLI flag (standalone and modular `--emit-rt --no-asan` with import-time `_ASAN` consistency check): disables negative-index checks, `_LIVE` tracking, `_free` validation/UAF release, `_check_leaks`, `_stk`/`try-finally` stack release, and `_ln` line args; restores full baseline codec speed (`palic89_typed` on CLIC 1000×333: `1.57 s / 1.36 s` vs `2.35 s / 1.85 s` with ASan negative-index checks).
+- Added `--indent=N` CLI flag (default `4`, minimum `1`).
+- Added `--compact` CLI flag (`--strip` + `--no-asan` + no `--trap` + `--indent=1` + no blank lines + call-graph dead-function elimination + standalone runtime tree-shaking; in `--mod`, drops unreachable `static` functions). Reduces `palic89_typed` `32.8 → 14.7 KB` (2.24×), `palic89_codec` `37.9 → 17.2 KB` (2.20×), `otcc_py.c` `249.0 → 147.6 KB` (1.69×).
+- Added `tools/pack_py.py` (`lzma` + `base85` + `exec` via `compile(..., __file__, 'exec')`): works on both standalone scripts and imported modules (`pyr53`) and preserves `_LMAP` C `file:line` diagnostics on normal builds. Combined with `--compact`: `palic89_typed` `5.6 KB` (5.87×), `palic89_codec` `6.1 KB` (6.24×), `otcc_py.c` `28.8 KB` (8.65×).
+- Bumped `__OTCC_PY_VERSION__` to `870` (`__OTCC_PY__ = 8`). Added `tests/test_asan_neg_idx.py` and `tests/test_compact_pack.py` to `check.sh`; re-recorded `sandbox/golden.json`.
+
 ## v8.6 — 2026-12-07
 - C-standard `stdio` buffering by default: `stdout` auto-detects `isatty()` (line-buffered on a terminal so interactive/infinite programs like IOCCC `donut89.c` stream frames without any flag; 64 KiB block-buffered on pipes/files so infinite loops never grow unbounded in RAM). `--line-buffered` remains as an explicit override to force line-buffering on pipes/files.
 - Fixed `exit(nonzero)` to flush `stdout` on any exit code (matching C `exit()`), while still running leak checks only on exit code 0.

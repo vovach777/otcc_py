@@ -159,5 +159,7 @@ echo "   --pedantic: otcc_py.c, palic89_typed, palic89_codec, pyr53: 0 warnings"
 echo "== 12. expression precedence fuzzer & v8.5 codegen checks"
 python3 tests/test_expr_fuzz.py
 python3 tests/test_v85_codegen.py
+python3 tests/test_asan_neg_idx.py
+python3 tests/test_compact_pack.py
 
 echo "ALL OK"
