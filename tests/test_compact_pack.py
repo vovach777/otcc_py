@@ -50,7 +50,7 @@ int main() {
         p = os.path.join(td, "dead.py")
         with open(p, "wb") as f:
             f.write(comp)
-        r = subprocess.run([sys.executable, p], capture_output=True, check=True)
+        r = subprocess.run([sys.executable, p], input=b"", capture_output=True, check=True)
         assert r.stdout == b"42\n" and r.stderr == b""
 
         # 2. Dead static-function elimination in --mod --compact (non-static preserved)
@@ -68,12 +68,12 @@ int exported_fn(int x) { return live_stat(x) + 1; }
             c_path = os.path.join(ROOT, "tests", t + ".c")
             gbin = os.path.join(td, t + "_gcc")
             subprocess.run(["gcc", "-O2", c_path, "-o", gbin], check=True)
-            gout = subprocess.run([gbin], capture_output=True, check=True).stdout
+            gout = subprocess.run([gbin], input=b"", capture_output=True, check=True).stdout
             py = compile_src(open(c_path, "rb").read(), ["--compact"])
             pp = os.path.join(td, t + "_c.py")
             with open(pp, "wb") as f:
                 f.write(py)
-            pout = subprocess.run([sys.executable, pp], capture_output=True, check=True).stdout
+            pout = subprocess.run([sys.executable, pp], input=b"", capture_output=True, check=True).stdout
             assert gout == pout, f"{t} --compact mismatch"
 
         # 4. palic89_typed & palic89_codec in --compact AND packed == gcc on photo128.ppm
@@ -138,7 +138,7 @@ int exported_fn(int x) { return live_stat(x) + 1; }
         cp = os.path.join(td, "crash_pk.py")
         with open(cp, "wb") as f:
             f.write(crash_pk)
-        rc = subprocess.run([sys.executable, cp], capture_output=True)
+        rc = subprocess.run([sys.executable, cp], input=b"", capture_output=True)
         assert rc.returncode == 1 and b"crash.c:1: in div(): runtime error: integer division by zero" in rc.stderr, (rc.returncode, rc.stderr)
 
         # 7. Self-hosting under --compact: otcc_py --compact compiles otcc_py.c -> identical otcc_py.py!
