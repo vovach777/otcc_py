@@ -27,16 +27,20 @@ void __fclose(int *f) { fclose((FILE *)f); }
 int *src;
 int src_pos;
 int src_len;
+int src_cap;
 int src_line;
 
 int *pool;
 int pool_len;
+int pool_cap;
 
 int *ebuf;
 int epos;
+int ebuf_cap;
 
 int *str_buf;
 int str_len;
+int str_cap;
 
 /* --- Lexer State --- */
 /* Token kinds:
@@ -59,6 +63,7 @@ int *loc_bt;
 int *loc_arr;
 int *loc_esc;
 int n_loc;
+int loc_cap;
 
 int *glb_name;
 int *glb_ptr;
@@ -69,6 +74,7 @@ int *glb_line;
 int *glb_stat;
 int *glb_written;
 int n_glb;
+int glb_cap;
 
 int *fn_name;
 int *fn_ret; /* 0=int, 1=void, 2=ptr */
@@ -80,6 +86,7 @@ int *fn_called;
 int *fn_cfile;
 int *fn_cline;
 int n_fn;
+int fn_cap;
 
 /* --- Include Paths & Unsequenced Side-Effects State --- */
 int *inc_dirs;
@@ -96,8 +103,10 @@ int n_eu_read;
 /* --- Escape Analysis State --- */
 int *esc_name;
 int n_esc;
+int esc_cap;
 int *nn_loc_name;
 int n_nn_loc;
+int nn_loc_cap;
 int fn_has_stack;
 int fn_end_pos;
 int loop_depth;
@@ -110,6 +119,7 @@ int *mac_blen;
 int *mac_def;
 int *mac_busy;
 int n_mac;
+int mac_cap;
 int *pp_active;
 int *pp_taken;
 int pp_sp;
@@ -136,9 +146,15 @@ int *ft_uns;
 int *ft_nstr;
 int *ft_line;
 int n_ft;
+int ft_cap;
 int ft_pos;
 int *ft_sbuf;
 int ft_slen;
+int ft_scap;
+
+int *if_exp_buf;
+int if_exp_len;
+int if_exp_cap;
 
 /* --- Modular Compilation State --- */
 int out_mode;      /* 0=standalone, 1=--mod (library), 2=--use-rt (main) */
@@ -150,6 +166,7 @@ int *ext_mod;
 int *ext_ptr;
 int *ext_bt;
 int n_ext;
+int ext_cap;
 int *imp_mod;
 int n_imp;
 
@@ -160,6 +177,7 @@ int out_line;
 int *lmap_py;
 int *lmap_c;
 int n_lmap;
+int lmap_cap;
 
 /* --- Codegen State --- */
 int indent;
@@ -179,6 +197,7 @@ int opt_indent;
 int opt_compact;
 unsigned char *out_buf;
 int out_len;
+int out_cap;
 int cur_fn_idx;
 int *fn_out_s;
 int *fn_out_e;
@@ -186,6 +205,7 @@ int *fn_live;
 int *cg_from;
 int *cg_to;
 int n_cg;
+int cg_cap;
 
 /* Forward declarations */
 int parse_expr();
@@ -194,6 +214,53 @@ void parse_stmt();
 void parse_block();
 void next_tok();
 void parse_program();
+
+/* --- Dynamic Buffer Growth Helpers --- */
+int *grow_i32(int *old, int old_n, int new_cap) {
+    if (new_cap <= 0 || new_cap > 268435456) {
+        fprintf(stderr, "error: compiler buffer overflow\n");
+        exit(1);
+    }
+    int *nb = malloc(new_cap * 4);
+    if (old_n > 0) memcpy(nb, old, old_n * 4);
+    free(old);
+    return nb;
+}
+
+unsigned char *grow_u8(unsigned char *old, int old_n, int new_cap) {
+    if (new_cap <= 0 || new_cap > 268435456) {
+        fprintf(stderr, "error: compiler buffer overflow\n");
+        exit(1);
+    }
+    unsigned char *nb = malloc(new_cap);
+    if (old_n > 0) memcpy(nb, old, old_n);
+    free(old);
+    return nb;
+}
+
+void src_push(int ch) {
+    if (src_len >= src_cap) {
+        src_cap = src_cap * 2;
+        src = grow_i32(src, src_len, src_cap);
+    }
+    src[src_len++] = ch;
+}
+
+void pool_push(int ch) {
+    if (pool_len >= pool_cap) {
+        pool_cap = pool_cap * 2;
+        pool = grow_i32(pool, pool_len, pool_cap);
+    }
+    pool[pool_len++] = ch;
+}
+
+void str_push(int ch) {
+    if (str_len >= str_cap) {
+        str_cap = str_cap * 2;
+        str_buf = grow_i32(str_buf, str_len, str_cap);
+    }
+    str_buf[str_len++] = ch;
+}
 
 /* --- Pool & Arena Helpers --- */
 int pool_eq(int a, int b) {
@@ -228,20 +295,23 @@ int pool_eq_lit(int a, int c0, int c1, int c2, int c3, int c4, int c5, int c6, i
 }
 
 void ech(int c) {
+    if (epos >= ebuf_cap) {
+        ebuf_cap = ebuf_cap * 2;
+        ebuf = grow_i32(ebuf, epos, ebuf_cap);
+    }
     ebuf[epos] = c;
     epos++;
 }
 
 void eend() {
-    ebuf[epos] = 0;
-    epos++;
+    ech(0);
 }
 
 void ecopy(int off) {
     int i = 0;
     while (ebuf[off + i] != 0) {
-        ebuf[epos] = ebuf[off + i];
-        epos++;
+        if (epos >= ebuf_cap) { ebuf_cap = ebuf_cap * 2; ebuf = grow_i32(ebuf, epos, ebuf_cap); }
+        ebuf[epos++] = ebuf[off + i];
         i++;
     }
 }
@@ -249,8 +319,8 @@ void ecopy(int off) {
 void epool(int off) {
     int i = 0;
     while (pool[off + i] != 0) {
-        ebuf[epos] = pool[off + i];
-        epos++;
+        if (epos >= ebuf_cap) { ebuf_cap = ebuf_cap * 2; ebuf = grow_i32(ebuf, epos, ebuf_cap); }
+        ebuf[epos++] = pool[off + i];
         i++;
     }
 }
@@ -292,6 +362,10 @@ void e_s6(int c0, int c1, int c2, int c3, int c4, int c5) {
 
 void o_ch(int c) {
     if (opt_compact) {
+        if (out_len >= out_cap) {
+            out_cap = out_cap * 2;
+            out_buf = grow_u8(out_buf, out_len, out_cap);
+        }
         out_buf[out_len] = (unsigned char)c;
         out_len++;
     } else {
@@ -380,7 +454,12 @@ void nl() {
 }
 
 void rec_line(int c_ln) {
-    if (n_lmap < 32760 && (n_lmap == 0 || lmap_c[n_lmap - 1] != c_ln)) {
+    if (n_lmap == 0 || lmap_c[n_lmap - 1] != c_ln) {
+        if (n_lmap >= lmap_cap) {
+            lmap_cap = lmap_cap * 2;
+            lmap_py = grow_i32(lmap_py, n_lmap, lmap_cap);
+            lmap_c = grow_i32(lmap_c, n_lmap, lmap_cap);
+        }
         lmap_py[n_lmap] = out_line + 1;
         lmap_c[n_lmap] = c_ln;
         n_lmap++;
@@ -480,6 +559,13 @@ void err_tok_name(int t) {
 
 void add_ext(int name_off, int mod_off, int is_ptr, int bt) {
     if (find_ext(name_off) >= 0) return;
+    if (n_ext >= ext_cap) {
+        ext_cap = ext_cap * 2;
+        ext_name = grow_i32(ext_name, n_ext, ext_cap);
+        ext_mod = grow_i32(ext_mod, n_ext, ext_cap);
+        ext_ptr = grow_i32(ext_ptr, n_ext, ext_cap);
+        ext_bt = grow_i32(ext_bt, n_ext, ext_cap);
+    }
     ext_name[n_ext] = name_off;
     ext_mod[n_ext] = mod_off;
     ext_ptr[n_ext] = is_ptr;
@@ -492,6 +578,11 @@ void ensure_mod_import(int mod_off) {
     while (i < n_imp) {
         if (pool_eq(imp_mod[i], mod_off)) return;
         i++;
+    }
+    if (n_imp >= 64) {
+        err_loc();
+        fprintf(stderr, "too many imported modules (limit 64)\n");
+        exit(1);
     }
     imp_mod[n_imp] = mod_off;
     n_imp++;
@@ -658,11 +749,13 @@ void def_mac_text(int name_off, int body_off, int body_len) {
         mac_def[i] = 1;
         return;
     }
-    if (n_mac >= 510) {
-        err_loc();
-        fprintf(stderr, "too many macros\n");
-        err_count++;
-        return;
+    if (n_mac >= mac_cap) {
+        mac_cap = mac_cap * 2;
+        mac_name = grow_i32(mac_name, n_mac, mac_cap);
+        mac_body = grow_i32(mac_body, n_mac, mac_cap);
+        mac_blen = grow_i32(mac_blen, n_mac, mac_cap);
+        mac_def = grow_i32(mac_def, n_mac, mac_cap);
+        mac_busy = grow_i32(mac_busy, n_mac, mac_cap);
     }
     mac_name[n_mac] = name_off;
     mac_body[n_mac] = body_off;
@@ -675,12 +768,12 @@ void def_mac_text(int name_off, int body_off, int body_len) {
 void def_mac_cstr(char *name, char *body) {
     int ns = pool_len;
     int i = 0;
-    while (name[i] != 0) { pool[pool_len++] = name[i] & 255; i++; }
-    pool[pool_len++] = 0;
+    while (name[i] != 0) { pool_push(name[i] & 255); i++; }
+    pool_push(0);
     int bs = pool_len;
     int bl = 0;
-    while (body[bl] != 0) { pool[pool_len++] = body[bl] & 255; bl++; }
-    pool[pool_len++] = 0;
+    while (body[bl] != 0) { pool_push(body[bl] & 255); bl++; }
+    pool_push(0);
     def_mac_text(ns, bs, bl);
 }
 
@@ -704,12 +797,10 @@ void pp_skip_line() {
 int pp_read_ident() {
     int start = pool_len;
     while (src_pos < src_len && (is_alpha(src[src_pos]) || is_digit(src[src_pos]))) {
-        pool[pool_len] = src[src_pos];
-        pool_len++;
+        pool_push(src[src_pos]);
         src_pos++;
     }
-    pool[pool_len] = 0;
-    pool_len++;
+    pool_push(0);
     return start;
 }
 
@@ -1221,19 +1312,30 @@ int pp_e_tern() {
     return v;
 }
 
-int pp_expand_buf(int *buf, int start, int end, int *out, int ol) {
+void if_exp_push(int ch) {
+    if (if_exp_len >= if_exp_cap) {
+        if_exp_cap = if_exp_cap * 2;
+        if_exp_buf = grow_i32(if_exp_buf, if_exp_len, if_exp_cap);
+    }
+    if_exp_buf[if_exp_len++] = ch;
+}
+
+void pp_expand_buf(int is_pool, int *buf, int start, int end) {
     int i = start;
-    while (i < end && ol < 16000) {
-        int c = buf[i];
+    while (i < end) {
+        int c = is_pool ? pool[i] : buf[i];
         if (c == '\'' || c == '"') {
             int q = c;
-            out[ol++] = c;
+            if_exp_push(c);
             i++;
-            while (i < end && ol < 16000) {
-                int ch = buf[i++];
-                out[ol++] = ch;
-                if (ch == '\\' && i < end && ol < 16000) {
-                    out[ol++] = buf[i++];
+            while (i < end) {
+                int ch = is_pool ? pool[i] : buf[i];
+                i++;
+                if_exp_push(ch);
+                if (ch == '\\' && i < end) {
+                    int ch2 = is_pool ? pool[i] : buf[i];
+                    i++;
+                    if_exp_push(ch2);
                 } else if (ch == q) {
                     break;
                 }
@@ -1243,49 +1345,68 @@ int pp_expand_buf(int *buf, int start, int end, int *out, int ol) {
         if (is_alpha(c)) {
             int spl = pool_len;
             int is = i;
-            while (i < end && (is_alpha(buf[i]) || is_digit(buf[i]))) {
-                pool[pool_len++] = buf[i++];
+            while (i < end) {
+                int ch = is_pool ? pool[i] : buf[i];
+                if (!is_alpha(ch) && !is_digit(ch)) break;
+                pool_push(ch);
+                i++;
             }
-            pool[pool_len++] = 0;
+            pool_push(0);
             if (pool_eq_lit(spl, 'd', 'e', 'f', 'i', 'n', 'e', 'd', 0)) {
                 pool_len = spl;
                 int k = is;
-                while (k < i && ol < 16000) out[ol++] = buf[k++];
-                while (i < end && (buf[i] == ' ' || buf[i] == 9) && ol < 16000) out[ol++] = buf[i++];
-                if (i < end && buf[i] == '(' && ol < 16000) {
-                    out[ol++] = buf[i++];
-                    while (i < end && (buf[i] == ' ' || buf[i] == 9) && ol < 16000) out[ol++] = buf[i++];
+                while (k < i) { if_exp_push(is_pool ? pool[k] : buf[k]); k++; }
+                while (i < end) {
+                    int ch = is_pool ? pool[i] : buf[i];
+                    if (ch != ' ' && ch != 9) break;
+                    if_exp_push(ch);
+                    i++;
                 }
-                while (i < end && (is_alpha(buf[i]) || is_digit(buf[i])) && ol < 16000) out[ol++] = buf[i++];
+                if (i < end && (is_pool ? pool[i] : buf[i]) == '(') {
+                    if_exp_push('(');
+                    i++;
+                    while (i < end) {
+                        int ch = is_pool ? pool[i] : buf[i];
+                        if (ch != ' ' && ch != 9) break;
+                        if_exp_push(ch);
+                        i++;
+                    }
+                }
+                while (i < end) {
+                    int ch = is_pool ? pool[i] : buf[i];
+                    if (!is_alpha(ch) && !is_digit(ch)) break;
+                    if_exp_push(ch);
+                    i++;
+                }
                 continue;
             }
             int midx = find_mac(spl);
             pool_len = spl;
             if (midx >= 0 && mac_def[midx] && !mac_busy[midx]) {
                 mac_busy[midx] = 1;
-                if (ol > 0 && ol < 16000) out[ol++] = ' ';
-                ol = pp_expand_buf(pool, mac_body[midx], mac_body[midx] + mac_blen[midx], out, ol);
-                if (ol < 16000) out[ol++] = ' ';
+                if (if_exp_len > 0) if_exp_push(' ');
+                pp_expand_buf(1, buf, mac_body[midx], mac_body[midx] + mac_blen[midx]);
+                if_exp_push(' ');
                 mac_busy[midx] = 0;
             } else {
                 int k = is;
-                while (k < i && ol < 16000) out[ol++] = buf[k++];
+                while (k < i) { if_exp_push(is_pool ? pool[k] : buf[k]); k++; }
             }
             continue;
         }
-        out[ol++] = c;
+        if_exp_push(c);
         i++;
     }
-    return ol;
 }
 
 int pp_eval_if() {
-    int *if_raw = malloc(4096 * 4);
+    int rcap = 4096;
+    int *if_raw = malloc(rcap * 4);
     int rlen = 0;
     pp_err = 0;
     pp_report_err = 1;
     pp_skip_hws();
-    while (!pp_err && !pp_at_eol() && rlen < 4000) {
+    while (!pp_err && !pp_at_eol()) {
         int c = src[src_pos];
         if (c == '\\' && src_pos + 1 < src_len && src[src_pos + 1] == 10) {
             src_pos += 2; src_line++; continue;
@@ -1299,17 +1420,26 @@ int pp_eval_if() {
                 if (src[src_pos] == 10) src_line++;
                 src_pos++;
             }
-            if (src_pos + 1 < src_len) { src_pos += 2; if_raw[rlen++] = ' '; }
-            else { src_pos = src_len; pp_fail("unterminated comment in #if"); }
+            if (src_pos + 1 < src_len) {
+                src_pos += 2;
+                if (rlen >= rcap) { rcap = rcap * 2; if_raw = grow_i32(if_raw, rlen, rcap); }
+                if_raw[rlen++] = ' ';
+            } else {
+                src_pos = src_len;
+                pp_fail("unterminated comment in #if");
+            }
             continue;
         }
         if (c == '\'' || c == '"') {
             int q = c;
+            if (rlen >= rcap) { rcap = rcap * 2; if_raw = grow_i32(if_raw, rlen, rcap); }
             if_raw[rlen++] = c; src_pos++;
-            while (src_pos < src_len && src[src_pos] != 10 && src[src_pos] != 13 && rlen < 4000) {
+            while (src_pos < src_len && src[src_pos] != 10 && src[src_pos] != 13) {
                 int ch = src[src_pos++];
+                if (rlen >= rcap) { rcap = rcap * 2; if_raw = grow_i32(if_raw, rlen, rcap); }
                 if_raw[rlen++] = ch;
-                if (ch == '\\' && src_pos < src_len && src[src_pos] != 10 && rlen < 4000) {
+                if (ch == '\\' && src_pos < src_len && src[src_pos] != 10) {
+                    if (rlen >= rcap) { rcap = rcap * 2; if_raw = grow_i32(if_raw, rlen, rcap); }
                     if_raw[rlen++] = src[src_pos++];
                 } else if (ch == q) {
                     break;
@@ -1317,16 +1447,18 @@ int pp_eval_if() {
             }
             continue;
         }
+        if (rlen >= rcap) { rcap = rcap * 2; if_raw = grow_i32(if_raw, rlen, rcap); }
         if_raw[rlen++] = c;
         src_pos++;
     }
-    int *if_exp = malloc(16384 * 4);
-    int olen = 0;
+    if_exp_cap = 16384;
+    if_exp_buf = malloc(if_exp_cap * 4);
+    if_exp_len = 0;
     if (!pp_err) {
-        olen = pp_expand_buf(if_raw, 0, rlen, if_exp, 0);
+        pp_expand_buf(0, if_raw, 0, rlen);
     }
     int *s_src = src; int s_pos = src_pos; int s_len = src_len; int s_cip = cur_in_pool;
-    src = if_exp; src_pos = 0; src_len = olen; cur_in_pool = 0;
+    src = if_exp_buf; src_pos = 0; src_len = if_exp_len; cur_in_pool = 0;
     pp_allow_undef = 1;
     pp_eval_live = 1;
     pp_uns = 0;
@@ -1342,7 +1474,8 @@ int pp_eval_if() {
     }
     src = s_src; src_pos = s_pos; src_len = s_len; cur_in_pool = s_cip;
     free(if_raw);
-    free(if_exp);
+    free(if_exp_buf);
+    if_exp_buf = 0;
     return v != 0;
 }
 
@@ -1355,6 +1488,11 @@ void handle_pp() {
         pp_skip_hspace();
         int id = pp_read_ident();
         int a = (cur_act && is_mac_def(id)) ? 1 : 0;
+        if (pp_sp >= 64) {
+            err_loc();
+            fprintf(stderr, "#if nesting too deep (limit 64)\n");
+            exit(1);
+        }
         pp_active[pp_sp] = a;
         pp_taken[pp_sp] = a;
         pp_sp++;
@@ -1362,6 +1500,11 @@ void handle_pp() {
         pp_skip_hspace();
         int id = pp_read_ident();
         int a = (cur_act && !is_mac_def(id)) ? 1 : 0;
+        if (pp_sp >= 64) {
+            err_loc();
+            fprintf(stderr, "#if nesting too deep (limit 64)\n");
+            exit(1);
+        }
         pp_active[pp_sp] = a;
         pp_taken[pp_sp] = a;
         pp_sp++;
@@ -1369,6 +1512,11 @@ void handle_pp() {
         int cond = 0;
         if (cur_act) cond = pp_eval_if();
         int a = (cur_act && cond) ? 1 : 0;
+        if (pp_sp >= 64) {
+            err_loc();
+            fprintf(stderr, "#if nesting too deep (limit 64)\n");
+            exit(1);
+        }
         pp_active[pp_sp] = a;
         pp_taken[pp_sp] = a;
         pp_sp++;
@@ -1425,30 +1573,30 @@ void handle_pp() {
                                 if (src[src_pos] == 10) src_line++;
                                 src_pos++;
                             }
-                            if (src_pos + 1 < src_len) { src_pos += 2; pool[pool_len++] = ' '; }
+                            if (src_pos + 1 < src_len) { src_pos += 2; pool_push(' '); }
                             else { src_pos = src_len; pp_fail("unterminated comment in #define"); }
                             continue;
                         }
                         if (c == '\'' || c == '"') {
                             int q = c;
-                            pool[pool_len++] = c; src_pos++;
+                            pool_push(c); src_pos++;
                             while (src_pos < src_len && src[src_pos] != 10 && src[src_pos] != 13) {
                                 int ch = src[src_pos++];
-                                pool[pool_len++] = ch;
+                                pool_push(ch);
                                 if (ch == '\\' && src_pos < src_len && src[src_pos] != 10) {
-                                    pool[pool_len++] = src[src_pos++];
+                                    pool_push(src[src_pos++]);
                                 } else if (ch == q) {
                                     break;
                                 }
                             }
                             continue;
                         }
-                        pool[pool_len++] = c;
+                        pool_push(c);
                         src_pos++;
                     }
                     while (pool_len > bs && (pool[pool_len - 1] == ' ' || pool[pool_len - 1] == 9)) pool_len--;
                     int bl = pool_len - bs;
-                    pool[pool_len++] = 0;
+                    pool_push(0);
                     if (!pp_err) def_mac_text(id, bs, bl);
                 }
             }
@@ -1486,22 +1634,18 @@ void handle_pp() {
                 int mod_off = pool_len;
                 k = base;
                 while (k < fl && fname[k] != '.') {
-                    pool[pool_len] = fname[k];
-                    pool_len++;
+                    pool_push(fname[k]);
                     k++;
                 }
-                pool[pool_len] = 0;
-                pool_len++;
+                pool_push(0);
 
                 int hfile_off = pool_len;
                 k = 0;
                 while (k < fl) {
-                    pool[pool_len] = fname[k];
-                    pool_len++;
+                    pool_push(fname[k]);
                     k++;
                 }
-                pool[pool_len] = 0;
-                pool_len++;
+                pool_push(0);
 
                 /* Search order: dir of cur_file, then cwd/fname, then -I dirs */
                 int *fp = 0;
@@ -1545,11 +1689,16 @@ void handle_pp() {
                     fprintf(stderr, "'\n");
                     exit(1);
                 }
-                int *hbuf = malloc(131072 * 4);
+                int hcap = 65536;
+                int *hbuf = malloc(hcap * 4);
                 int hlen = 0;
-                while (hlen < 131060) {
+                while (1) {
                     int ch = __fgetc(fp);
                     if (ch < 0) break;
+                    if (hlen >= hcap) {
+                        hcap = hcap * 2;
+                        hbuf = grow_i32(hbuf, hlen, hcap);
+                    }
                     hbuf[hlen] = ch;
                     hlen++;
                 }
@@ -1596,6 +1745,10 @@ void ft_load(int idx) {
     if (tok == 2) {
         int off = ft_id[idx];
         str_len = ft_num[idx];
+        while (str_cap < str_len) {
+            str_cap = str_cap * 2;
+            str_buf = grow_i32(str_buf, 0, str_cap);
+        }
         int k = 0;
         while (k < str_len) { str_buf[k] = ft_sbuf[off + k]; k++; }
         tok_num = 0;
@@ -1675,31 +1828,31 @@ void next_tok() {
             int v = 0;
             int nstart = pool_len;
             if (c == '0' && src_pos + 1 < src_len && (in_ch(src_pos + 1) == 'x' || in_ch(src_pos + 1) == 'X')) {
-                pool[pool_len++] = '0';
-                pool[pool_len++] = 'x';
+                pool_push('0');
+                pool_push('x');
                 src_pos += 2;
                 while (src_pos < src_len && is_hex(in_ch(src_pos))) {
-                    pool[pool_len++] = in_ch(src_pos);
+                    pool_push(in_ch(src_pos));
                     if (v < 134217728) v = v * 16 + hex_val(in_ch(src_pos));
                     src_pos++;
                 }
             } else if (c == '0' && src_pos + 1 < src_len && in_ch(src_pos + 1) >= '0' && in_ch(src_pos + 1) <= '7') {
-                pool[pool_len++] = '0';
-                pool[pool_len++] = 'o';
+                pool_push('0');
+                pool_push('o');
                 src_pos++;
                 while (src_pos < src_len && in_ch(src_pos) >= '0' && in_ch(src_pos) <= '7') {
-                    pool[pool_len++] = in_ch(src_pos);
+                    pool_push(in_ch(src_pos));
                     if (v < 268435456) v = v * 8 + (in_ch(src_pos) - '0');
                     src_pos++;
                 }
             } else {
                 while (src_pos < src_len && is_digit(in_ch(src_pos))) {
-                    pool[pool_len++] = in_ch(src_pos);
+                    pool_push(in_ch(src_pos));
                     if (v < 214748364) v = v * 10 + (in_ch(src_pos) - '0');
                     src_pos++;
                 }
             }
-            pool[pool_len++] = 0;
+            pool_push(0);
             int is_u = 0;
             int l_cnt = 0;
             while (src_pos < src_len && (in_ch(src_pos) == 'u' || in_ch(src_pos) == 'U' || in_ch(src_pos) == 'l' || in_ch(src_pos) == 'L')) {
@@ -1752,8 +1905,7 @@ void next_tok() {
                     ch = in_ch(src_pos);
                     src_pos++;
                 }
-                str_buf[str_len] = ch;
-                str_len++;
+                str_push(ch);
             }
             if (src_pos < src_len && in_ch(src_pos) == '"') src_pos++;
             tok = 2;
@@ -1764,12 +1916,12 @@ void next_tok() {
         if (is_alpha(c)) {
             int start = pool_len;
             while (src_pos < src_len && (is_alpha(in_ch(src_pos)) || is_digit(in_ch(src_pos)))) {
-                pool[pool_len] = in_ch(src_pos);
-                pool_len++;
+                if (pool_len >= pool_cap) { pool_cap = pool_cap * 2; pool = grow_i32(pool, pool_len, pool_cap); }
+                pool[pool_len++] = in_ch(src_pos);
                 src_pos++;
             }
-            pool[pool_len] = 0;
-            pool_len++;
+            if (pool_len >= pool_cap) { pool_cap = pool_cap * 2; pool = grow_i32(pool, pool_len, pool_cap); }
+            pool[pool_len++] = 0;
 
             /* Bellard-style on-the-fly object-like macro expansion */
             int midx = find_mac(start);
@@ -1946,6 +2098,14 @@ int find_glb(int name_off) {
 }
 
 void add_loc(int name_off, int is_ptr, int bt, int arr_n, int is_esc) {
+    if (n_loc >= loc_cap) {
+        loc_cap = loc_cap * 2;
+        loc_name = grow_i32(loc_name, n_loc, loc_cap);
+        loc_ptr = grow_i32(loc_ptr, n_loc, loc_cap);
+        loc_bt = grow_i32(loc_bt, n_loc, loc_cap);
+        loc_arr = grow_i32(loc_arr, n_loc, loc_cap);
+        loc_esc = grow_i32(loc_esc, n_loc, loc_cap);
+    }
     loc_name[n_loc] = name_off;
     loc_ptr[n_loc] = is_ptr;
     loc_bt[n_loc] = bt;
@@ -1992,20 +2152,28 @@ void record_fn_tokens() {
     ft_slen = 0;
     int depth = 0;
     while (tok != 0) {
-        if (n_ft >= 65530) {
-            err_loc();
-            fprintf(stderr, "function body too large\n");
-            exit(1);
+        if (n_ft >= ft_cap) {
+            ft_cap = ft_cap * 2;
+            ft_tok = grow_i32(ft_tok, n_ft, ft_cap);
+            ft_num = grow_i32(ft_num, n_ft, ft_cap);
+            ft_id = grow_i32(ft_id, n_ft, ft_cap);
+            ft_uns = grow_i32(ft_uns, n_ft, ft_cap);
+            ft_nstr = grow_i32(ft_nstr, n_ft, ft_cap);
+            ft_line = grow_i32(ft_line, n_ft, ft_cap);
         }
         ft_tok[n_ft] = tok;
         ft_line[n_ft] = src_line;
         if (tok == 2) {
+            while (ft_slen + str_len > ft_scap) {
+                ft_scap = ft_scap * 2;
+                ft_sbuf = grow_i32(ft_sbuf, ft_slen, ft_scap);
+            }
             ft_id[n_ft] = ft_slen;
             ft_num[n_ft] = str_len;
             ft_uns[n_ft] = 0;
             ft_nstr[n_ft] = -1;
             int k = 0;
-            while (k < str_len && ft_slen < 131070) {
+            while (k < str_len) {
                 ft_sbuf[ft_slen++] = str_buf[k++];
             }
         } else {
@@ -2030,7 +2198,8 @@ void scan_fn_body() {
     fn_has_stack = 0;
     int gi = 0;
     while (gi < n_glb) { glb_written[gi] = 0; gi++; }
-    int *floc = malloc(256 * 4);
+    int floc_cap = 256;
+    int *floc = malloc(floc_cap * 4);
     int n_floc = 0;
     int k = 1;
     int k_end = fn_end_pos;
@@ -2061,7 +2230,11 @@ void scan_fn_body() {
             if (is_u && k + 1 < k_end && ft_tok[k + 1] == 3) {
                 int id_s = ft_id[k + 1];
                 if (k + 2 >= k_end || ft_tok[k + 2] != '[') {
-                    if (!is_esc_name(id_s) && n_esc < 120) {
+                    if (!is_esc_name(id_s)) {
+                        if (n_esc >= esc_cap) {
+                            esc_cap = esc_cap * 2;
+                            esc_name = grow_i32(esc_name, n_esc, esc_cap);
+                        }
                         esc_name[n_esc++] = id_s;
                         fn_has_stack = 1;
                     }
@@ -2077,7 +2250,11 @@ void scan_fn_body() {
         if (t == 3) {
             int id_s = ft_id[k];
             if (after_type) {
-                if ((k + 1 >= k_end || ft_tok[k + 1] != ')') && n_floc < 256) {
+                if (k + 1 >= k_end || ft_tok[k + 1] != ')') {
+                    if (n_floc >= floc_cap) {
+                        floc_cap = floc_cap * 2;
+                        floc = grow_i32(floc, n_floc, floc_cap);
+                    }
                     floc[n_floc++] = id_s;
                 }
             } else {
@@ -2146,8 +2323,9 @@ int is_nonneg_rhs_tok(int q, int p_end, int vname) {
 
 void scan_fn_nonneg(int *pnames, int nparams) {
     n_nn_loc = 0;
-    int *cname = malloc(128 * 4);
-    int *cok = malloc(128 * 4);
+    int c_cap = 128;
+    int *cname = malloc(c_cap * 4);
+    int *cok = malloc(c_cap * 4);
     int nc = 0;
     int k = 1;
     int k_end = fn_end_pos;
@@ -2189,7 +2367,12 @@ void scan_fn_nonneg(int *pnames, int nparams) {
                     }
                     if (dup >= 0) {
                         if (!ok_init) cok[dup] = 0;
-                    } else if (nc < 128) {
+                    } else {
+                        if (nc >= c_cap) {
+                            c_cap = c_cap * 2;
+                            cname = grow_i32(cname, nc, c_cap);
+                            cok = grow_i32(cok, nc, c_cap);
+                        }
                         cname[nc] = id_s;
                         cok[nc] = ok_init;
                         nc++;
@@ -2233,7 +2416,11 @@ void scan_fn_nonneg(int *pnames, int nparams) {
     }
     int ci = 0;
     while (ci < nc) {
-        if (cok[ci] && !is_esc_name(cname[ci]) && n_nn_loc < 128) {
+        if (cok[ci] && !is_esc_name(cname[ci])) {
+            if (n_nn_loc >= nn_loc_cap) {
+                nn_loc_cap = nn_loc_cap * 2;
+                nn_loc_name = grow_i32(nn_loc_name, n_nn_loc, nn_loc_cap);
+            }
             nn_loc_name[n_nn_loc++] = cname[ci];
         }
         ci++;
@@ -2274,6 +2461,26 @@ int reg_fn(int name_off, int ret_kind, int def_kind, int is_stat, int dline) {
             fn_def[i] = 2;
         }
         return i;
+    }
+    if (n_fn >= fn_cap) {
+        int old_cap = fn_cap;
+        fn_cap = fn_cap * 2;
+        fn_name = grow_i32(fn_name, n_fn, fn_cap);
+        fn_ret = grow_i32(fn_ret, n_fn, fn_cap);
+        fn_def = grow_i32(fn_def, n_fn, fn_cap);
+        fn_file = grow_i32(fn_file, n_fn, fn_cap);
+        fn_line = grow_i32(fn_line, n_fn, fn_cap);
+        fn_stat = grow_i32(fn_stat, n_fn, fn_cap);
+        fn_called = grow_i32(fn_called, n_fn, fn_cap);
+        fn_cfile = grow_i32(fn_cfile, n_fn, fn_cap);
+        fn_cline = grow_i32(fn_cline, n_fn, fn_cap);
+        if (opt_compact) {
+            fn_out_s = grow_i32(fn_out_s, old_cap, fn_cap);
+            fn_out_e = grow_i32(fn_out_e, old_cap, fn_cap);
+            fn_live = grow_i32(fn_live, old_cap, fn_cap);
+            int ci = old_cap;
+            while (ci < fn_cap) { fn_out_s[ci] = -1; fn_out_e[ci] = -1; fn_live[ci] = 0; ci++; }
+        }
     }
     fn_name[n_fn] = name_off;
     fn_ret[n_fn] = ret_kind;
@@ -2436,6 +2643,11 @@ int parse_primary() {
                             break;
                         }
                     }
+                    if (nargs >= 32) {
+                        err_loc();
+                        fprintf(stderr, "too many function arguments (limit 32)\n");
+                        exit(1);
+                    }
                     args[nargs] = parse_assign();
                     arg_precs[nargs] = expr_prec;
                     nargs++;
@@ -2451,7 +2663,12 @@ int parse_primary() {
                     fn_cfile[fidx] = cur_file;
                     fn_cline[fidx] = call_line;
                 }
-                if (opt_compact && fidx >= 0 && cur_fn_idx >= 0 && n_cg < 8192) {
+                if (opt_compact && fidx >= 0 && cur_fn_idx >= 0) {
+                    if (n_cg >= cg_cap) {
+                        cg_cap = cg_cap * 2;
+                        cg_from = grow_i32(cg_from, n_cg, cg_cap);
+                        cg_to = grow_i32(cg_to, n_cg, cg_cap);
+                    }
                     cg_from[n_cg] = cur_fn_idx;
                     cg_to[n_cg] = fidx;
                     n_cg++;
@@ -4304,13 +4521,14 @@ void parse_stmt() {
         expect(';');
 
         /* Copy cond text out before we reset epos */
-        int *cond_save = malloc(1024 * 4);
         int clen = 0;
         if (has_cond) {
-            while (ebuf[cond_off + clen] != 0) {
-                cond_save[clen] = ebuf[cond_off + clen];
-                clen++;
-            }
+            while (ebuf[cond_off + clen] != 0) clen++;
+        }
+        int *cond_save = malloc((clen + 1) * 4);
+        if (has_cond) {
+            int ci = 0;
+            while (ci < clen) { cond_save[ci] = ebuf[cond_off + ci]; ci++; }
             cond_save[clen] = 0;
         }
         epos = 0;
@@ -4533,6 +4751,11 @@ void parse_program() {
                     while (tok == '*') { pp = pbt; next_tok(); if (tok == 137) next_tok(); }
                     if (tok == 3) {
                         check_unsigned_scalar(tok_id, pbt, pp, 0);
+                        if (nparams >= 32) {
+                            err_loc();
+                            fprintf(stderr, "too many function parameters (limit 32)\n");
+                            exit(1);
+                        }
                         pnames[nparams] = tok_id;
                         pptr[nparams] = pp;
                         pbt_arr[nparams] = pbt;
@@ -4696,6 +4919,17 @@ void parse_program() {
                     fprintf(stderr, ":%d: note: previous definition is here\n", glb_line[gidx]);
                     err_count++;
                 } else {
+                    if (n_glb >= glb_cap) {
+                        glb_cap = glb_cap * 2;
+                        glb_name = grow_i32(glb_name, n_glb, glb_cap);
+                        glb_ptr = grow_i32(glb_ptr, n_glb, glb_cap);
+                        glb_bt = grow_i32(glb_bt, n_glb, glb_cap);
+                        glb_arr = grow_i32(glb_arr, n_glb, glb_cap);
+                        glb_file = grow_i32(glb_file, n_glb, glb_cap);
+                        glb_line = grow_i32(glb_line, n_glb, glb_cap);
+                        glb_stat = grow_i32(glb_stat, n_glb, glb_cap);
+                        glb_written = grow_i32(glb_written, n_glb, glb_cap);
+                    }
                     glb_name[n_glb] = name;
                     glb_ptr[n_glb] = is_ptr;
                     glb_bt[n_glb] = bt;
@@ -5402,41 +5636,51 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    src = malloc(250000 * 4);
-    pool = malloc(250000 * 4);
-    ebuf = malloc(250000 * 4);
-    str_buf = malloc(16384 * 4);
-    loc_name = malloc(512 * 4);
-    loc_ptr = malloc(512 * 4);
-    loc_bt = malloc(512 * 4);
-    loc_arr = malloc(512 * 4);
-    loc_esc = malloc(512 * 4);
-    glb_name = malloc(512 * 4);
-    glb_ptr = malloc(512 * 4);
-    glb_bt = malloc(512 * 4);
-    glb_arr = malloc(512 * 4);
-    glb_file = malloc(512 * 4);
-    glb_line = malloc(512 * 4);
-    glb_stat = malloc(512 * 4);
-    glb_written = malloc(512 * 4);
-    fn_name = malloc(512 * 4);
-    fn_ret = malloc(512 * 4);
-    fn_def = malloc(512 * 4);
-    fn_file = malloc(512 * 4);
-    fn_line = malloc(512 * 4);
-    fn_stat = malloc(512 * 4);
-    fn_called = malloc(512 * 4);
-    fn_cfile = malloc(512 * 4);
-    fn_cline = malloc(512 * 4);
-    esc_name = malloc(128 * 4);
+    src_cap = 262144;
+    src = malloc(src_cap * 4);
+    pool_cap = 262144;
+    pool = malloc(pool_cap * 4);
+    ebuf_cap = 262144;
+    ebuf = malloc(ebuf_cap * 4);
+    str_cap = 16384;
+    str_buf = malloc(str_cap * 4);
+    loc_cap = 512;
+    loc_name = malloc(loc_cap * 4);
+    loc_ptr = malloc(loc_cap * 4);
+    loc_bt = malloc(loc_cap * 4);
+    loc_arr = malloc(loc_cap * 4);
+    loc_esc = malloc(loc_cap * 4);
+    glb_cap = 512;
+    glb_name = malloc(glb_cap * 4);
+    glb_ptr = malloc(glb_cap * 4);
+    glb_bt = malloc(glb_cap * 4);
+    glb_arr = malloc(glb_cap * 4);
+    glb_file = malloc(glb_cap * 4);
+    glb_line = malloc(glb_cap * 4);
+    glb_stat = malloc(glb_cap * 4);
+    glb_written = malloc(glb_cap * 4);
+    fn_cap = 512;
+    fn_name = malloc(fn_cap * 4);
+    fn_ret = malloc(fn_cap * 4);
+    fn_def = malloc(fn_cap * 4);
+    fn_file = malloc(fn_cap * 4);
+    fn_line = malloc(fn_cap * 4);
+    fn_stat = malloc(fn_cap * 4);
+    fn_called = malloc(fn_cap * 4);
+    fn_cfile = malloc(fn_cap * 4);
+    fn_cline = malloc(fn_cap * 4);
+    esc_cap = 128;
+    esc_name = malloc(esc_cap * 4);
     n_esc = 0;
-    nn_loc_name = malloc(128 * 4);
+    nn_loc_cap = 128;
+    nn_loc_name = malloc(nn_loc_cap * 4);
     n_nn_loc = 0;
-    mac_name = malloc(512 * 4);
-    mac_body = malloc(512 * 4);
-    mac_blen = malloc(512 * 4);
-    mac_def = malloc(512 * 4);
-    mac_busy = malloc(512 * 4);
+    mac_cap = 512;
+    mac_name = malloc(mac_cap * 4);
+    mac_body = malloc(mac_cap * 4);
+    mac_blen = malloc(mac_cap * 4);
+    mac_def = malloc(mac_cap * 4);
+    mac_busy = malloc(mac_cap * 4);
     n_mac = 0;
     pp_active = malloc(64 * 4);
     pp_taken = malloc(64 * 4);
@@ -5449,25 +5693,32 @@ int main(int argc, char **argv) {
     in_mac = malloc(32 * 4);
     in_sp = 0;
     ft_mode = 0;
-    ft_tok = malloc(65536 * 4);
-    ft_num = malloc(65536 * 4);
-    ft_id = malloc(65536 * 4);
-    ft_uns = malloc(65536 * 4);
-    ft_nstr = malloc(65536 * 4);
-    ft_line = malloc(65536 * 4);
-    ft_sbuf = malloc(131072 * 4);
+    ft_cap = 65536;
+    ft_tok = malloc(ft_cap * 4);
+    ft_num = malloc(ft_cap * 4);
+    ft_id = malloc(ft_cap * 4);
+    ft_uns = malloc(ft_cap * 4);
+    ft_nstr = malloc(ft_cap * 4);
+    ft_line = malloc(ft_cap * 4);
+    ft_scap = 131072;
+    ft_sbuf = malloc(ft_scap * 4);
     n_ft = 0;
     ft_pos = 0;
     ft_slen = 0;
-    ext_name = malloc(256 * 4);
-    ext_mod = malloc(256 * 4);
-    ext_ptr = malloc(256 * 4);
-    ext_bt = malloc(256 * 4);
+    if_exp_buf = 0;
+    if_exp_len = 0;
+    if_exp_cap = 0;
+    ext_cap = 256;
+    ext_name = malloc(ext_cap * 4);
+    ext_mod = malloc(ext_cap * 4);
+    ext_ptr = malloc(ext_cap * 4);
+    ext_bt = malloc(ext_cap * 4);
     n_ext = 0;
     imp_mod = malloc(64 * 4);
     n_imp = 0;
-    lmap_py = malloc(32768 * 4);
-    lmap_c = malloc(32768 * 4);
+    lmap_cap = 32768;
+    lmap_py = malloc(lmap_cap * 4);
+    lmap_c = malloc(lmap_cap * 4);
     n_lmap = 0;
     inc_dirs = malloc(64 * 4);
     n_inc = 0;
@@ -5476,9 +5727,9 @@ int main(int argc, char **argv) {
     eu_read = malloc(128 * 4);
     eu_reset();
 
-    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 891, EOF = -1 */
+    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 892, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "891");
+    def_mac_cstr("__OTCC_PY_VERSION__", "892");
     def_mac_cstr("EOF", "-1");
 
     int arg_src_idx = -1;
@@ -5543,16 +5794,18 @@ int main(int argc, char **argv) {
                     off = 0;
                 }
                 if (opt == 'I') {
-                    if (n_inc < 60) {
-                        int ds = pool_len;
-                        while (argv[arg_i][off] != 0) pool[pool_len++] = argv[arg_i][off++];
-                        pool[pool_len++] = 0;
-                        inc_dirs[n_inc++] = ds;
+                    if (n_inc >= 64) {
+                        fprintf(stderr, "error: too many -I include directories (limit 64)\n");
+                        return 1;
                     }
+                    int ds = pool_len;
+                    while (argv[arg_i][off] != 0) pool_push(argv[arg_i][off++] & 255);
+                    pool_push(0);
+                    inc_dirs[n_inc++] = ds;
                 } else if (opt == 'U') {
                     int ns = pool_len;
-                    while (argv[arg_i][off] != 0) pool[pool_len++] = argv[arg_i][off++];
-                    pool[pool_len++] = 0;
+                    while (argv[arg_i][off] != 0) pool_push(argv[arg_i][off++]);
+                    pool_push(0);
                     undef_mac(ns);
                 } else {
                     int ns = pool_len;
@@ -5562,11 +5815,11 @@ int main(int argc, char **argv) {
                         int ch = argv[arg_i][off] & 255;
                         if (nlen == 0 && !is_alpha(ch)) bad_name = 1;
                         if (nlen > 0 && !is_alpha(ch) && !is_digit(ch)) bad_name = 1;
-                        pool[pool_len++] = ch;
+                        pool_push(ch);
                         nlen++;
                         off++;
                     }
-                    pool[pool_len++] = 0;
+                    pool_push(0);
                     if (nlen == 0 || bad_name) {
                         fprintf(stderr, "error: invalid -D macro name '%s'\n", argv[arg_i]);
                         return 1;
@@ -5576,15 +5829,15 @@ int main(int argc, char **argv) {
                     if (argv[arg_i][off] == '=') {
                         off++;
                         while (argv[arg_i][off] != 0) {
-                            pool[pool_len++] = argv[arg_i][off] & 255;
+                            pool_push(argv[arg_i][off] & 255);
                             bl++;
                             off++;
                         }
                     } else {
-                        pool[pool_len++] = '1';
+                        pool_push('1');
                         bl = 1;
                     }
-                    pool[pool_len++] = 0;
+                    pool_push(0);
                     def_mac_text(ns, bs, bl);
                 }
             } else {
@@ -5601,29 +5854,29 @@ int main(int argc, char **argv) {
         self_mod = pool_len;
         int k = 0;
         while (argv[arg_mod_idx][k] != 0) {
-            pool[pool_len++] = argv[arg_mod_idx][k++];
+            pool_push(argv[arg_mod_idx][k++]);
         }
-        pool[pool_len++] = 0;
+        pool_push(0);
     }
 
     /* Set cur_file from --src, positional file, --mod <name>.c, or <stdin> */
     cur_file = pool_len;
     if (arg_src_idx >= 0) {
         int k = 0;
-        while (argv[arg_src_idx][k] != 0) pool[pool_len++] = argv[arg_src_idx][k++];
-        pool[pool_len++] = 0;
+        while (argv[arg_src_idx][k] != 0) pool_push(argv[arg_src_idx][k++]);
+        pool_push(0);
     } else if (arg_file_idx >= 0) {
         int k = 0;
-        while (argv[arg_file_idx][k] != 0) pool[pool_len++] = argv[arg_file_idx][k++];
-        pool[pool_len++] = 0;
+        while (argv[arg_file_idx][k] != 0) pool_push(argv[arg_file_idx][k++]);
+        pool_push(0);
     } else if (self_mod >= 0) {
         int k = self_mod;
-        while (pool[k] != 0) pool[pool_len++] = pool[k++];
-        pool[pool_len++] = '.'; pool[pool_len++] = 'c'; pool[pool_len++] = 0;
+        while (pool[k] != 0) pool_push(pool[k++]);
+        pool_push('.'); pool_push('c'); pool_push(0);
     } else {
-        pool[pool_len++] = '<'; pool[pool_len++] = 's'; pool[pool_len++] = 't';
-        pool[pool_len++] = 'd'; pool[pool_len++] = 'i'; pool[pool_len++] = 'n';
-        pool[pool_len++] = '>'; pool[pool_len++] = 0;
+        pool_push('<'); pool_push('s'); pool_push('t');
+        pool_push('d'); pool_push('i'); pool_push('n');
+        pool_push('>'); pool_push(0);
     }
 
 
@@ -5638,6 +5891,7 @@ int main(int argc, char **argv) {
         while (1) {
             int ch = __fgetc(fp);
             if (ch < 0) break;
+            if (src_len >= src_cap) { src_cap = src_cap * 2; src = grow_i32(src, src_len, src_cap); }
             src[src_len++] = ch;
         }
         __fclose(fp);
@@ -5645,6 +5899,7 @@ int main(int argc, char **argv) {
         while (1) {
             int ch = getchar();
             if (ch < 0) break;
+            if (src_len >= src_cap) { src_cap = src_cap * 2; src = grow_i32(src, src_len, src_cap); }
             src[src_len++] = ch;
         }
     }
@@ -5659,14 +5914,16 @@ int main(int argc, char **argv) {
         opt_no_asan = 1;
         opt_trap = 0;
         opt_indent = 1;
-        out_buf = malloc(1024 * 1024);
-        fn_out_s = malloc(512 * 4);
-        fn_out_e = malloc(512 * 4);
-        fn_live = malloc(512 * 4);
-        cg_from = malloc(8192 * 4);
-        cg_to = malloc(8192 * 4);
+        out_cap = 1048576;
+        out_buf = malloc(out_cap);
+        fn_out_s = malloc(fn_cap * 4);
+        fn_out_e = malloc(fn_cap * 4);
+        fn_live = malloc(fn_cap * 4);
+        cg_cap = 8192;
+        cg_from = malloc(cg_cap * 4);
+        cg_to = malloc(cg_cap * 4);
         int ci = 0;
-        while (ci < 512) { fn_out_s[ci] = -1; fn_out_e[ci] = -1; fn_live[ci] = 0; ci++; }
+        while (ci < fn_cap) { fn_out_s[ci] = -1; fn_out_e[ci] = -1; fn_live[ci] = 0; ci++; }
     } else {
         if (out_mode == 0) {
             emit_runtime();

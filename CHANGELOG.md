@@ -1,5 +1,11 @@
 # Changelog
 
+## v8.11 — 2026-12-07
+- Replaced all fixed-size compiler buffers and symbol tables with **dynamic doubling buffers** (`grow_i32` / `grow_u8`): `src` (file & stdin, no 250 KB limit), `#include` header buffer `hbuf` (no silent 131 KB truncation), `pool` (`pool_push`), `ebuf`, `str_buf`, `if_raw` / `if_exp_buf` (alias-safe across `pool` growth via `is_pool` flag), `out_buf` (`--compact`), per-function token buffer `ft_*` and `ft_sbuf`, `cond_save`, line map `lmap_*`, call graph `cg_*`, and symbol tables `loc_*`, `glb_*`, `fn_*` (including `fn_out_s`/`fn_out_e`/`fn_live`), `mac_*`, `esc_name`, `nn_loc_name`, `floc`, `cname`/`cok`, `ext_*`.
+- Added explicit compile-error checks on all remaining fixed nesting/arity limits (`pp_sp` 64, `args` 32, `pnames` 32, `imp_mod` 64, `inc_dirs` 64, `in_sp` 32) — zero silent truncations or unchecked heap writes.
+- Added `tests/test_dynamic_buffers.py` to `check.sh` with a **sanitizer guard**: compiles `otcc_py.c` with `gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all` and runs it on `otcc_py.c` itself plus >1 MB source, >256 KB header, and 600/2000 globals/functions/macros/locals (normal & `--compact`), cross-checked against `gcc` and `otcc_py.py`.
+- Bumped `__OTCC_PY_VERSION__` to `892` (`__OTCC_PY__ = 8`); re-recorded `sandbox/golden.json`.
+
 ## v8.10 — 2026-12-07
 - Replaced numeric `#define` (`mac_val`) with **Bellard/OTCC-style on-the-fly object-like text macros** (`mac_body` / `mac_blen` / `mac_busy`) expanded directly in `next_tok()` via a 32-deep input stack (`in_is_pool` / `in_pos` / `in_end` / `in_mac`). Supports arbitrary object-like token bodies (`#define MASK 0xFFFFFFFFu`, `#define TOP (0x80000000)`, `#define HB (1u << 31)`, `#define P putchar`, `#define MSG "hi"`, `#define S 2+3` with C precedence `S*2 == 8`), nested macros, C89 self-recursion guard (`#define A A+1`), call-site `src_line` preservation for `_LMAP`/diagnostics/`--pedantic`, and CLI `-DNAME[=body]`. Function-like macros (`#define F(x) ...`) remain a compile error.
 - Added `#elif` (`pp_taken` stack) and macro-expansion pre-pass (`pp_expand_buf`) for `#if`/`#elif`, plus 32-bit unsigned literal/comparison/shift/div support in the `#if` constant-expression evaluator (`#if MASK > 0`, `#if (1u << 31) > 0`), and octal literal (`0o...`) emission in `next_tok()`.
