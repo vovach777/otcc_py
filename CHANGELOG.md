@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.9 — 2026-12-07
+- Replaced `pp_read_atom()` / `pp_eval_if()` with a shared C89 constant-expression evaluator for `#define`, `#if`, and CLI `-DNAME=EXPR`: supports unary `- + ~ !`, binary `* / % + - << >> < <= > >= == != & ^ |`, short-circuit `&& || ?:`, C truncation-toward-zero `/` and `%` (with division-by-zero compile error), signed `char` literals (`'a'`, `'\n'`, `'\xHH'`), dec/hex/oct integer literals with `u`/`U`/`l`/`L` suffixes, `defined(X)`/`defined X` in `#if`, inline `/* ... */` / `//` comments, and backslash-newline continuations.
+- Strict `#define` validation (never silently producing `0` or truncating): accepts empty flag macros (`#define FOO` → `1`), single unary atoms (`-1`, `'a'`, `0x10u`, another defined macro), and expressions entirely wrapped in outer parentheses (`(5)`, `(-1)`, `(2+3)`, `(1<<WLOG)`). Unparenthesized operator expressions (`#define S 2+3`, `#define BAD (2)+3`), function-like macros (`#define F(x) ...`), undefined identifiers in `#define`, and unparseable bodies now fail with `file:line: error:` and exit code `1`.
+- Fixed `is_nonneg_atom()` in `scan_fn_nonneg` to require `mac_def[mi]` (so `#undef`'d macros and negative parenthesized macros like `#define NEGM (-1)` are never treated as non-negative; `s = NEGM; a[s]` is now caught by `[ASan]`).
+- Guarded `INT_MIN` (`-2147483648`) in `e_int()` and updated CLI `-DNAME=EXPR` to use the shared `#define` body evaluator (`-DK=(5)`, `-DNEGM=(-1)` work; invalid/unparenthesized `-D` exits `1`).
+- Bumped `__OTCC_PY_VERSION__` to `890` (`__OTCC_PY__ = 8`). Added `tests/test_macros.py` to `check.sh` and re-recorded `sandbox/golden.json`.
+
 ## v8.8 — 2026-12-07
 - Replaced per-access `_rd(p, i)` / `_wr(p, i, v)` function calls with zero-call inline guards (`p[i if i >= 0 else _neg(p, i)]` for plain variables and `p[_i0 if (_i0 := expr) >= 0 else _neg(p, _i0)]` for compound expressions), where `_neg(p, i)` allows valid interior `_Ptr` negative offsets (`p = buf + 4; p[-1]`) and raises `IndexError('[ASan] negative out-of-bounds memory access')` on bare `memoryview`.
 - Added sound compile-time monotonic non-negative local variable analysis (`scan_fn_nonneg`): non-escaped local `int` variables initialized to `>= 0` and only assigned non-negative constants/macros or incremented (`++`, `+= const`, `v = v + const`) are proven `>= 0` across the function body, eliminating millions of redundant guards in hot loops (including `s` in `dec_value`, `x`/`y`/`x0` in `compress`/`decompress`, `i`/`s` in `encode_plane`).

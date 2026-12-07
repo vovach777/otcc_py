@@ -110,6 +110,10 @@ int *mac_def;
 int n_mac;
 int *pp_active;
 int pp_sp;
+int pp_allow_undef;
+int pp_err;
+int pp_report_err;
+int pp_eval_live;
 
 /* --- Modular Compilation State --- */
 int out_mode;      /* 0=standalone, 1=--mod (library), 2=--use-rt (main) */
@@ -229,6 +233,11 @@ void epool(int off) {
 void e_int(int v) {
     if (v < 0) {
         ech('-');
+        if (v == -2147483647 - 1) {
+            ech('2'); ech('1'); ech('4'); ech('7'); ech('4');
+            ech('8'); ech('3'); ech('6'); ech('4'); ech('8');
+            return;
+        }
         v = -v;
     }
     if (v >= 10) e_int(v / 10);
@@ -654,18 +663,128 @@ int pp_read_ident() {
     return start;
 }
 
-int pp_read_atom() {
-    pp_skip_hspace();
-    if (src_pos >= src_len || src[src_pos] == 10 || src[src_pos] == 13) return 0;
-    int neg = 0;
-    if (src[src_pos] == '-') { neg = 1; src_pos++; pp_skip_hspace(); }
-    if (src_pos < src_len && is_digit(src[src_pos])) {
-        int v = 0;
-        if (src[src_pos] == '0' && src_pos + 1 < src_len && (src[src_pos + 1] == 'x' || src[src_pos + 1] == 'X')) {
+void pp_fail(char *msg) {
+    if (pp_err) return;
+    pp_err = 1;
+    if (pp_report_err) {
+        err_loc();
+        fprintf(stderr, "%s\n", msg);
+        err_count++;
+    }
+}
+
+void pp_skip_hws() {
+    while (src_pos < src_len) {
+        int c = src[src_pos];
+        if (c == ' ' || c == 9) {
+            src_pos++;
+            continue;
+        }
+        if (c == '\\' && src_pos + 1 < src_len && src[src_pos + 1] == 10) {
             src_pos += 2;
+            src_line++;
+            continue;
+        }
+        if (c == '\\' && src_pos + 2 < src_len && src[src_pos + 1] == 13 && src[src_pos + 2] == 10) {
+            src_pos += 3;
+            src_line++;
+            continue;
+        }
+        if (c == '/' && src_pos + 1 < src_len && src[src_pos + 1] == '*') {
+            src_pos += 2;
+            while (src_pos + 1 < src_len && !(src[src_pos] == '*' && src[src_pos + 1] == '/')) {
+                if (src[src_pos] == 10) src_line++;
+                src_pos++;
+            }
+            if (src_pos + 1 < src_len) {
+                src_pos += 2;
+            } else {
+                src_pos = src_len;
+                pp_fail("unterminated comment in preprocessor directive");
+                return;
+            }
+            continue;
+        }
+        break;
+    }
+}
+
+int pp_at_eol() {
+    if (src_pos >= src_len) return 1;
+    int c = src[src_pos];
+    if (c == 10 || c == 13) return 1;
+    if (c == '/' && src_pos + 1 < src_len && src[src_pos + 1] == '/') return 1;
+    return 0;
+}
+
+int pp_e_tern();
+
+int pp_e_prim() {
+    pp_skip_hws();
+    if (pp_err) return 0;
+    if (pp_at_eol()) {
+        pp_fail("unexpected end of preprocessor expression");
+        return 0;
+    }
+    int c = src[src_pos];
+    if (c == '(') {
+        src_pos++;
+        int v = pp_e_tern();
+        if (pp_err) return 0;
+        pp_skip_hws();
+        if (pp_at_eol() || src[src_pos] != ')') {
+            pp_fail("expected ')' in preprocessor expression");
+            return 0;
+        }
+        src_pos++;
+        return v;
+    }
+    if (c == '\'') {
+        src_pos++;
+        if (pp_at_eol()) {
+            pp_fail("unterminated character literal in preprocessor expression");
+            return 0;
+        }
+        int v = 0;
+        if (src[src_pos] == '\\') {
+            src_pos++;
+            if (pp_at_eol()) {
+                pp_fail("unterminated escape in character literal");
+                return 0;
+            }
+            v = parse_esc();
+        } else {
+            v = src[src_pos];
+            src_pos++;
+        }
+        if (src_pos >= src_len || src[src_pos] != '\'') {
+            pp_fail("invalid character literal in preprocessor expression");
+            return 0;
+        }
+        src_pos++;
+        if (v >= 128 && v < 256) v = v - 256;
+        return v;
+    }
+    if (is_digit(c)) {
+        int v = 0;
+        if (c == '0' && src_pos + 1 < src_len && (src[src_pos + 1] == 'x' || src[src_pos + 1] == 'X')) {
+            src_pos += 2;
+            if (src_pos >= src_len || !is_hex(src[src_pos])) {
+                pp_fail("invalid hex literal in preprocessor expression");
+                return 0;
+            }
             while (src_pos < src_len && is_hex(src[src_pos])) {
                 v = v * 16 + hex_val(src[src_pos]);
                 src_pos++;
+            }
+        } else if (c == '0') {
+            while (src_pos < src_len && src[src_pos] >= '0' && src[src_pos] <= '7') {
+                v = v * 8 + (src[src_pos] - '0');
+                src_pos++;
+            }
+            if (src_pos < src_len && (src[src_pos] == '8' || src[src_pos] == '9')) {
+                pp_fail("invalid octal literal in preprocessor expression");
+                return 0;
             }
         } else {
             while (src_pos < src_len && is_digit(src[src_pos])) {
@@ -673,32 +792,376 @@ int pp_read_atom() {
                 src_pos++;
             }
         }
-        return neg ? -v : v;
+        int u_cnt = 0;
+        int l_cnt = 0;
+        while (src_pos < src_len && (src[src_pos] == 'u' || src[src_pos] == 'U' || src[src_pos] == 'l' || src[src_pos] == 'L')) {
+            if (src[src_pos] == 'u' || src[src_pos] == 'U') u_cnt++;
+            else l_cnt++;
+            src_pos++;
+        }
+        if (u_cnt > 1 || l_cnt >= 2) {
+            pp_fail("unsupported integer literal suffix in preprocessor expression");
+            return 0;
+        }
+        if (src_pos < src_len && (is_alpha(src[src_pos]) || is_digit(src[src_pos]) || src[src_pos] == '.')) {
+            pp_fail("invalid number literal in preprocessor expression");
+            return 0;
+        }
+        return v;
     }
-    if (src_pos < src_len && is_alpha(src[src_pos])) {
+    if (is_alpha(c)) {
+        int spl = pool_len;
         int id = pp_read_ident();
+        if (pp_allow_undef && pool_eq_lit(id, 'd', 'e', 'f', 'i', 'n', 'e', 'd', 0)) {
+            pool_len = spl;
+            pp_skip_hws();
+            int has_p = 0;
+            if (!pp_at_eol() && src[src_pos] == '(') {
+                has_p = 1;
+                src_pos++;
+                pp_skip_hws();
+            }
+            if (pp_at_eol() || !is_alpha(src[src_pos])) {
+                pp_fail("expected macro name after 'defined'");
+                return 0;
+            }
+            int mid = pp_read_ident();
+            int res = is_mac_def(mid);
+            pool_len = spl;
+            if (has_p) {
+                pp_skip_hws();
+                if (pp_at_eol() || src[src_pos] != ')') {
+                    pp_fail("expected ')' after defined(NAME)");
+                    return 0;
+                }
+                src_pos++;
+            }
+            return res;
+        }
         int idx = find_mac(id);
-        int v = 0;
-        if (idx >= 0 && mac_def[idx]) v = mac_val[idx];
-        return neg ? -v : v;
+        if (idx >= 0 && mac_def[idx]) {
+            int val = mac_val[idx];
+            pool_len = spl;
+            return val;
+        }
+        if (pp_allow_undef) {
+            pool_len = spl;
+            return 0;
+        }
+        if (!pp_err) {
+            pp_err = 1;
+            if (pp_report_err) {
+                err_loc();
+                fprintf(stderr, "undefined macro '");
+                err_str(id);
+                fprintf(stderr, "' in #define expression\n");
+                err_count++;
+            }
+        }
+        pool_len = spl;
+        return 0;
     }
+    pp_fail("unexpected token in preprocessor expression");
     return 0;
 }
 
+int pp_e_un() {
+    pp_skip_hws();
+    if (pp_err) return 0;
+    if (pp_at_eol()) {
+        pp_fail("unexpected end of preprocessor expression");
+        return 0;
+    }
+    int c = src[src_pos];
+    if (c == '-') { src_pos++; return -pp_e_un(); }
+    if (c == '+') { src_pos++; return pp_e_un(); }
+    if (c == '~') { src_pos++; return ~pp_e_un(); }
+    if (c == '!') { src_pos++; return pp_e_un() ? 0 : 1; }
+    return pp_e_prim();
+}
+
+int pp_e_mul() {
+    int v = pp_e_un();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        if (c == '*' || c == '/' || c == '%') {
+            src_pos++;
+            int r = pp_e_un();
+            if (pp_err) return 0;
+            if (c == '*') {
+                v = v * r;
+            } else {
+                if (r == 0) {
+                    if (pp_eval_live) {
+                        pp_fail("division by zero in preprocessor expression");
+                        return 0;
+                    }
+                    v = 0;
+                } else if (v == -2147483647 - 1 && r == -1) {
+                    v = (c == '/') ? v : 0;
+                } else {
+                    v = (c == '/') ? (v / r) : (v % r);
+                }
+            }
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_add() {
+    int v = pp_e_mul();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        if (c == '+' || c == '-') {
+            src_pos++;
+            int r = pp_e_mul();
+            if (pp_err) return 0;
+            v = (c == '+') ? (v + r) : (v - r);
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_shift() {
+    int v = pp_e_add();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '<' && c2 == '<') {
+            src_pos += 2;
+            int r = pp_e_add();
+            if (pp_err) return 0;
+            v = v << r;
+        } else if (c == '>' && c2 == '>') {
+            src_pos += 2;
+            int r = pp_e_add();
+            if (pp_err) return 0;
+            v = v >> r;
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_rel() {
+    int v = pp_e_shift();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '<' && c2 == '=') {
+            src_pos += 2;
+            v = (v <= pp_e_shift()) ? 1 : 0;
+        } else if (c == '>' && c2 == '=') {
+            src_pos += 2;
+            v = (v >= pp_e_shift()) ? 1 : 0;
+        } else if (c == '<' && c2 != '<') {
+            src_pos++;
+            v = (v < pp_e_shift()) ? 1 : 0;
+        } else if (c == '>' && c2 != '>') {
+            src_pos++;
+            v = (v > pp_e_shift()) ? 1 : 0;
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_eq() {
+    int v = pp_e_rel();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '=' && c2 == '=') {
+            src_pos += 2;
+            v = (v == pp_e_rel()) ? 1 : 0;
+        } else if (c == '!' && c2 == '=') {
+            src_pos += 2;
+            v = (v != pp_e_rel()) ? 1 : 0;
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_band() {
+    int v = pp_e_eq();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '&' && c2 != '&') {
+            src_pos++;
+            v = v & pp_e_eq();
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_bxor() {
+    int v = pp_e_band();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        if (src[src_pos] == '^') {
+            src_pos++;
+            v = v ^ pp_e_band();
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_bor() {
+    int v = pp_e_bxor();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '|' && c2 != '|') {
+            src_pos++;
+            v = v | pp_e_bxor();
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_land() {
+    int v = pp_e_bor();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '&' && c2 == '&') {
+            src_pos += 2;
+            int saved = pp_eval_live;
+            if (!v) pp_eval_live = 0;
+            int r = pp_e_bor();
+            pp_eval_live = saved;
+            v = (v && r) ? 1 : 0;
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_lor() {
+    int v = pp_e_land();
+    while (!pp_err) {
+        pp_skip_hws();
+        if (pp_at_eol()) break;
+        int c = src[src_pos];
+        int c2 = (src_pos + 1 < src_len) ? src[src_pos + 1] : 0;
+        if (c == '|' && c2 == '|') {
+            src_pos += 2;
+            int saved = pp_eval_live;
+            if (v) pp_eval_live = 0;
+            int r = pp_e_land();
+            pp_eval_live = saved;
+            v = (v || r) ? 1 : 0;
+        } else {
+            break;
+        }
+    }
+    return v;
+}
+
+int pp_e_tern() {
+    int v = pp_e_lor();
+    if (pp_err) return 0;
+    pp_skip_hws();
+    if (!pp_at_eol() && src[src_pos] == '?') {
+        src_pos++;
+        int saved = pp_eval_live;
+        if (!v) pp_eval_live = 0;
+        int t = pp_e_tern();
+        pp_eval_live = saved;
+        if (pp_err) return 0;
+        pp_skip_hws();
+        if (pp_at_eol() || src[src_pos] != ':') {
+            pp_fail("expected ':' in ternary preprocessor expression");
+            return 0;
+        }
+        src_pos++;
+        if (v) pp_eval_live = 0;
+        int f = pp_e_tern();
+        pp_eval_live = saved;
+        return v ? t : f;
+    }
+    return v;
+}
+
 int pp_eval_if() {
-    int lhs = pp_read_atom();
-    pp_skip_hspace();
-    if (src_pos >= src_len || src[src_pos] == 10 || src[src_pos] == 13) return lhs != 0;
-    int c1 = src[src_pos];
-    int c2 = 0;
-    if (src_pos + 1 < src_len) c2 = src[src_pos + 1];
-    if (c1 == '>' && c2 == '=') { src_pos += 2; return lhs >= pp_read_atom(); }
-    if (c1 == '<' && c2 == '=') { src_pos += 2; return lhs <= pp_read_atom(); }
-    if (c1 == '=' && c2 == '=') { src_pos += 2; return lhs == pp_read_atom(); }
-    if (c1 == '!' && c2 == '=') { src_pos += 2; return lhs != pp_read_atom(); }
-    if (c1 == '>') { src_pos++; return lhs > pp_read_atom(); }
-    if (c1 == '<') { src_pos++; return lhs < pp_read_atom(); }
-    return lhs != 0;
+    pp_allow_undef = 1;
+    pp_err = 0;
+    pp_report_err = 1;
+    pp_eval_live = 1;
+    int v = pp_e_tern();
+    if (!pp_err) {
+        pp_skip_hws();
+        if (!pp_at_eol()) {
+            pp_fail("unexpected trailing tokens in #if expression");
+        }
+    }
+    return v != 0;
+}
+
+int pp_eval_def_body(int id, int report) {
+    pp_allow_undef = 0;
+    pp_err = 0;
+    pp_report_err = report;
+    pp_eval_live = 1;
+    pp_skip_hws();
+    if (pp_at_eol()) {
+        pp_fail("empty preprocessor expression");
+        return 0;
+    }
+    int val = 0;
+    if (src[src_pos] == '(') {
+        val = pp_e_prim();
+    } else {
+        val = pp_e_un();
+    }
+    if (!pp_err) {
+        pp_skip_hws();
+        if (!pp_at_eol()) {
+            pp_err = 1;
+            if (report) {
+                err_loc();
+                fprintf(stderr, "unparenthesized expression in #define '");
+                err_str(id);
+                fprintf(stderr, "' (wrap in (...) or unsupported macro body)\n");
+                err_count++;
+            }
+            return 0;
+        }
+    }
+    return val;
 }
 
 void handle_pp() {
@@ -717,7 +1180,8 @@ void handle_pp() {
         pp_active[pp_sp] = (cur_act && !is_mac_def(id)) ? 1 : 0;
         pp_sp++;
     } else if (pool_eq_lit(dir, 'i', 'f', 0, 0, 0, 0, 0, 0)) {
-        int cond = pp_eval_if();
+        int cond = 0;
+        if (cur_act) cond = pp_eval_if();
         pp_active[pp_sp] = (cur_act && cond) ? 1 : 0;
         pp_sp++;
     } else if (pool_eq_lit(dir, 'e', 'l', 's', 'e', 0, 0, 0, 0)) {
@@ -730,13 +1194,32 @@ void handle_pp() {
     } else if (pool_eq_lit(dir, 'd', 'e', 'f', 'i', 'n', 'e', 0, 0)) {
         if (cur_act) {
             pp_skip_hspace();
-            int id = pp_read_ident();
-            pp_skip_hspace();
-            int val = 1;
-            if (src_pos < src_len && src[src_pos] != 10 && src[src_pos] != 13 && src[src_pos] != '/') {
-                val = pp_read_atom();
+            if (pp_at_eol() || !is_alpha(src[src_pos])) {
+                err_loc();
+                fprintf(stderr, "expected macro name after '#define'\n");
+                err_count++;
+            } else {
+                int id = pp_read_ident();
+                if (src_pos < src_len && src[src_pos] == '(') {
+                    err_loc();
+                    fprintf(stderr, "function-like macro '");
+                    err_str(id);
+                    fprintf(stderr, "' is not supported\n");
+                    err_count++;
+                } else {
+                    pp_err = 0;
+                    pp_report_err = 1;
+                    pp_skip_hws();
+                    if (!pp_err) {
+                        if (pp_at_eol()) {
+                            def_mac(id, 1);
+                        } else {
+                            int val = pp_eval_def_body(id, 1);
+                            if (!pp_err) def_mac(id, val);
+                        }
+                    }
+                }
             }
-            def_mac(id, val);
         }
     } else if (pool_eq_lit(dir, 'u', 'n', 'd', 'e', 'f', 0, 0, 0)) {
         if (cur_act) {
@@ -1374,7 +1857,7 @@ int is_nonneg_atom(int q, int p_end) {
         while (q < p_end && (is_alpha(src[q]) || is_digit(src[q]))) pool[pool_len++] = src[q++];
         pool[pool_len++] = 0;
         int mi = find_mac(spl);
-        int ok = (mi >= 0 && mac_val[mi] >= 0) ? 1 : 0;
+        int ok = (mi >= 0 && mac_def[mi] && mac_val[mi] >= 0) ? 1 : 0;
         pool_len = spl;
         if (!ok) return 0;
         while (q < p_end && (src[q] == ' ' || src[q] == 9 || src[q] == 10 || src[q] == 13)) q++;
@@ -4884,7 +5367,7 @@ int main(int argc, char **argv) {
     eu_read = malloc(128 * 4);
     eu_reset();
 
-    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 820, EOF = -1 */
+    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 890, EOF = -1 */
     int m1 = pool_len;
     pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 'O'; pool[pool_len++] = 'T';
     pool[pool_len++] = 'C'; pool[pool_len++] = 'C'; pool[pool_len++] = '_'; pool[pool_len++] = 'P';
@@ -4897,7 +5380,7 @@ int main(int argc, char **argv) {
     pool[pool_len++] = 'Y'; pool[pool_len++] = '_'; pool[pool_len++] = 'V'; pool[pool_len++] = 'E';
     pool[pool_len++] = 'R'; pool[pool_len++] = 'S'; pool[pool_len++] = 'I'; pool[pool_len++] = 'O';
     pool[pool_len++] = 'N'; pool[pool_len++] = '_'; pool[pool_len++] = '_'; pool[pool_len++] = 0;
-    def_mac(m2, 880);
+    def_mac(m2, 890);
 
     int m3 = pool_len;
     pool[pool_len++] = 'E'; pool[pool_len++] = 'O'; pool[pool_len++] = 'F'; pool[pool_len++] = 0;
@@ -4978,19 +5461,36 @@ int main(int argc, char **argv) {
                     undef_mac(ns);
                 } else {
                     int ns = pool_len;
-                    while (argv[arg_i][off] != 0 && argv[arg_i][off] != '=') pool[pool_len++] = argv[arg_i][off++];
+                    int nlen = 0;
+                    int bad_name = 0;
+                    while (argv[arg_i][off] != 0 && argv[arg_i][off] != '=') {
+                        int ch = argv[arg_i][off] & 255;
+                        if (nlen == 0 && !is_alpha(ch)) bad_name = 1;
+                        if (nlen > 0 && !is_alpha(ch) && !is_digit(ch)) bad_name = 1;
+                        pool[pool_len++] = ch;
+                        nlen++;
+                        off++;
+                    }
                     pool[pool_len++] = 0;
+                    if (nlen == 0 || bad_name) {
+                        fprintf(stderr, "error: invalid -D macro name '%s'\n", argv[arg_i]);
+                        return 1;
+                    }
                     int val = 1;
                     if (argv[arg_i][off] == '=') {
                         off++;
-                        int neg = 0;
-                        if (argv[arg_i][off] == '-') { neg = 1; off++; }
-                        val = 0;
-                        while (argv[arg_i][off] >= '0' && argv[arg_i][off] <= '9') {
-                            val = val * 10 + (argv[arg_i][off] - '0');
+                        src_len = 0;
+                        while (argv[arg_i][off] != 0) {
+                            src[src_len++] = argv[arg_i][off] & 255;
                             off++;
                         }
-                        if (neg) val = -val;
+                        src_pos = 0;
+                        src_line = 1;
+                        val = pp_eval_def_body(ns, 0);
+                        if (pp_err) {
+                            fprintf(stderr, "error: invalid -D expression '%s'\n", argv[arg_i]);
+                            return 1;
+                        }
                     }
                     def_mac(ns, val);
                 }

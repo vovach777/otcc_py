@@ -161,5 +161,6 @@ python3 tests/test_expr_fuzz.py
 python3 tests/test_v85_codegen.py
 python3 tests/test_asan_neg_idx.py
 python3 tests/test_compact_pack.py
+python3 tests/test_macros.py
 
 echo "ALL OK"
