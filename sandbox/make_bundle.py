@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build a single-file sandbox check: otcc_check_<commit>.py
 
-The output embeds (zip, base64) everything check_sandbox.py needs: the
+The output embeds (tar.xz, base85: ~1.2 MB; zip+base64 was 1.68 MB and the
+sandbox refused it as too large) everything check_sandbox.py needs: the
 compiler, its C source, tests/, examples/, the checker and golden.json.
 Run it in the sandbox as a normal Python file; it unpacks into
 ./otcc_check/ (working directory) and runs all sections.
@@ -11,10 +12,11 @@ Run it in the sandbox as a normal Python file; it unpacks into
 """
 import base64
 import io
+import lzma
 import os
 import subprocess
 import sys
-import zipfile
+import tarfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = ["otcc_py.c", "otcc_py.py", "sandbox/check_sandbox.py", "sandbox/golden.json"]
@@ -39,10 +41,14 @@ RESET = False
 
 import sys
 sys.dont_write_bytecode = True
-import base64, io, os, shutil, zipfile
+import base64, io, os, shutil, tarfile
+try:
+    import lzma
+except ImportError:
+    sys.exit("this Python has no lzma module: ask for a zip build of the bundle")
 
 COMMIT = "{commit}"
-_ZIP = (
+_DATA = (
 {chunks}
 )
 
@@ -53,8 +59,12 @@ def unpack(dest="otcc_check"):
         return os.path.abspath(dest)          # already unpacked by an earlier call
     if os.path.isdir(dest):
         shutil.rmtree(dest)
-    with zipfile.ZipFile(io.BytesIO(base64.b64decode("".join(_ZIP)))) as z:
-        z.extractall(dest)
+    data = lzma.decompress(base64.b85decode("".join(_DATA)))
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        try:
+            t.extractall(dest, filter="data")
+        except TypeError:                     # Python < 3.12
+            t.extractall(dest)
     with open(mark, "w") as f:
         f.write(COMMIT)
     return os.path.abspath(dest)
@@ -80,11 +90,17 @@ def main():
     tracked = subprocess.run(["git", "ls-files"] + DIRS, cwd=ROOT, capture_output=True,
                              text=True, check=True).stdout.split()
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.USTAR_FORMAT) as t:
         for rel in FILES + tracked:
-            z.write(os.path.join(ROOT, rel), rel)
-    b64 = base64.b64encode(buf.getvalue()).decode()
-    chunks = "\n".join(f'    "{b64[i:i + 100]}"' for i in range(0, len(b64), 100))
+            ti = t.gettarinfo(os.path.join(ROOT, rel), rel)
+            ti.uid = ti.gid = 0
+            ti.uname = ti.gname = ""
+            ti.mtime = 0
+            ti.mode = 0o644
+            with open(os.path.join(ROOT, rel), "rb") as f:
+                t.addfile(ti, f)
+    b64 = base64.b85encode(lzma.compress(buf.getvalue(), preset=9 | lzma.PRESET_EXTREME)).decode()
+    chunks = "\n".join(f'    "{b64[i:i + 4000]}"' for i in range(0, len(b64), 4000))
     path = os.path.join(out_dir, f"otcc_check_{commit}.py")
     with open(path, "w") as f:
         f.write(STUB.format(commit=commit, chunks=chunks))

@@ -16,7 +16,8 @@ On a machine with gcc:
     python3 sandbox/check_sandbox.py --record    # writes sandbox/golden.json
     python3 sandbox/make_bundle.py               # -> otcc_check_<commit>.py
 
-`otcc_check_<commit>.py` is one self-contained file. Run it in the sandbox
+`otcc_check_<commit>.py` is one self-contained file (~1.2 MB: tar.xz in
+base85; the 1.68 MB zip+base64 build was refused by the sandbox upload). Run it in the sandbox
 again and again until the last line is `ALL OK` (or `FAILED: ...`): each
 call works ~`BUDGET_S` seconds (30), saves progress in
 `otcc_check/_sbx_state.json`, prints `PAUSED` and the next call continues.
