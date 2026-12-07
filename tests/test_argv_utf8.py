@@ -26,9 +26,11 @@ with tempfile.TemporaryDirectory() as td:
     f_bad = os.path.join(os.fsencode(td), b"bad\xff.bin")
     open(f_bad, "wb").write(bytes([0, 1, 127, 128, 255]))
 
-    for fpath in [f_cyr, os.fsdecode(f_bad)]:
-        g_f = subprocess.run([bin_argv, fpath], capture_output=True, check=True).stdout
-        p_f = subprocess.run([sys.executable, py_argv, fpath], capture_output=True, check=True)
+    # relative names (cwd=td): the output does not depend on where the temp dir is,
+    # so a recorded gcc result is valid on another machine (sandbox/check_sandbox.py)
+    for fpath in ["Мой файл.txt", os.fsdecode(b"bad\xff.bin")]:
+        g_f = subprocess.run([bin_argv, fpath], cwd=td, capture_output=True, check=True).stdout
+        p_f = subprocess.run([sys.executable, py_argv, fpath], cwd=td, capture_output=True, check=True)
         assert p_f.stdout == g_f and p_f.stderr == b"", f"file {fpath!r}:\ngcc={g_f!r}\npy ={p_f.stdout!r}"
         assert b"open=OK" in p_f.stdout, p_f.stdout
     print("   argv_utf8 (Cyrillic + naïve + raw 0xff argv & files) == gcc ok")
