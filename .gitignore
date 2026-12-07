@@ -7,3 +7,5 @@ _asan_tmp.py
 _sbx/
 _sbx_tmp/
 otcc_check_*.py
+_sbx_imgs.zip
+_sbx_state.json

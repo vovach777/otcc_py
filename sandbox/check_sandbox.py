@@ -12,8 +12,14 @@ Same checks as check.sh, but
 
 Usage (from the repository root, or via the bundle):
     import check_sandbox; check_sandbox.main()          # all sections
-    check_sandbox.main(["4", "6"])                     # some sections
-Sections 1..12 follow check.sh (10 = gcc UBSan, replayed as recorded).
+    check_sandbox.main(["4", "9:7-9"])                 # some sections / images of 9
+    check_sandbox.main(budget=40)                       # resumable: stop after ~40 s,
+                                                        # the next call continues
+Sections 1..12 follow check.sh (10 = gcc UBSan, replayed as recorded);
+section 9 is split per image and codec (9:1.1 .. 9:9.3).
+Sandbox limits it is built for: <=100 files in the working directory (test
+images live in memory / one zip, no __pycache__, scratch removed after each
+unit) and a wall-clock limit per call (budget + state file).
 """
 import base64
 import hashlib
@@ -26,6 +32,8 @@ import time
 import traceback
 import types
 import zlib
+
+sys.dont_write_bytecode = True     # no __pycache__ files (sandbox file limit)
 
 try:                       # only used by --record (machine with gcc)
     import subprocess as _real_subprocess
@@ -318,10 +326,15 @@ class _Names:
 # --------------------------------------------------------------- checks
 
 T = os.path.join(ROOT, "_sbx")           # scratch (inside the working directory)
-IMG = os.path.join(T, "img")
+IMG = os.path.join(ROOT, "_sbx_img")    # virtual: images are kept in memory
+IMG_ZIP = os.path.join(ROOT, "_sbx_imgs.zip")
+STATE = os.path.join(ROOT, "_sbx_state.json")
+IMGS = {}                                  # path under IMG -> bytes
 
 
 def rd(p):
+    if p in IMGS:
+        return IMGS[p]
     with open(p, "rb") as f:
         return f.read()
 
@@ -374,7 +387,7 @@ REAL4 = ["photo128.ppm", "screen128.ppm", "photo256.ppm", "clic_caroline_1000x33
 
 
 def all_imgs():
-    return sorted(os.path.join(IMG, n) for n in os.listdir(IMG) if n.endswith(".ppm"))
+    return sorted(IMGS)
 
 
 def nine():
@@ -509,24 +522,39 @@ def s8():
     return f"{n} images identical to gcc, 0 leaks"
 
 
-def s9():
+CODECS9 = ["palic89_typed", "palic89_codec", "pyr53"]
+
+
+def s9(only=None, codecs=(1, 2, 3)):
     """--trap on three codecs (5 synthetic + 4 real crops incl. CLIC 1000x333)"""
     O = os.path.join(ROOT, "otcc_py.py")
     t1, t2 = os.path.join(T, "p89t_trap.py"), os.path.join(T, "p89c_trap.py")
-    wr(t1, py(O, "--trap", "--src", "palic89_typed.c", stdin=rd(f"{ROOT}/examples/palic89/palic89_typed.c")))
-    wr(t2, py(O, "--trap", "--src", "palic89_codec.c", stdin=rd(f"{ROOT}/examples/palic89/palic89_codec.c")))
     PT = os.path.join(T, "pyr53_trap")
-    t3 = _pyr53_build(PT, True)
+    t3 = os.path.join(PT, "pyr53_scalar.py")
+    if 1 in codecs:
+        wr(t1, py(O, "--trap", "--src", "palic89_typed.c", stdin=rd(f"{ROOT}/examples/palic89/palic89_typed.c")))
+    if 2 in codecs:
+        wr(t2, py(O, "--trap", "--src", "palic89_codec.c", stdin=rd(f"{ROOT}/examples/palic89/palic89_codec.c")))
+    if 3 in codecs:
+        _pyr53_build(PT, True)
     n = 0
-    for f in nine():
+    for k, f in enumerate(nine(), 1):
+        if only and k not in only:
+            continue
         img = rd(f)
         b = os.path.basename(f)
-        same(img, py(t1, stdin=py(t1, stdin=img, env=nolsan()), env=nolsan()), f"trap palic89_typed {b}")
-        same(img, py(t2, "d", stdin=py(t2, "c", stdin=img)), f"trap palic89_codec {b}")
-        same(img, py(t3, stdin=py(t3, stdin=img, cwd=PT), cwd=PT), f"trap pyr53 {b}")
+        if 1 in codecs:
+            same(img, py(t1, stdin=py(t1, stdin=img, env=nolsan()), env=nolsan()), f"trap palic89_typed {b}")
+        if 2 in codecs:
+            same(img, py(t2, "d", stdin=py(t2, "c", stdin=img)), f"trap palic89_codec {b}")
+        if 3 in codecs:
+            same(img, py(t3, stdin=py(t3, stdin=img, cwd=PT), cwd=PT), f"trap pyr53 {b}")
         n += 1
-        print(f"   .. {b} ok", flush=True)
-    return f"palic89_typed, palic89_codec, modular pyr53 ({n} images each): 0 traps, 0 leaks"
+        if not only:
+            print(f"   .. {b} ok", flush=True)
+    names = ", ".join(CODECS9[c - 1] for c in codecs)
+    what = ", ".join(os.path.basename(f) for k, f in enumerate(nine(), 1) if only and k in only)
+    return f"{names} ({what or f'{n} images each'}): 0 traps, 0 leaks"
 
 
 def s10():
@@ -570,51 +598,143 @@ SECTIONS = [("1", s1), ("2", s2), ("3", s3), ("4", s4), ("5", s5), ("6", s6), ("
             ("8", s8), ("9", s9), ("10", s10), ("11", s11), ("12", s12)]
 
 
-def _prepare():
+def _load_imgs():
+    """test images (make_tests.py) in memory; one zip on disk between calls"""
+    import shutil
+    import zipfile
+    if not os.path.exists(IMG_ZIP):
+        tmp = os.path.join(T, "img_gen")
+        py(os.path.join(ROOT, "examples", "palic89", "make_tests.py"), tmp, quiet_err=True)
+        with zipfile.ZipFile(IMG_ZIP, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in sorted(os.listdir(tmp)):
+                if n.endswith(".ppm"):
+                    z.write(os.path.join(tmp, n), n)
+        shutil.rmtree(tmp)
+    IMGS.clear()
+    with zipfile.ZipFile(IMG_ZIP) as z:
+        for n in z.namelist():
+            IMGS[os.path.join(IMG, n)] = z.read(n)
+
+
+def _clean():
+    """remove scratch files after each unit (sandbox file limit)"""
+    import shutil
+    for d in (T, os.path.join(ROOT, "_sbx_tmp")):
+        shutil.rmtree(d, ignore_errors=True)
     os.makedirs(T, exist_ok=True)
-    tmp = os.path.join(ROOT, "_sbx_tmp")
-    os.makedirs(tmp, exist_ok=True)
-    tempfile.tempdir = tmp
+    os.makedirs(os.path.join(ROOT, "_sbx_tmp"), exist_ok=True)
+
+
+def _prepare():
+    _clean()
+    tempfile.tempdir = os.path.join(ROOT, "_sbx_tmp")
     tempfile._name_sequence = _Names()
-    if not os.path.isdir(IMG) or not os.listdir(IMG):
-        py(os.path.join(ROOT, "examples", "palic89", "make_tests.py"), IMG, quiet_err=True)
+    _load_imgs()
 
 
-def main(which=None, record=False):
+def _units(which):
+    """'4' -> section 4; '9' -> all of 9; '9:3' / '9:7-9' -> those images of 9.
+    A unit of 9 is one image x one codec: 9:<image>.<codec 1..3>"""
+    all_u = []
+    for num, _ in SECTIONS:
+        all_u += [f"9:{k}.{c}" for k in range(1, 10) for c in (1, 2, 3)] if num == "9" else [num]
+    if not which:
+        return all_u
+    out = []
+    for w in which:
+        w = str(w)
+        if w == "9":
+            out += [u for u in all_u if u.startswith("9:")]
+        elif w.startswith("9:"):
+            spec = w[2:]
+            lo, hi = (spec.split("-") + [spec])[:2] if "-" in spec else (spec, spec)
+            out += [f"9:{k}.{c}" for k in range(int(lo), int(hi) + 1) for c in (1, 2, 3)]
+        else:
+            out.append(w)
+    return [u for u in all_u if u in out]
+
+
+def _run_unit(u):
+    fns = dict(SECTIONS)
+    if u.startswith("9:"):
+        k, c = u[2:].split(".")
+        return s9([int(k)], (int(c),))
+    return fns[u]()
+
+
+def _title(u):
+    fns = dict(SECTIONS)
+    if u.startswith("9:"):
+        k, c = u[2:].split(".")
+        return f"--trap {CODECS9[int(c) - 1]}, image {k}/9"
+    return fns[u].__doc__
+
+
+def main(which=None, record=False, budget=None, reset=False):
+    """budget (seconds): stop starting new units after that, save progress in
+    _sbx_state.json; the next call with the same arguments continues."""
     global MODE
     MODE = "record" if record else "replay"
+    _golden.clear()
     if not record:
         with open(GOLDEN_PATH, "r") as f:
             _golden.update(json.load(f))
+    units = _units(which)
+    state = {"units": units, "done": {}}
+    if budget and not reset and os.path.exists(STATE):
+        with open(STATE) as f:
+            old = json.load(f)
+        if old.get("units") == units:
+            state = old
+    if reset and os.path.exists(STATE):
+        os.remove(STATE)
     _prepare()
-    want = set(which) if which else None
-    results, t_all = [], time.time()
-    for num, fn in SECTIONS:
-        if want and num not in want:
-            continue
-        print(f"== {num}. {fn.__doc__}", flush=True)
-        tempfile._name_sequence = _Names()   # per-section: same temp paths in any selection
+    t_all = time.time()
+    todo = [u for u in units if u not in state["done"]]
+    if state["done"]:
+        print(f"continuing: {len(state['done'])}/{len(units)} units already done", flush=True)
+    for u in todo:
+        if budget and time.time() - t_all > budget:
+            break
+        print(f"== {u}. {_title(u)}", flush=True)
+        tempfile._name_sequence = _Names()   # per unit: same temp paths in any selection
         t0 = time.time()
         try:
-            msg = fn()
-            results.append((num, True))
+            msg = _run_unit(u)
+            state["done"][u] = [True, msg]
             print(f"   OK  {msg}  [{time.time() - t0:.1f}s]", flush=True)
         except Exception as e:
-            results.append((num, False))
+            state["done"][u] = [False, f"{type(e).__name__}: {str(e)[:500]}"]
             print(f"   FAIL {type(e).__name__}: {e}  [{time.time() - t0:.1f}s]", flush=True)
             if not isinstance(e, AssertionError):
                 print(traceback.format_exc(limit=4))
+        _clean()
+        if budget:
+            with open(STATE, "w") as f:
+                json.dump(state, f)
     if record:
         with open(GOLDEN_PATH, "w") as f:
             json.dump(_golden, f, sort_keys=True, separators=(",", ":"))
         print(f"golden.json: {len(_golden)} records")
-    bad = [n for n, ok in results if not ok]
-    print(("ALL OK" if not bad else "FAILED sections: " + ", ".join(bad))
-          + f"  ({len(results)} sections, {time.time() - t_all:.0f}s, Python {sys.version.split()[0]})")
+    left = [u for u in units if u not in state["done"]]
+    if left:
+        print(f"PAUSED: {len(units) - len(left)}/{len(units)} units done, {len(left)} left "
+              f"({time.time() - t_all:.0f}s this call) - run again to continue")
+        return None
+    bad = [u for u in units if not state["done"][u][0]]
+    if budget and os.path.exists(STATE):
+        os.remove(STATE)                    # finished: the next call starts over
+    if len(state["done"]) > len(todo):
+        print("summary:")
+        for u in units:
+            ok, msg = state["done"][u]
+            print(f"   {u:>4} {'OK  ' if ok else 'FAIL'} {msg[:150]}")
+    print(("ALL OK" if not bad else "FAILED: " + ", ".join(bad))
+          + f"  ({len(units)} units, Python {sys.version.split()[0]})")
     return not bad
 
 
 if __name__ == "__main__":
-    argv = [a for a in sys.argv[1:] if a.isdigit() or a == "--record"]
-    ok = main([a for a in argv if a.isdigit()] or None, record="--record" in argv)
+    sel = [a for a in sys.argv[1:] if a[:1].isdigit()]
+    ok = main(sel or None, record="--record" in sys.argv)
     sys.exit(0 if ok else 1)
