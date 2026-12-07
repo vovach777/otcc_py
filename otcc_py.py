@@ -487,15 +487,37 @@ fn_end_pos = 0
 loop_depth = 0
 outer_loop_start = 0
 mac_name = 0
-mac_val = 0
+mac_body = 0
+mac_blen = 0
 mac_def = 0
+mac_busy = 0
 n_mac = 0
 pp_active = 0
+pp_taken = 0
 pp_sp = 0
 pp_allow_undef = 0
 pp_err = 0
 pp_report_err = 0
 pp_eval_live = 0
+pp_uns = 0
+cur_in_pool = 0
+cur_mac = 0
+in_is_pool = 0
+in_pos = 0
+in_end = 0
+in_mac = 0
+in_sp = 0
+ft_mode = 0
+ft_tok = 0
+ft_num = 0
+ft_id = 0
+ft_uns = 0
+ft_nstr = 0
+ft_line = 0
+n_ft = 0
+ft_pos = 0
+ft_sbuf = 0
+ft_slen = 0
 out_mode = 0
 main_nparams = 0
 in_hdr_mod = 0
@@ -1007,9 +1029,12 @@ def hex_val(c):
         return c - 97 + 10
     return c - 65 + 10
 
+def in_ch(p):
+    return pool[p if p >= 0 else _neg(pool, p)] if cur_in_pool else src[p if p >= 0 else _neg(src, p)]
+
 def parse_esc():
     global src_pos
-    c = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
+    c = in_ch(src_pos)
     src_pos += 1
     if c == 110:
         return 10
@@ -1021,8 +1046,8 @@ def parse_esc():
         return 0
     if c == 120:
         v = 0
-        while 1 if src_pos < src_len and is_hex(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0:
-            v = v * 16 + hex_val(src[src_pos if src_pos >= 0 else _neg(src, src_pos)])
+        while 1 if src_pos < src_len and is_hex(in_ch(src_pos)) else 0:
+            v = v * 16 + hex_val(in_ch(src_pos))
             src_pos += 1
         return v & 255
     return c
@@ -1041,17 +1066,41 @@ def is_mac_def(name_off):
         return 1
     return 0
 
-def def_mac(name_off, val):
-    global n_mac
+def def_mac_text(name_off, body_off, body_len):
+    global n_mac, err_count
     i = find_mac(name_off)
     if i >= 0:
-        mac_val[i if i >= 0 else _neg(mac_val, i)] = val
+        mac_body[i if i >= 0 else _neg(mac_body, i)] = body_off
+        mac_blen[i if i >= 0 else _neg(mac_blen, i)] = body_len
         mac_def[i if i >= 0 else _neg(mac_def, i)] = 1
         return
+    if n_mac >= 510:
+        err_loc()
+        _fprintf(stderr, "too many macros\n")
+        err_count += 1
+        return
     mac_name[n_mac if n_mac >= 0 else _neg(mac_name, n_mac)] = name_off
-    mac_val[n_mac if n_mac >= 0 else _neg(mac_val, n_mac)] = val
+    mac_body[n_mac if n_mac >= 0 else _neg(mac_body, n_mac)] = body_off
+    mac_blen[n_mac if n_mac >= 0 else _neg(mac_blen, n_mac)] = body_len
     mac_def[n_mac if n_mac >= 0 else _neg(mac_def, n_mac)] = 1
+    mac_busy[n_mac if n_mac >= 0 else _neg(mac_busy, n_mac)] = 0
     n_mac += 1
+
+def def_mac_cstr(name, body):
+    global pool_len
+    ns = pool_len
+    i = 0
+    while name[i] != 0:
+        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = name[i] & 255
+        i += 1
+    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
+    bs = pool_len
+    bl = 0
+    while body[bl] != 0:
+        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = body[bl] & 255
+        bl += 1
+    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
+    def_mac_text(ns, bs, bl)
 
 def undef_mac(name_off):
     i = find_mac(name_off)
@@ -1133,7 +1182,7 @@ def pp_at_eol():
     return 0
 
 def pp_e_prim():
-    global src_pos, pool_len, pp_err, err_count
+    global src_pos, pool_len, pp_uns
     pp_skip_hws()
     if pp_err:
         return 0
@@ -1173,27 +1222,39 @@ def pp_e_prim():
         src_pos += 1
         if 1 if v >= 128 and v < 256 else 0:
             v = v - 256
+        pp_uns = 0
         return v
     if is_digit(c):
         v = 0
+        is_hex_lit = 0
+        hi_bit = 0
         if 1 if (1 if c == 48 and src_pos + 1 < src_len else 0) and (1 if src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 120 or src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 88 else 0) else 0:
+            is_hex_lit = 1
             src_pos += 2
             if 1 if src_pos >= src_len or (0 if is_hex(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 1) else 0:
                 pp_fail(_str(b"invalid hex literal in preprocessor expression"))
                 return 0
             while 1 if src_pos < src_len and is_hex(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0:
-                v = v * 16 + hex_val(src[src_pos if src_pos >= 0 else _neg(src, src_pos)])
+                d = hex_val(src[src_pos if src_pos >= 0 else _neg(src, src_pos)])
+                v = _i32(_u32(_u32(v) << 4) | _u32(d))
                 src_pos += 1
+            if _u32(v) >= 0x80000000:
+                hi_bit = 1
         elif c == 48:
+            is_hex_lit = 1
             while 1 if (1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] >= 48 else 0) and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] <= 55 else 0:
-                v = v * 8 + (src[src_pos if src_pos >= 0 else _neg(src, src_pos)] - 48)
+                d = src[src_pos if src_pos >= 0 else _neg(src, src_pos)] - 48
+                v = _i32(_u32(_u32(v) << 3) | _u32(d))
                 src_pos += 1
             if 1 if src_pos < src_len and (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 56 or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 57 else 0) else 0:
                 pp_fail(_str(b"invalid octal literal in preprocessor expression"))
                 return 0
+            if _u32(v) >= 0x80000000:
+                hi_bit = 1
         else:
             while 1 if src_pos < src_len and is_digit(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0:
-                v = v * 10 + (src[src_pos if src_pos >= 0 else _neg(src, src_pos)] - 48)
+                d = src[src_pos if src_pos >= 0 else _neg(src, src_pos)] - 48
+                v = _i32(_u32(_u32(_u32(v) * 10) + _u32(d)))
                 src_pos += 1
         u_cnt = 0
         l_cnt = 0
@@ -1209,6 +1270,7 @@ def pp_e_prim():
         if 1 if src_pos < src_len and (1 if (1 if is_alpha(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) or is_digit(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0) or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 46 else 0) else 0:
             pp_fail(_str(b"invalid number literal in preprocessor expression"))
             return 0
+        pp_uns = 1 if (1 if u_cnt > 0 or (1 if is_hex_lit and hi_bit else 0) else 0) else 0
         return v
     if is_alpha(c):
         spl = pool_len
@@ -1233,30 +1295,16 @@ def pp_e_prim():
                     pp_fail(_str(b"expected ')' after defined(NAME)"))
                     return 0
                 src_pos += 1
+            pp_uns = 0
             return res
-        idx = find_mac(id)
-        if 1 if idx >= 0 and mac_def[idx if idx >= 0 else _neg(mac_def, idx)] else 0:
-            val = mac_val[idx if idx >= 0 else _neg(mac_val, idx)]
-            pool_len = spl
-            return val
-        if pp_allow_undef:
-            pool_len = spl
-            return 0
-        if 0 if pp_err else 1:
-            pp_err = 1
-            if pp_report_err:
-                err_loc()
-                _fprintf(stderr, "undefined macro '")
-                err_str(id)
-                _fprintf(stderr, "' in #define expression\n")
-                err_count += 1
         pool_len = spl
+        pp_uns = 0
         return 0
     pp_fail(_str(b"unexpected token in preprocessor expression"))
     return 0
 
 def pp_e_un():
-    global src_pos
+    global src_pos, pp_uns
     pp_skip_hws()
     if pp_err:
         return 0
@@ -1266,7 +1314,10 @@ def pp_e_un():
     c = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
     if c == 45:
         src_pos += 1
-        return -pp_e_un()
+        v = pp_e_un()
+        if pp_uns:
+            return _i32(_u32(0 - _u32(v)))
+        return -v
     if c == 43:
         src_pos += 1
         return pp_e_un()
@@ -1275,12 +1326,15 @@ def pp_e_un():
         return ~pp_e_un()
     if c == 33:
         src_pos += 1
-        return 0 if pp_e_un() else 1
+        v = pp_e_un()
+        pp_uns = 0
+        return 0 if v else 1
     return pp_e_prim()
 
 def pp_e_mul():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_un()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1289,27 +1343,37 @@ def pp_e_mul():
         if 1 if (1 if c == 42 or c == 47 else 0) or c == 37 else 0:
             src_pos += 1
             r = pp_e_un()
+            ru = pp_uns
             if pp_err:
                 return 0
+            u = 1 if (1 if vu or ru else 0) else 0
             if c == 42:
-                v = v * r
+                if u:
+                    v = _i32(_u32(_u32(v) * _u32(r)))
+                else:
+                    v = v * r
             else:
                 if r == 0:
                     if pp_eval_live:
                         pp_fail(_str(b"division by zero in preprocessor expression"))
                         return 0
                     v = 0
+                elif u:
+                    v = _i32(_cdiv(_u32(v), _u32(r))) if c == 47 else _i32(_cmod(_u32(v), _u32(r)))
                 elif 1 if v == -2147483647 - 1 and r == -1 else 0:
                     v = v if c == 47 else 0
                 else:
                     v = _cdiv(v, r) if c == 47 else _cmod(v, r)
+            vu = u
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_add():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_mul()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1318,16 +1382,24 @@ def pp_e_add():
         if 1 if c == 43 or c == 45 else 0:
             src_pos += 1
             r = pp_e_mul()
+            ru = pp_uns
             if pp_err:
                 return 0
-            v = v + r if c == 43 else v - r
+            u = 1 if (1 if vu or ru else 0) else 0
+            if u:
+                v = _i32(_u32(_u32(v) + _u32(r))) if c == 43 else _i32(_u32(_u32(v) - _u32(r)))
+            else:
+                v = v + r if c == 43 else v - r
+            vu = u
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_shift():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_add()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1339,45 +1411,77 @@ def pp_e_shift():
             r = pp_e_add()
             if pp_err:
                 return 0
-            v = v << r
+            if vu:
+                v = _i32(_u32(_u32(v) << r))
+            else:
+                v = v << r
         elif 1 if c == 62 and c2 == 62 else 0:
             src_pos += 2
             r = pp_e_add()
             if pp_err:
                 return 0
-            v = v >> r
+            if vu:
+                v = _i32(_u32(v) >> r)
+            else:
+                v = v >> r
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_rel():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_shift()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
             break
         c = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
         c2 = src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] if src_pos + 1 < src_len else 0
+        op = 0
         if 1 if c == 60 and c2 == 61 else 0:
             src_pos += 2
-            v = 1 if v <= pp_e_shift() else 0
+            op = 1
         elif 1 if c == 62 and c2 == 61 else 0:
             src_pos += 2
-            v = 1 if v >= pp_e_shift() else 0
+            op = 2
         elif 1 if c == 60 and c2 != 60 else 0:
             src_pos += 1
-            v = 1 if v < pp_e_shift() else 0
+            op = 3
         elif 1 if c == 62 and c2 != 62 else 0:
             src_pos += 1
-            v = 1 if v > pp_e_shift() else 0
+            op = 4
         else:
             break
+        r = pp_e_shift()
+        u = 1 if (1 if vu or pp_uns else 0) else 0
+        if u:
+            if op == 1:
+                v = 1 if _u32(v) <= _u32(r) else 0
+            elif op == 2:
+                v = 1 if _u32(v) >= _u32(r) else 0
+            elif op == 3:
+                v = 1 if _u32(v) < _u32(r) else 0
+            else:
+                v = 1 if _u32(v) > _u32(r) else 0
+        else:
+            if op == 1:
+                v = 1 if v <= r else 0
+            elif op == 2:
+                v = 1 if v >= r else 0
+            elif op == 3:
+                v = 1 if v < r else 0
+            else:
+                v = 1 if v > r else 0
+        vu = 0
+    pp_uns = vu
     return v
 
 def pp_e_eq():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_rel()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1386,17 +1490,23 @@ def pp_e_eq():
         c2 = src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] if src_pos + 1 < src_len else 0
         if 1 if c == 61 and c2 == 61 else 0:
             src_pos += 2
-            v = 1 if v == pp_e_rel() else 0
+            r = pp_e_rel()
+            v = 1 if _u32(v) == _u32(r) else 0
+            vu = 0
         elif 1 if c == 33 and c2 == 61 else 0:
             src_pos += 2
-            v = 1 if v != pp_e_rel() else 0
+            r = pp_e_rel()
+            v = 1 if _u32(v) != _u32(r) else 0
+            vu = 0
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_band():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_eq()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1405,28 +1515,36 @@ def pp_e_band():
         c2 = src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] if src_pos + 1 < src_len else 0
         if 1 if c == 38 and c2 != 38 else 0:
             src_pos += 1
-            v = v & pp_e_eq()
+            r = pp_e_eq()
+            vu = 1 if (1 if vu or pp_uns else 0) else 0
+            v = v & r
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_bxor():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_band()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
             break
         if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 94:
             src_pos += 1
-            v = v ^ pp_e_band()
+            r = pp_e_band()
+            vu = 1 if (1 if vu or pp_uns else 0) else 0
+            v = v ^ r
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_bor():
-    global src_pos
+    global src_pos, pp_uns
     v = pp_e_bxor()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1435,14 +1553,18 @@ def pp_e_bor():
         c2 = src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] if src_pos + 1 < src_len else 0
         if 1 if c == 124 and c2 != 124 else 0:
             src_pos += 1
-            v = v | pp_e_bxor()
+            r = pp_e_bxor()
+            vu = 1 if (1 if vu or pp_uns else 0) else 0
+            v = v | r
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_land():
-    global src_pos, pp_eval_live
+    global src_pos, pp_eval_live, pp_uns
     v = pp_e_bor()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1457,13 +1579,16 @@ def pp_e_land():
             r = pp_e_bor()
             pp_eval_live = saved
             v = 1 if (1 if v and r else 0) else 0
+            vu = 0
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_lor():
-    global src_pos, pp_eval_live
+    global src_pos, pp_eval_live, pp_uns
     v = pp_e_land()
+    vu = pp_uns
     while 0 if pp_err else 1:
         pp_skip_hws()
         if pp_at_eol():
@@ -1478,13 +1603,16 @@ def pp_e_lor():
             r = pp_e_land()
             pp_eval_live = saved
             v = 1 if (1 if v or r else 0) else 0
+            vu = 0
         else:
             break
+    pp_uns = vu
     return v
 
 def pp_e_tern():
-    global src_pos, pp_eval_live
+    global src_pos, pp_eval_live, pp_uns
     v = pp_e_lor()
+    vu = pp_uns
     if pp_err:
         return 0
     pp_skip_hws()
@@ -1494,6 +1622,7 @@ def pp_e_tern():
         if 0 if v else 1:
             pp_eval_live = 0
         t = pp_e_tern()
+        tu = pp_uns
         pp_eval_live = saved
         if pp_err:
             return 0
@@ -1505,50 +1634,142 @@ def pp_e_tern():
         if v:
             pp_eval_live = 0
         f = pp_e_tern()
+        fu = pp_uns
         pp_eval_live = saved
+        pp_uns = 1 if (1 if tu or fu else 0) else 0
         return t if v else f
+    pp_uns = vu
     return v
 
+def pp_expand_buf(buf, start, end, out, ol):
+    global pool_len
+    i = start
+    while 1 if i < end and ol < 16000 else 0:
+        c = buf[i if i >= 0 else _neg(buf, i)]
+        if 1 if c == 39 or c == 34 else 0:
+            q = c
+            out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = c
+            i += 1
+            while 1 if i < end and ol < 16000 else 0:
+                ch = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = ch
+                if 1 if (1 if ch == 92 and i < end else 0) and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                elif ch == q:
+                    break
+            continue
+        if is_alpha(c):
+            spl = pool_len
+            v_is = i
+            while 1 if i < end and (1 if is_alpha(buf[i if i >= 0 else _neg(buf, i)]) or is_digit(buf[i if i >= 0 else _neg(buf, i)]) else 0) else 0:
+                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
+            if pool_eq_lit(spl, 100, 101, 102, 105, 110, 101, 100, 0):
+                pool_len = spl
+                k = v_is
+                while 1 if k < i and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((k := k + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                while 1 if (1 if i < end and (1 if buf[i if i >= 0 else _neg(buf, i)] == 32 or buf[i if i >= 0 else _neg(buf, i)] == 9 else 0) else 0) and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                if 1 if (1 if i < end and buf[i if i >= 0 else _neg(buf, i)] == 40 else 0) and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                    while 1 if (1 if i < end and (1 if buf[i if i >= 0 else _neg(buf, i)] == 32 or buf[i if i >= 0 else _neg(buf, i)] == 9 else 0) else 0) and ol < 16000 else 0:
+                        out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                while 1 if (1 if i < end and (1 if is_alpha(buf[i if i >= 0 else _neg(buf, i)]) or is_digit(buf[i if i >= 0 else _neg(buf, i)]) else 0) else 0) and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((i := i + 1) - 1)) >= 0 else _neg(buf, _i0)]
+                continue
+            midx = find_mac(spl)
+            pool_len = spl
+            if 1 if (1 if midx >= 0 and mac_def[midx if midx >= 0 else _neg(mac_def, midx)] else 0) and (0 if mac_busy[midx if midx >= 0 else _neg(mac_busy, midx)] else 1) else 0:
+                mac_busy[midx if midx >= 0 else _neg(mac_busy, midx)] = 1
+                if 1 if ol > 0 and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = 32
+                ol = pp_expand_buf(pool, mac_body[midx if midx >= 0 else _neg(mac_body, midx)], mac_body[midx if midx >= 0 else _neg(mac_body, midx)] + mac_blen[midx if midx >= 0 else _neg(mac_blen, midx)], out, ol)
+                if ol < 16000:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = 32
+                mac_busy[midx if midx >= 0 else _neg(mac_busy, midx)] = 0
+            else:
+                k = v_is
+                while 1 if k < i and ol < 16000 else 0:
+                    out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = buf[_i0 if (_i0 := ((k := k + 1) - 1)) >= 0 else _neg(buf, _i0)]
+            continue
+        out[_i0 if (_i0 := ((ol := ol + 1) - 1)) >= 0 else _neg(out, _i0)] = c
+        i += 1
+    return ol
+
 def pp_eval_if():
-    global pp_allow_undef, pp_err, pp_report_err, pp_eval_live
-    pp_allow_undef = 1
+    global src, src_pos, src_len, src_line, pp_allow_undef, pp_err, pp_report_err, pp_eval_live, pp_uns, cur_in_pool
+    if_raw = _cast(_malloc(4096 * 4, 1283), _I32)
+    rlen = 0
     pp_err = 0
     pp_report_err = 1
-    pp_eval_live = 1
-    v = pp_e_tern()
-    if 0 if pp_err else 1:
-        pp_skip_hws()
-        if 0 if pp_at_eol() else 1:
-            pp_fail(_str(b"unexpected trailing tokens in #if expression"))
-    return v != 0
-
-def pp_eval_def_body(id, report):
-    global pp_allow_undef, pp_err, pp_report_err, pp_eval_live, err_count
-    pp_allow_undef = 0
-    pp_err = 0
-    pp_report_err = report
-    pp_eval_live = 1
     pp_skip_hws()
-    if pp_at_eol():
-        pp_fail(_str(b"empty preprocessor expression"))
-        return 0
-    val = 0
-    if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 40:
-        val = pp_e_prim()
-    else:
-        val = pp_e_un()
+    while 1 if (1 if (0 if pp_err else 1) and (0 if pp_at_eol() else 1) else 0) and rlen < 4000 else 0:
+        c = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
+        if 1 if (1 if c == 92 and src_pos + 1 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 10 else 0:
+            src_pos += 2
+            src_line += 1
+            continue
+        if 1 if (1 if (1 if c == 92 and src_pos + 2 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 13 else 0) and src[_i0 if (_i0 := src_pos + 2) >= 0 else _neg(src, _i0)] == 10 else 0:
+            src_pos += 3
+            src_line += 1
+            continue
+        if 1 if (1 if c == 47 and src_pos + 1 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
+            src_pos += 2
+            while 1 if src_pos + 1 < src_len and (0 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 42 and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
+                if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 10:
+                    src_line += 1
+                src_pos += 1
+            if src_pos + 1 < src_len:
+                src_pos += 2
+                if_raw[_i0 if (_i0 := ((rlen := rlen + 1) - 1)) >= 0 else _neg(if_raw, _i0)] = 32
+            else:
+                src_pos = src_len
+                pp_fail(_str(b"unterminated comment in #if"))
+            continue
+        if 1 if c == 39 or c == 34 else 0:
+            q = c
+            if_raw[_i0 if (_i0 := ((rlen := rlen + 1) - 1)) >= 0 else _neg(if_raw, _i0)] = c
+            src_pos += 1
+            while 1 if (1 if (1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 10 else 0) and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 13 else 0) and rlen < 4000 else 0:
+                ch = src[_i0 if (_i0 := ((src_pos := src_pos + 1) - 1)) >= 0 else _neg(src, _i0)]
+                if_raw[_i0 if (_i0 := ((rlen := rlen + 1) - 1)) >= 0 else _neg(if_raw, _i0)] = ch
+                if 1 if (1 if (1 if ch == 92 and src_pos < src_len else 0) and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 10 else 0) and rlen < 4000 else 0:
+                    if_raw[_i0 if (_i0 := ((rlen := rlen + 1) - 1)) >= 0 else _neg(if_raw, _i0)] = src[_i0 if (_i0 := ((src_pos := src_pos + 1) - 1)) >= 0 else _neg(src, _i0)]
+                elif ch == q:
+                    break
+            continue
+        if_raw[_i0 if (_i0 := ((rlen := rlen + 1) - 1)) >= 0 else _neg(if_raw, _i0)] = c
+        src_pos += 1
+    if_exp = _cast(_malloc(16384 * 4, 1323), _I32)
+    olen = 0
     if 0 if pp_err else 1:
-        pp_skip_hws()
-        if 0 if pp_at_eol() else 1:
-            pp_err = 1
-            if report:
-                err_loc()
-                _fprintf(stderr, "unparenthesized expression in #define '")
-                err_str(id)
-                _fprintf(stderr, "' (wrap in (...) or unsupported macro body)\n")
-                err_count += 1
-            return 0
-    return val
+        olen = pp_expand_buf(if_raw, 0, rlen, if_exp, 0)
+    s_src = src
+    s_pos = src_pos
+    s_len = src_len
+    s_cip = cur_in_pool
+    src = if_exp
+    src_pos = 0
+    src_len = olen
+    cur_in_pool = 0
+    pp_allow_undef = 1
+    pp_eval_live = 1
+    pp_uns = 0
+    v = 0
+    if 0 if pp_err else 1:
+        v = pp_e_tern()
+        if 0 if pp_err else 1:
+            pp_skip_hws()
+            if 0 if pp_at_eol() else 1:
+                pp_fail(_str(b"unexpected trailing tokens in #if expression"))
+    src = s_src
+    src_pos = s_pos
+    src_len = s_len
+    cur_in_pool = s_cip
+    _free(if_raw, 1344)
+    _free(if_exp, 1345)
+    return v != 0
 
 def handle_pp():
     global src, src_pos, src_len, src_line, pool_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, pp_sp, pp_err, pp_report_err, in_hdr_mod, cur_file, err_count
@@ -1559,23 +1780,40 @@ def handle_pp():
     if pool_eq_lit(dir, 105, 102, 100, 101, 102, 0, 0, 0):
         pp_skip_hspace()
         id = pp_read_ident()
-        pp_active[pp_sp if pp_sp >= 0 else _neg(pp_active, pp_sp)] = 1 if (1 if cur_act and is_mac_def(id) else 0) else 0
+        a = 1 if (1 if cur_act and is_mac_def(id) else 0) else 0
+        pp_active[pp_sp if pp_sp >= 0 else _neg(pp_active, pp_sp)] = a
+        pp_taken[pp_sp if pp_sp >= 0 else _neg(pp_taken, pp_sp)] = a
         pp_sp += 1
     elif pool_eq_lit(dir, 105, 102, 110, 100, 101, 102, 0, 0):
         pp_skip_hspace()
         id = pp_read_ident()
-        pp_active[pp_sp if pp_sp >= 0 else _neg(pp_active, pp_sp)] = 1 if (1 if cur_act and (0 if is_mac_def(id) else 1) else 0) else 0
+        a = 1 if (1 if cur_act and (0 if is_mac_def(id) else 1) else 0) else 0
+        pp_active[pp_sp if pp_sp >= 0 else _neg(pp_active, pp_sp)] = a
+        pp_taken[pp_sp if pp_sp >= 0 else _neg(pp_taken, pp_sp)] = a
         pp_sp += 1
     elif pool_eq_lit(dir, 105, 102, 0, 0, 0, 0, 0, 0):
         cond = 0
         if cur_act:
             cond = pp_eval_if()
-        pp_active[pp_sp if pp_sp >= 0 else _neg(pp_active, pp_sp)] = 1 if (1 if cur_act and cond else 0) else 0
+        a = 1 if (1 if cur_act and cond else 0) else 0
+        pp_active[pp_sp if pp_sp >= 0 else _neg(pp_active, pp_sp)] = a
+        pp_taken[pp_sp if pp_sp >= 0 else _neg(pp_taken, pp_sp)] = a
         pp_sp += 1
+    elif pool_eq_lit(dir, 101, 108, 105, 102, 0, 0, 0, 0):
+        if pp_sp > 0:
+            parent = pp_active[_i0 if (_i0 := pp_sp - 2) >= 0 else _neg(pp_active, _i0)] if pp_sp > 1 else 1
+            if 1 if parent and (0 if pp_taken[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_taken, _i0)] else 1) else 0:
+                cond = pp_eval_if()
+                pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] = 1 if cond else 0
+                if cond:
+                    pp_taken[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_taken, _i0)] = 1
+            else:
+                pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] = 0
     elif pool_eq_lit(dir, 101, 108, 115, 101, 0, 0, 0, 0):
         if pp_sp > 0:
             parent = pp_active[_i0 if (_i0 := pp_sp - 2) >= 0 else _neg(pp_active, _i0)] if pp_sp > 1 else 1
-            pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] = 1 if (1 if parent and (0 if pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] else 1) else 0) else 0
+            pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] = 1 if (1 if parent and (0 if pp_taken[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_taken, _i0)] else 1) else 0) else 0
+            pp_taken[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_taken, _i0)] = 1
     elif pool_eq_lit(dir, 101, 110, 100, 105, 102, 0, 0, 0):
         if pp_sp > 0:
             pp_sp -= 1
@@ -1598,13 +1836,50 @@ def handle_pp():
                     pp_err = 0
                     pp_report_err = 1
                     pp_skip_hws()
+                    bs = pool_len
+                    while 1 if (0 if pp_err else 1) and (0 if pp_at_eol() else 1) else 0:
+                        c = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
+                        if 1 if (1 if c == 92 and src_pos + 1 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 10 else 0:
+                            src_pos += 2
+                            src_line += 1
+                            continue
+                        if 1 if (1 if (1 if c == 92 and src_pos + 2 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 13 else 0) and src[_i0 if (_i0 := src_pos + 2) >= 0 else _neg(src, _i0)] == 10 else 0:
+                            src_pos += 3
+                            src_line += 1
+                            continue
+                        if 1 if (1 if c == 47 and src_pos + 1 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
+                            src_pos += 2
+                            while 1 if src_pos + 1 < src_len and (0 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 42 and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
+                                if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 10:
+                                    src_line += 1
+                                src_pos += 1
+                            if src_pos + 1 < src_len:
+                                src_pos += 2
+                                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 32
+                            else:
+                                src_pos = src_len
+                                pp_fail(_str(b"unterminated comment in #define"))
+                            continue
+                        if 1 if c == 39 or c == 34 else 0:
+                            q = c
+                            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = c
+                            src_pos += 1
+                            while 1 if (1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 10 else 0) and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 13 else 0:
+                                ch = src[_i0 if (_i0 := ((src_pos := src_pos + 1) - 1)) >= 0 else _neg(src, _i0)]
+                                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = ch
+                                if 1 if (1 if ch == 92 and src_pos < src_len else 0) and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 10 else 0:
+                                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((src_pos := src_pos + 1) - 1)) >= 0 else _neg(src, _i0)]
+                                elif ch == q:
+                                    break
+                            continue
+                        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = c
+                        src_pos += 1
+                    while 1 if pool_len > bs and (1 if pool[_i0 if (_i0 := pool_len - 1) >= 0 else _neg(pool, _i0)] == 32 or pool[_i0 if (_i0 := pool_len - 1) >= 0 else _neg(pool, _i0)] == 9 else 0) else 0:
+                        pool_len -= 1
+                    bl = pool_len - bs
+                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
                     if 0 if pp_err else 1:
-                        if pp_at_eol():
-                            def_mac(id, 1)
-                        else:
-                            val = pp_eval_def_body(id, 1)
-                            if 0 if pp_err else 1:
-                                def_mac(id, val)
+                        def_mac_text(id, bs, bl)
     elif pool_eq_lit(dir, 117, 110, 100, 101, 102, 0, 0, 0):
         if cur_act:
             pp_skip_hspace()
@@ -1615,7 +1890,7 @@ def handle_pp():
             pp_skip_hspace()
             if 1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 34 else 0:
                 src_pos += 1
-                fname = _cast(_malloc(256, 1235), 'B')
+                fname = _cast(_malloc(256, 1467), 'B')
                 fl = 0
                 while 1 if (1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 34 else 0) and fl < 250 else 0:
                     fname[fl] = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
@@ -1649,7 +1924,7 @@ def handle_pp():
                 pool[pool_len if pool_len >= 0 else _neg(pool, pool_len)] = 0
                 pool_len += 1
                 fp = _cast(0, _I32)
-                pbuf = _cast(_malloc(512, 1276), 'B')
+                pbuf = _cast(_malloc(512, 1508), 'B')
                 last_sl = -1
                 k = 0
                 while pool[_i0 if (_i0 := cur_file + k) >= 0 else _neg(pool, _i0)] != 0:
@@ -1683,15 +1958,15 @@ def handle_pp():
                     pbuf[pl] = 0
                     fp = _cast(___fopen_r(pbuf), _I32)
                     ii += 1
-                _free(pbuf, 1307)
-                _free(fname, 1308)
+                _free(pbuf, 1539)
+                _free(fname, 1540)
                 if fp == 0:
                     err_str(cur_file)
                     _fprintf(stderr, ":%d: error: cannot open include file '", inc_line)
                     err_str(hfile_off)
                     _fprintf(stderr, "'\n")
                     _exit(1)
-                hbuf = _cast(_malloc(131072 * 4, 1316), _I32)
+                hbuf = _cast(_malloc(131072 * 4, 1548), _I32)
                 hlen = 0
                 while hlen < 131060:
                     ch = ___fgetc(fp)
@@ -1731,7 +2006,7 @@ def handle_pp():
                 tok_num_str = s_nstr
                 in_hdr_mod = s_hdr
                 cur_file = s_cfile
-                _free(hbuf, 1338)
+                _free(hbuf, 1570)
                 return
     pp_skip_line()
 
@@ -1755,256 +2030,321 @@ def is_bitwidth(a):
         return 0
     return 1
 
-def next_tok():
-    global src_pos, src_line, pool_len, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, err_count
-    while 1:
-        while 1 if src_pos < src_len and (1 if (1 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 32 or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 9 else 0) or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 13 else 0) or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 10 else 0) else 0:
-            if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 10:
-                src_line += 1
-            src_pos += 1
-        if src_pos >= src_len:
-            tok = 0
-            return
-        if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 35:
-            handle_pp()
-            continue
-        if 1 if pp_sp > 0 and (0 if pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] else 1) else 0:
-            pp_skip_line()
-            continue
-        if 1 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 47 and src_pos + 1 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            while 1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 10 else 0:
-                src_pos += 1
-            continue
-        if 1 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 47 and src_pos + 1 < src_len else 0) and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            src_pos += 2
-            while 1 if src_pos + 1 < src_len and (0 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 42 and src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 10:
-                    src_line += 1
-                src_pos += 1
-            if src_pos + 1 < src_len:
-                src_pos += 2
-            continue
-        break
-    c = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
-    if is_digit(c):
-        v = 0
-        nstart = pool_len
-        if 1 if (1 if c == 48 and src_pos + 1 < src_len else 0) and (1 if src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 120 or src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)] == 88 else 0) else 0:
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 48
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 120
-            src_pos += 2
-            while 1 if src_pos < src_len and is_hex(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
-                if v < 134217728:
-                    v = v * 16 + hex_val(src[src_pos if src_pos >= 0 else _neg(src, src_pos)])
-                src_pos += 1
-        else:
-            while 1 if src_pos < src_len and is_digit(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
-                if v < 214748364:
-                    v = v * 10 + (src[src_pos if src_pos >= 0 else _neg(src, src_pos)] - 48)
-                src_pos += 1
-        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-        is_u = 0
-        l_cnt = 0
-        while 1 if src_pos < src_len and (1 if (1 if (1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 117 or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 85 else 0) or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 108 else 0) or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 76 else 0) else 0:
-            if 1 if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 117 or src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 85 else 0:
-                is_u = 1
-            else:
-                l_cnt += 1
-            src_pos += 1
-        if l_cnt >= 2:
-            err_loc()
-            _fprintf(stderr, "long long literal suffix is not supported\n")
-            err_count += 1
-        tok = 1
-        tok_num = v
-        tok_is_uns = is_u
-        tok_num_str = nstart
-        return
-    if c == 39:
-        src_pos += 1
-        v = 0
-        if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 92:
-            src_pos += 1
-            v = parse_esc()
-        else:
-            v = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
-            src_pos += 1
-        if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 39:
-            src_pos += 1
-        if 1 if v >= 128 and v < 256 else 0:
-            v = v - 256
-        tok = 1
-        tok_num = v
+def ft_load(idx):
+    global src_line, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str
+    tok = ft_tok[idx if idx >= 0 else _neg(ft_tok, idx)]
+    src_line = ft_line[idx if idx >= 0 else _neg(ft_line, idx)]
+    if tok == 2:
+        off = ft_id[idx if idx >= 0 else _neg(ft_id, idx)]
+        str_len = ft_num[idx if idx >= 0 else _neg(ft_num, idx)]
+        k = 0
+        while k < str_len:
+            str_buf[k] = ft_sbuf[_i0 if (_i0 := off + k) >= 0 else _neg(ft_sbuf, _i0)]
+            k += 1
+        tok_num = 0
+        tok_id = 0
         tok_is_uns = 0
         tok_num_str = -1
+    else:
+        tok_num = ft_num[idx if idx >= 0 else _neg(ft_num, idx)]
+        tok_id = ft_id[idx if idx >= 0 else _neg(ft_id, idx)]
+        tok_is_uns = ft_uns[idx if idx >= 0 else _neg(ft_uns, idx)]
+        tok_num_str = ft_nstr[idx if idx >= 0 else _neg(ft_nstr, idx)]
+
+def ft_restore(pos):
+    global ft_pos
+    ft_pos = pos
+    ft_load(pos - 1)
+
+def next_tok():
+    global src_pos, src_len, src_line, pool_len, str_len, tok, tok_num, tok_id, tok_is_uns, tok_num_str, cur_in_pool, cur_mac, in_sp, ft_pos, err_count
+    if ft_mode:
+        if ft_pos < n_ft:
+            ft_load(ft_pos)
+            ft_pos += 1
+        else:
+            tok = 0
         return
-    if c == 34:
-        src_pos += 1
-        str_len = 0
-        while 1 if src_pos < src_len and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] != 34 else 0:
-            ch = 0
-            if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 92:
+    while 1:
+        while 1:
+            while 1 if src_pos < src_len and (1 if (1 if (1 if in_ch(src_pos) == 32 or in_ch(src_pos) == 9 else 0) or in_ch(src_pos) == 13 else 0) or in_ch(src_pos) == 10 else 0) else 0:
+                if 1 if in_ch(src_pos) == 10 and in_sp == 0 else 0:
+                    src_line += 1
                 src_pos += 1
-                ch = parse_esc()
+            if src_pos >= src_len:
+                if in_sp > 0:
+                    mac_busy[cur_mac if cur_mac >= 0 else _neg(mac_busy, cur_mac)] = 0
+                    in_sp -= 1
+                    cur_in_pool = in_is_pool[in_sp if in_sp >= 0 else _neg(in_is_pool, in_sp)]
+                    src_pos = in_pos[in_sp if in_sp >= 0 else _neg(in_pos, in_sp)]
+                    src_len = in_end[in_sp if in_sp >= 0 else _neg(in_end, in_sp)]
+                    cur_mac = in_mac[in_sp if in_sp >= 0 else _neg(in_mac, in_sp)]
+                    continue
+                tok = 0
+                return
+            if 1 if in_sp == 0 and src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 35 else 0:
+                handle_pp()
+                continue
+            if 1 if (1 if in_sp == 0 and pp_sp > 0 else 0) and (0 if pp_active[_i0 if (_i0 := pp_sp - 1) >= 0 else _neg(pp_active, _i0)] else 1) else 0:
+                pp_skip_line()
+                continue
+            if 1 if (1 if in_ch(src_pos) == 47 and src_pos + 1 < src_len else 0) and in_ch(src_pos + 1) == 47 else 0:
+                while 1 if src_pos < src_len and in_ch(src_pos) != 10 else 0:
+                    src_pos += 1
+                continue
+            if 1 if (1 if in_ch(src_pos) == 47 and src_pos + 1 < src_len else 0) and in_ch(src_pos + 1) == 42 else 0:
+                src_pos += 2
+                while 1 if src_pos + 1 < src_len and (0 if (1 if in_ch(src_pos) == 42 and in_ch(src_pos + 1) == 47 else 0) else 1) else 0:
+                    if 1 if in_ch(src_pos) == 10 and in_sp == 0 else 0:
+                        src_line += 1
+                    src_pos += 1
+                if src_pos + 1 < src_len:
+                    src_pos += 2
+                continue
+            break
+        c = in_ch(src_pos)
+        if is_digit(c):
+            v = 0
+            nstart = pool_len
+            if 1 if (1 if c == 48 and src_pos + 1 < src_len else 0) and (1 if in_ch(src_pos + 1) == 120 or in_ch(src_pos + 1) == 88 else 0) else 0:
+                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 48
+                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 120
+                src_pos += 2
+                while 1 if src_pos < src_len and is_hex(in_ch(src_pos)) else 0:
+                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = in_ch(src_pos)
+                    if v < 134217728:
+                        v = v * 16 + hex_val(in_ch(src_pos))
+                    src_pos += 1
+            elif 1 if (1 if (1 if c == 48 and src_pos + 1 < src_len else 0) and in_ch(src_pos + 1) >= 48 else 0) and in_ch(src_pos + 1) <= 55 else 0:
+                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 48
+                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 111
+                src_pos += 1
+                while 1 if (1 if src_pos < src_len and in_ch(src_pos) >= 48 else 0) and in_ch(src_pos) <= 55 else 0:
+                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = in_ch(src_pos)
+                    if v < 268435456:
+                        v = v * 8 + (in_ch(src_pos) - 48)
+                    src_pos += 1
             else:
-                ch = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
+                while 1 if src_pos < src_len and is_digit(in_ch(src_pos)) else 0:
+                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = in_ch(src_pos)
+                    if v < 214748364:
+                        v = v * 10 + (in_ch(src_pos) - 48)
+                    src_pos += 1
+            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
+            is_u = 0
+            l_cnt = 0
+            while 1 if src_pos < src_len and (1 if (1 if (1 if in_ch(src_pos) == 117 or in_ch(src_pos) == 85 else 0) or in_ch(src_pos) == 108 else 0) or in_ch(src_pos) == 76 else 0) else 0:
+                if 1 if in_ch(src_pos) == 117 or in_ch(src_pos) == 85 else 0:
+                    is_u = 1
+                else:
+                    l_cnt += 1
                 src_pos += 1
-            str_buf[str_len if str_len >= 0 else _neg(str_buf, str_len)] = ch
-            str_len += 1
-        if src[src_pos if src_pos >= 0 else _neg(src, src_pos)] == 34:
-            src_pos += 1
-        tok = 2
-        return
-    if is_alpha(c):
-        start = pool_len
-        while 1 if src_pos < src_len and (1 if is_alpha(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) or is_digit(src[src_pos if src_pos >= 0 else _neg(src, src_pos)]) else 0) else 0:
-            pool[pool_len if pool_len >= 0 else _neg(pool, pool_len)] = src[src_pos if src_pos >= 0 else _neg(src, src_pos)]
-            pool_len += 1
-            src_pos += 1
-        pool[pool_len if pool_len >= 0 else _neg(pool, pool_len)] = 0
-        pool_len += 1
-        tok_id = start
-        if pool_eq_lit(start, 105, 110, 116, 0, 0, 0, 0, 0):
-            tok = 10
-            return
-        if pool_eq_lit(start, 118, 111, 105, 100, 0, 0, 0, 0):
-            tok = 11
-            return
-        if pool_eq_lit(start, 105, 102, 0, 0, 0, 0, 0, 0):
-            tok = 12
-            return
-        if pool_eq_lit(start, 101, 108, 115, 101, 0, 0, 0, 0):
-            tok = 13
-            return
-        if pool_eq_lit(start, 119, 104, 105, 108, 101, 0, 0, 0):
-            tok = 14
-            return
-        if pool_eq_lit(start, 102, 111, 114, 0, 0, 0, 0, 0):
-            tok = 15
-            return
-        if pool_eq_lit(start, 114, 101, 116, 117, 114, 110, 0, 0):
-            tok = 16
-            return
-        if pool_eq_lit(start, 98, 114, 101, 97, 107, 0, 0, 0):
-            tok = 17
-            return
-        if pool_eq_lit(start, 99, 111, 110, 116, 105, 110, 117, 101):
-            tok = 18
-            return
-        if pool_eq_lit(start, 99, 104, 97, 114, 0, 0, 0, 0):
-            tok = 130
-            return
-        if pool_eq_lit(start, 115, 104, 111, 114, 116, 0, 0, 0):
-            tok = 131
-            return
-        if pool_eq_lit(start, 117, 110, 115, 105, 103, 110, 101, 100):
-            tok = 132
-            return
-        if pool_eq_lit(start, 115, 105, 103, 110, 101, 100, 0, 0):
-            tok = 133
-            return
-        if pool_eq_lit(start, 115, 105, 122, 101, 111, 102, 0, 0):
-            tok = 134
-            return
-        if pool_eq_lit(start, 101, 120, 116, 101, 114, 110, 0, 0):
-            tok = 135
-            return
-        if pool_eq_lit(start, 115, 116, 97, 116, 105, 99, 0, 0):
-            tok = 136
-            return
-        if pool_eq_lit(start, 99, 111, 110, 115, 116, 0, 0, 0):
-            tok = 137
-            return
-        if pool_eq_lit(start, 108, 111, 110, 103, 0, 0, 0, 0):
-            tok = 138
-            return
-        midx = find_mac(start)
-        if 1 if midx >= 0 and mac_def[midx if midx >= 0 else _neg(mac_def, midx)] else 0:
+            if l_cnt >= 2:
+                err_loc()
+                _fprintf(stderr, "long long literal suffix is not supported\n")
+                err_count += 1
             tok = 1
-            tok_num = mac_val[midx if midx >= 0 else _neg(mac_val, midx)]
+            tok_num = v
+            tok_is_uns = is_u
+            tok_num_str = nstart
+            return
+        if c == 39:
+            src_pos += 1
+            v = 0
+            if in_ch(src_pos) == 92:
+                src_pos += 1
+                v = parse_esc()
+            else:
+                v = in_ch(src_pos)
+                src_pos += 1
+            if 1 if src_pos < src_len and in_ch(src_pos) == 39 else 0:
+                src_pos += 1
+            if 1 if v >= 128 and v < 256 else 0:
+                v = v - 256
+            tok = 1
+            tok_num = v
             tok_is_uns = 0
             tok_num_str = -1
             return
-        tok = 3
+        if c == 34:
+            src_pos += 1
+            str_len = 0
+            while 1 if src_pos < src_len and in_ch(src_pos) != 34 else 0:
+                ch = 0
+                if in_ch(src_pos) == 92:
+                    src_pos += 1
+                    ch = parse_esc()
+                else:
+                    ch = in_ch(src_pos)
+                    src_pos += 1
+                str_buf[str_len if str_len >= 0 else _neg(str_buf, str_len)] = ch
+                str_len += 1
+            if 1 if src_pos < src_len and in_ch(src_pos) == 34 else 0:
+                src_pos += 1
+            tok = 2
+            return
+        if is_alpha(c):
+            start = pool_len
+            while 1 if src_pos < src_len and (1 if is_alpha(in_ch(src_pos)) or is_digit(in_ch(src_pos)) else 0) else 0:
+                pool[pool_len if pool_len >= 0 else _neg(pool, pool_len)] = in_ch(src_pos)
+                pool_len += 1
+                src_pos += 1
+            pool[pool_len if pool_len >= 0 else _neg(pool, pool_len)] = 0
+            pool_len += 1
+            midx = find_mac(start)
+            if 1 if (1 if midx >= 0 and mac_def[midx if midx >= 0 else _neg(mac_def, midx)] else 0) and (0 if mac_busy[midx if midx >= 0 else _neg(mac_busy, midx)] else 1) else 0:
+                pool_len = start
+                if in_sp >= 32:
+                    err_loc()
+                    _fprintf(stderr, "macro expansion nesting too deep\n")
+                    err_count += 1
+                    tok = 0
+                    return
+                in_is_pool[in_sp if in_sp >= 0 else _neg(in_is_pool, in_sp)] = cur_in_pool
+                in_pos[in_sp if in_sp >= 0 else _neg(in_pos, in_sp)] = src_pos
+                in_end[in_sp if in_sp >= 0 else _neg(in_end, in_sp)] = src_len
+                in_mac[in_sp if in_sp >= 0 else _neg(in_mac, in_sp)] = cur_mac
+                in_sp += 1
+                mac_busy[midx if midx >= 0 else _neg(mac_busy, midx)] = 1
+                cur_in_pool = 1
+                src_pos = mac_body[midx if midx >= 0 else _neg(mac_body, midx)]
+                src_len = mac_body[midx if midx >= 0 else _neg(mac_body, midx)] + mac_blen[midx if midx >= 0 else _neg(mac_blen, midx)]
+                cur_mac = midx
+                continue
+            tok_id = start
+            if pool_eq_lit(start, 105, 110, 116, 0, 0, 0, 0, 0):
+                tok = 10
+                return
+            if pool_eq_lit(start, 118, 111, 105, 100, 0, 0, 0, 0):
+                tok = 11
+                return
+            if pool_eq_lit(start, 105, 102, 0, 0, 0, 0, 0, 0):
+                tok = 12
+                return
+            if pool_eq_lit(start, 101, 108, 115, 101, 0, 0, 0, 0):
+                tok = 13
+                return
+            if pool_eq_lit(start, 119, 104, 105, 108, 101, 0, 0, 0):
+                tok = 14
+                return
+            if pool_eq_lit(start, 102, 111, 114, 0, 0, 0, 0, 0):
+                tok = 15
+                return
+            if pool_eq_lit(start, 114, 101, 116, 117, 114, 110, 0, 0):
+                tok = 16
+                return
+            if pool_eq_lit(start, 98, 114, 101, 97, 107, 0, 0, 0):
+                tok = 17
+                return
+            if pool_eq_lit(start, 99, 111, 110, 116, 105, 110, 117, 101):
+                tok = 18
+                return
+            if pool_eq_lit(start, 99, 104, 97, 114, 0, 0, 0, 0):
+                tok = 130
+                return
+            if pool_eq_lit(start, 115, 104, 111, 114, 116, 0, 0, 0):
+                tok = 131
+                return
+            if pool_eq_lit(start, 117, 110, 115, 105, 103, 110, 101, 100):
+                tok = 132
+                return
+            if pool_eq_lit(start, 115, 105, 103, 110, 101, 100, 0, 0):
+                tok = 133
+                return
+            if pool_eq_lit(start, 115, 105, 122, 101, 111, 102, 0, 0):
+                tok = 134
+                return
+            if pool_eq_lit(start, 101, 120, 116, 101, 114, 110, 0, 0):
+                tok = 135
+                return
+            if pool_eq_lit(start, 115, 116, 97, 116, 105, 99, 0, 0):
+                tok = 136
+                return
+            if pool_eq_lit(start, 99, 111, 110, 115, 116, 0, 0, 0):
+                tok = 137
+                return
+            if pool_eq_lit(start, 108, 111, 110, 103, 0, 0, 0, 0):
+                tok = 138
+                return
+            tok = 3
+            return
+        c2 = 0
+        if src_pos + 1 < src_len:
+            c2 = in_ch(src_pos + 1)
+        if 1 if c == 61 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 20
+            return
+        if 1 if c == 33 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 21
+            return
+        if 1 if c == 60 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 22
+            return
+        if 1 if c == 62 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 23
+            return
+        if 1 if c == 38 and c2 == 38 else 0:
+            src_pos += 2
+            tok = 24
+            return
+        if 1 if c == 124 and c2 == 124 else 0:
+            src_pos += 2
+            tok = 25
+            return
+        c3 = 0
+        if src_pos + 2 < src_len:
+            c3 = in_ch(src_pos + 2)
+        if 1 if (1 if c == 60 and c2 == 60 else 0) and c3 == 61 else 0:
+            src_pos += 3
+            tok = 35
+            return
+        if 1 if (1 if c == 62 and c2 == 62 else 0) and c3 == 61 else 0:
+            src_pos += 3
+            tok = 36
+            return
+        if 1 if c == 60 and c2 == 60 else 0:
+            src_pos += 2
+            tok = 26
+            return
+        if 1 if c == 62 and c2 == 62 else 0:
+            src_pos += 2
+            tok = 27
+            return
+        if 1 if c == 43 and c2 == 43 else 0:
+            src_pos += 2
+            tok = 28
+            return
+        if 1 if c == 45 and c2 == 45 else 0:
+            src_pos += 2
+            tok = 29
+            return
+        if 1 if c == 43 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 30
+            return
+        if 1 if c == 45 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 31
+            return
+        if 1 if c == 42 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 32
+            return
+        if 1 if c == 47 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 33
+            return
+        if 1 if c == 37 and c2 == 61 else 0:
+            src_pos += 2
+            tok = 34
+            return
+        src_pos += 1
+        tok = c
         return
-    c2 = 0
-    if src_pos + 1 < src_len:
-        c2 = src[_i0 if (_i0 := src_pos + 1) >= 0 else _neg(src, _i0)]
-    if 1 if c == 61 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 20
-        return
-    if 1 if c == 33 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 21
-        return
-    if 1 if c == 60 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 22
-        return
-    if 1 if c == 62 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 23
-        return
-    if 1 if c == 38 and c2 == 38 else 0:
-        src_pos += 2
-        tok = 24
-        return
-    if 1 if c == 124 and c2 == 124 else 0:
-        src_pos += 2
-        tok = 25
-        return
-    c3 = 0
-    if src_pos + 2 < src_len:
-        c3 = src[_i0 if (_i0 := src_pos + 2) >= 0 else _neg(src, _i0)]
-    if 1 if (1 if c == 60 and c2 == 60 else 0) and c3 == 61 else 0:
-        src_pos += 3
-        tok = 35
-        return
-    if 1 if (1 if c == 62 and c2 == 62 else 0) and c3 == 61 else 0:
-        src_pos += 3
-        tok = 36
-        return
-    if 1 if c == 60 and c2 == 60 else 0:
-        src_pos += 2
-        tok = 26
-        return
-    if 1 if c == 62 and c2 == 62 else 0:
-        src_pos += 2
-        tok = 27
-        return
-    if 1 if c == 43 and c2 == 43 else 0:
-        src_pos += 2
-        tok = 28
-        return
-    if 1 if c == 45 and c2 == 45 else 0:
-        src_pos += 2
-        tok = 29
-        return
-    if 1 if c == 43 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 30
-        return
-    if 1 if c == 45 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 31
-        return
-    if 1 if c == 42 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 32
-        return
-    if 1 if c == 47 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 33
-        return
-    if 1 if c == 37 and c2 == 61 else 0:
-        src_pos += 2
-        tok = 34
-        return
-    src_pos += 1
-    tok = c
 
 def expect(ch):
     if tok != ch:
@@ -2167,167 +2507,118 @@ def get_sym_arr(name_off):
         return glb_arr[idx if idx >= 0 else _neg(glb_arr, idx)]
     return 0
 
+def record_fn_tokens():
+    global fn_end_pos, n_ft, ft_slen
+    n_ft = 0
+    ft_slen = 0
+    depth = 0
+    while tok != 0:
+        if n_ft >= 65530:
+            err_loc()
+            _fprintf(stderr, "function body too large\n")
+            _exit(1)
+        ft_tok[n_ft if n_ft >= 0 else _neg(ft_tok, n_ft)] = tok
+        ft_line[n_ft if n_ft >= 0 else _neg(ft_line, n_ft)] = src_line
+        if tok == 2:
+            ft_id[n_ft if n_ft >= 0 else _neg(ft_id, n_ft)] = ft_slen
+            ft_num[n_ft if n_ft >= 0 else _neg(ft_num, n_ft)] = str_len
+            ft_uns[n_ft if n_ft >= 0 else _neg(ft_uns, n_ft)] = 0
+            ft_nstr[n_ft if n_ft >= 0 else _neg(ft_nstr, n_ft)] = -1
+            k = 0
+            while 1 if k < str_len and ft_slen < 131070 else 0:
+                ft_sbuf[_i0 if (_i0 := ((ft_slen := ft_slen + 1) - 1)) >= 0 else _neg(ft_sbuf, _i0)] = str_buf[_i0 if (_i0 := ((k := k + 1) - 1)) >= 0 else _neg(str_buf, _i0)]
+        else:
+            ft_num[n_ft if n_ft >= 0 else _neg(ft_num, n_ft)] = tok_num
+            ft_id[n_ft if n_ft >= 0 else _neg(ft_id, n_ft)] = tok_id
+            ft_uns[n_ft if n_ft >= 0 else _neg(ft_uns, n_ft)] = tok_is_uns
+            ft_nstr[n_ft if n_ft >= 0 else _neg(ft_nstr, n_ft)] = tok_num_str
+        n_ft += 1
+        if tok == 123:
+            depth += 1
+        elif tok == 125:
+            depth -= 1
+            if depth == 0:
+                break
+        next_tok()
+    fn_end_pos = n_ft - 1
+
 def scan_fn_body():
-    global pool_len, n_esc, fn_has_stack, fn_end_pos
+    global n_esc, fn_has_stack
     n_esc = 0
     fn_has_stack = 0
     gi = 0
     while gi < n_glb:
         glb_written[gi] = 0
         gi += 1
-    floc = _cast(_malloc(256 * 4, 1692), _I32)
+    floc = _cast(_malloc(256 * 4, 2033), _I32)
     n_floc = 0
-    p = src_pos
-    depth = 1
-    prev_ch = 123
+    k = 1
+    k_end = fn_end_pos
+    prev_t = 123
     after_type = 0
-    prev_incdec = 0
-    while 1 if p < src_len and depth > 0 else 0:
-        c = src[p if p >= 0 else _neg(src, p)]
-        if 1 if (1 if (1 if c == 32 or c == 9 else 0) or c == 10 else 0) or c == 13 else 0:
-            p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            p += 2
-            while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            p += 2
-            while 1 if p + 1 < src_len and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                p += 1
-            if p + 1 < src_len:
-                p += 2
-            continue
-        if 1 if c == 34 or c == 39 else 0:
-            q = c
-            p += 1
-            while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < src_len else 0:
-                    p += 2
-                else:
-                    p += 1
-            if p < src_len:
-                p += 1
-            prev_ch = q
-            prev_incdec = 0
-            continue
-        if 1 if (1 if (1 if c == 43 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 43 else 0) or (1 if (1 if c == 45 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 45 else 0) else 0:
-            p += 2
-            prev_ch = c
-            prev_incdec = 1
-            continue
-        if c == 123:
-            depth += 1
-            prev_ch = c
+    while k < k_end:
+        t = ft_tok[k]
+        if 1 if (1 if (1 if (1 if (1 if t == 123 or t == 125 else 0) or t == 59 else 0) or t == 40 else 0) or t == 41 else 0) or t == 61 else 0:
             after_type = 0
-            prev_incdec = 0
-            p += 1
+            prev_t = t
+            k += 1
             continue
-        if c == 125:
-            depth -= 1
-            prev_ch = c
-            after_type = 0
-            prev_incdec = 0
-            p += 1
-            continue
-        if 1 if (1 if (1 if c == 59 or c == 40 else 0) or c == 41 else 0) or c == 61 else 0:
-            prev_ch = c
-            after_type = 0
-            prev_incdec = 0
-            p += 1
-            continue
-        if c == 91:
+        if t == 91:
             if after_type:
                 fn_has_stack = 1
-            prev_ch = c
-            prev_incdec = 0
-            p += 1
+            prev_t = t
+            k += 1
             continue
-        if c == 38:
-            prev_incdec = 0
-            if 1 if p + 1 < src_len and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 38 else 0:
-                p += 2
-                prev_ch = 38
+        if 1 if (1 if (1 if (1 if (1 if (1 if (1 if t == 10 or t == 130 else 0) or t == 131 else 0) or t == 132 else 0) or t == 133 else 0) or t == 136 else 0) or t == 137 else 0) or t == 138 else 0:
+            after_type = 1
+            prev_t = t
+            k += 1
+            continue
+        if t == 38:
+            is_u = 0 if (1 if (1 if (1 if prev_t == 3 or prev_t == 1 else 0) or prev_t == 41 else 0) or prev_t == 93 else 0) else 1
+            if 1 if (1 if is_u and k + 1 < k_end else 0) and ft_tok[k + 1] == 3 else 0:
+                id_s = ft_id[k + 1]
+                if 1 if k + 2 >= k_end or ft_tok[k + 2] != 91 else 0:
+                    if 1 if (0 if is_esc_name(id_s) else 1) and n_esc < 120 else 0:
+                        esc_name[_i0 if (_i0 := ((n_esc := n_esc + 1) - 1)) >= 0 else _neg(esc_name, _i0)] = id_s
+                        fn_has_stack = 1
+                prev_t = 3
+                k += 2
                 continue
-            is_unary_amp = 1
-            if 1 if (1 if (1 if is_alpha(prev_ch) or is_digit(prev_ch) else 0) or prev_ch == 41 else 0) or prev_ch == 93 else 0:
-                is_unary_amp = 0
-            p += 1
-            if is_unary_amp:
-                while 1 if p < src_len and (1 if src[p if p >= 0 else _neg(src, p)] == 32 or src[p if p >= 0 else _neg(src, p)] == 9 else 0) else 0:
-                    p += 1
-                if 1 if p < src_len and is_alpha(src[p if p >= 0 else _neg(src, p)]) else 0:
-                    id_s = pool_len
-                    while 1 if p < src_len and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-                    q = p
-                    while 1 if q < src_len and (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) else 0:
-                        q += 1
-                    if 1 if q >= src_len or src[q if q >= 0 else _neg(src, q)] != 91 else 0:
-                        if 1 if (0 if is_esc_name(id_s) else 1) and n_esc < 120 else 0:
-                            esc_name[_i0 if (_i0 := ((n_esc := n_esc + 1) - 1)) >= 0 else _neg(esc_name, _i0)] = id_s
-                            fn_has_stack = 1
-                    prev_ch = 97
-                    continue
-            prev_ch = 38
+            prev_t = 38
+            k += 1
             continue
-        if is_alpha(c):
-            saved_pl = pool_len
-            while 1 if p < src_len and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-            is_tk = 1 if (1 if (1 if (1 if (1 if (1 if (1 if pool_eq_lit(saved_pl, 105, 110, 116, 0, 0, 0, 0, 0) or pool_eq_lit(saved_pl, 99, 104, 97, 114, 0, 0, 0, 0) else 0) or pool_eq_lit(saved_pl, 115, 104, 111, 114, 116, 0, 0, 0) else 0) or pool_eq_lit(saved_pl, 108, 111, 110, 103, 0, 0, 0, 0) else 0) or pool_eq_lit(saved_pl, 117, 110, 115, 105, 103, 110, 101, 100) else 0) or pool_eq_lit(saved_pl, 115, 105, 103, 110, 101, 100, 0, 0) else 0) or pool_eq_lit(saved_pl, 99, 111, 110, 115, 116, 0, 0, 0) else 0) or pool_eq_lit(saved_pl, 115, 116, 97, 116, 105, 99, 0, 0) else 0
-            if is_tk:
-                after_type = 1
-                pool_len = saved_pl
-            elif after_type:
-                q = p
-                while 1 if q < src_len and (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) else 0:
-                    q += 1
-                if 1 if (1 if q < src_len and src[q if q >= 0 else _neg(src, q)] != 41 else 0) and n_floc < 256 else 0:
-                    floc[_i0 if (_i0 := ((n_floc := n_floc + 1) - 1)) >= 0 else _neg(floc, _i0)] = saved_pl
-                else:
-                    pool_len = saved_pl
+        if t == 3:
+            id_s = ft_id[k]
+            if after_type:
+                if 1 if (1 if k + 1 >= k_end or ft_tok[k + 1] != 41 else 0) and n_floc < 256 else 0:
+                    floc[_i0 if (_i0 := ((n_floc := n_floc + 1) - 1)) >= 0 else _neg(floc, _i0)] = id_s
             else:
-                gidx = find_glb(saved_pl)
+                gidx = find_glb(id_s)
                 if 1 if gidx >= 0 and glb_arr[gidx if gidx >= 0 else _neg(glb_arr, gidx)] == 0 else 0:
                     is_fl = 0
                     fi = 0
                     while fi < n_floc:
-                        if pool_eq(floc[fi], saved_pl):
+                        if pool_eq(floc[fi], id_s):
                             is_fl = 1
                             break
                         fi += 1
                     if 0 if is_fl else 1:
-                        wr = prev_incdec
-                        q = p
-                        while 1 if q < src_len and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-                            q += 1
-                        if 1 if (0 if wr else 1) and q < src_len else 0:
-                            nc = src[q if q >= 0 else _neg(src, q)]
-                            nc2 = src[_i0 if (_i0 := q + 1) >= 0 else _neg(src, _i0)] if q + 1 < src_len else 0
-                            nc3 = src[_i0 if (_i0 := q + 2) >= 0 else _neg(src, _i0)] if q + 2 < src_len else 0
-                            if 1 if nc == 61 and nc2 != 61 else 0:
+                        wr = 1 if (1 if prev_t == 28 or prev_t == 29 else 0) else 0
+                        if 1 if (0 if wr else 1) and k + 1 < k_end else 0:
+                            nt = ft_tok[k + 1]
+                            if 1 if nt == 61 or (1 if nt >= 28 and nt <= 36 else 0) else 0:
                                 wr = 1
-                            elif 1 if (1 if nc == 43 and nc2 == 43 else 0) or (1 if nc == 45 and nc2 == 45 else 0) else 0:
-                                wr = 1
-                            elif 1 if (1 if (1 if (1 if (1 if (1 if (1 if (1 if nc == 43 or nc == 45 else 0) or nc == 42 else 0) or nc == 47 else 0) or nc == 37 else 0) or nc == 38 else 0) or nc == 124 else 0) or nc == 94 else 0) and nc2 == 61 else 0:
-                                wr = 1
-                            elif 1 if (1 if (1 if nc == 60 and nc2 == 60 else 0) or (1 if nc == 62 and nc2 == 62 else 0) else 0) and nc3 == 61 else 0:
+                            elif 1 if (1 if (1 if (1 if nt == 38 or nt == 124 else 0) or nt == 94 else 0) and k + 2 < k_end else 0) and ft_tok[k + 2] == 61 else 0:
                                 wr = 1
                         if wr:
                             glb_written[gidx if gidx >= 0 else _neg(glb_written, gidx)] = 1
-                pool_len = saved_pl
-            prev_ch = 97
-            prev_incdec = 0
+            prev_t = 3
+            k += 1
             continue
-        prev_ch = c
-        prev_incdec = 0
-        p += 1
-    fn_end_pos = p
-    _free(floc, 1833)
+        prev_t = t
+        k += 1
+    _free(floc, 2110)
 
 def is_nn_loc(name_off):
     i = 0
@@ -2337,212 +2628,129 @@ def is_nn_loc(name_off):
         i += 1
     return 0
 
-def is_nonneg_atom(q, p_end):
-    global pool_len
-    while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
+def is_nonneg_atom_tok(q, p_end):
+    np = 0
+    while 1 if q < p_end and ft_tok[q if q >= 0 else _neg(ft_tok, q)] == 40 else 0:
+        np += 1
         q += 1
-    if q >= p_end:
+    if 1 if (1 if q >= p_end or ft_tok[q if q >= 0 else _neg(ft_tok, q)] != 1 else 0) or ft_num[q if q >= 0 else _neg(ft_num, q)] < 0 else 0:
         return 0
-    if is_digit(src[q if q >= 0 else _neg(src, q)]):
-        while 1 if q < p_end and is_digit(src[q if q >= 0 else _neg(src, q)]) else 0:
-            q += 1
-        while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-            q += 1
-        if 1 if q < p_end and (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 59 or src[q if q >= 0 else _neg(src, q)] == 44 else 0) or src[q if q >= 0 else _neg(src, q)] == 41 else 0) else 0:
-            return 1
-        return 0
-    if is_alpha(src[q if q >= 0 else _neg(src, q)]):
-        spl = pool_len
-        while 1 if q < p_end and (1 if is_alpha(src[q if q >= 0 else _neg(src, q)]) or is_digit(src[q if q >= 0 else _neg(src, q)]) else 0) else 0:
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((q := q + 1) - 1)) >= 0 else _neg(src, _i0)]
-        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-        mi = find_mac(spl)
-        ok = 1 if (1 if (1 if mi >= 0 and mac_def[mi if mi >= 0 else _neg(mac_def, mi)] else 0) and mac_val[mi if mi >= 0 else _neg(mac_val, mi)] >= 0 else 0) else 0
-        pool_len = spl
-        if 0 if ok else 1:
+    q += 1
+    while np > 0:
+        if 1 if q >= p_end or ft_tok[q if q >= 0 else _neg(ft_tok, q)] != 41 else 0:
             return 0
-        while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-            q += 1
-        if 1 if q < p_end and (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 59 or src[q if q >= 0 else _neg(src, q)] == 44 else 0) or src[q if q >= 0 else _neg(src, q)] == 41 else 0) else 0:
-            return 1
+        q += 1
+        np -= 1
+    if 1 if q < p_end and (1 if (1 if ft_tok[q if q >= 0 else _neg(ft_tok, q)] == 59 or ft_tok[q if q >= 0 else _neg(ft_tok, q)] == 44 else 0) or ft_tok[q if q >= 0 else _neg(ft_tok, q)] == 41 else 0) else 0:
+        return 1
     return 0
 
-def is_nonneg_rhs(q, p_end, vname):
-    global pool_len
-    if is_nonneg_atom(q, p_end):
+def is_nonneg_rhs_tok(q, p_end, vname):
+    if is_nonneg_atom_tok(q, p_end):
         return 1
-    while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-        q += 1
-    if 1 if q < p_end and is_alpha(src[q if q >= 0 else _neg(src, q)]) else 0:
-        spl = pool_len
-        while 1 if q < p_end and (1 if is_alpha(src[q if q >= 0 else _neg(src, q)]) or is_digit(src[q if q >= 0 else _neg(src, q)]) else 0) else 0:
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((q := q + 1) - 1)) >= 0 else _neg(src, _i0)]
-        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-        same = pool_eq(spl, vname)
-        pool_len = spl
-        if 0 if same else 1:
-            return 0
-        while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-            q += 1
-        if 1 if (1 if q < p_end and src[q if q >= 0 else _neg(src, q)] == 43 else 0) and (1 if q + 1 >= p_end or src[_i0 if (_i0 := q + 1) >= 0 else _neg(src, _i0)] != 43 else 0) else 0:
-            return is_nonneg_atom(q + 1, p_end)
+    if 1 if (1 if q < p_end and ft_tok[q if q >= 0 else _neg(ft_tok, q)] == 3 else 0) and pool_eq(ft_id[q if q >= 0 else _neg(ft_id, q)], vname) else 0:
+        if 1 if q + 1 < p_end and ft_tok[_i0 if (_i0 := q + 1) >= 0 else _neg(ft_tok, _i0)] == 43 else 0:
+            return is_nonneg_atom_tok(q + 2, p_end)
     return 0
 
 def scan_fn_nonneg(pnames, nparams):
-    global pool_len, n_nn_loc
+    global n_nn_loc
     n_nn_loc = 0
-    cname = _cast(_malloc(128 * 4, 1890), _I32)
-    cok = _cast(_malloc(128 * 4, 1891), _I32)
+    cname = _cast(_malloc(128 * 4, 2149), _I32)
+    cok = _cast(_malloc(128 * 4, 2150), _I32)
     nc = 0
-    p = src_pos
-    p_end = fn_end_pos
+    k = 1
+    k_end = fn_end_pos
     in_int_decl = 0
-    prev_dec = 0
-    while p < p_end:
-        c = src[p if p >= 0 else _neg(src, p)]
-        if 1 if (1 if (1 if c == 32 or c == 9 else 0) or c == 10 else 0) or c == 13 else 0:
-            p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            p += 2
-            while 1 if p < p_end and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            p += 2
-            while 1 if p + 1 < p_end and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                p += 1
-            if p + 1 < p_end:
-                p += 2
-            continue
-        if 1 if c == 34 or c == 39 else 0:
-            q = c
-            p += 1
-            while 1 if p < p_end and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < p_end else 0:
-                    p += 2
-                else:
-                    p += 1
-            if p < p_end:
-                p += 1
-            prev_dec = 0
-            continue
-        if 1 if (1 if c == 43 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 43 else 0:
-            p += 2
-            prev_dec = 0
-            continue
-        if 1 if (1 if c == 45 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 45 else 0:
-            p += 2
-            prev_dec = 1
-            continue
-        if 1 if (1 if (1 if (1 if c == 59 or c == 123 else 0) or c == 125 else 0) or c == 40 else 0) or c == 41 else 0:
+    prev_t = 123
+    while k < k_end:
+        t = ft_tok[k]
+        if 1 if (1 if (1 if (1 if (1 if t == 59 or t == 123 else 0) or t == 125 else 0) or t == 40 else 0) or t == 41 else 0) or t == 42 else 0:
             in_int_decl = 0
-            prev_dec = 0
-            p += 1
+            prev_t = t
+            k += 1
             continue
-        if c == 42:
+        if t == 10:
+            if 1 if (1 if k + 1 < k_end and ft_tok[k + 1] != 41 else 0) and ft_tok[k + 1] != 42 else 0:
+                in_int_decl = 1
+            prev_t = t
+            k += 1
+            continue
+        if 1 if (1 if (1 if (1 if (1 if (1 if (1 if t == 11 or t == 130 else 0) or t == 131 else 0) or t == 132 else 0) or t == 133 else 0) or t == 136 else 0) or t == 137 else 0) or t == 138 else 0:
             in_int_decl = 0
-            prev_dec = 0
-            p += 1
+            prev_t = t
+            k += 1
             continue
-        if is_alpha(c):
-            spl = pool_len
-            while 1 if p < p_end and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-            if pool_eq_lit(spl, 105, 110, 116, 0, 0, 0, 0, 0):
-                pool_len = spl
-                q = p
-                while 1 if q < p_end and (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) else 0:
-                    q += 1
-                if 1 if (1 if q < p_end and src[q if q >= 0 else _neg(src, q)] != 41 else 0) and src[q if q >= 0 else _neg(src, q)] != 42 else 0:
-                    in_int_decl = 1
-                prev_dec = 0
-                continue
-            if 1 if (1 if (1 if (1 if (1 if (1 if (1 if pool_eq_lit(spl, 99, 104, 97, 114, 0, 0, 0, 0) or pool_eq_lit(spl, 115, 104, 111, 114, 116, 0, 0, 0) else 0) or pool_eq_lit(spl, 108, 111, 110, 103, 0, 0, 0, 0) else 0) or pool_eq_lit(spl, 117, 110, 115, 105, 103, 110, 101, 100) else 0) or pool_eq_lit(spl, 115, 105, 103, 110, 101, 100, 0, 0) else 0) or pool_eq_lit(spl, 118, 111, 105, 100, 0, 0, 0, 0) else 0) or pool_eq_lit(spl, 99, 111, 110, 115, 116, 0, 0, 0) else 0) or pool_eq_lit(spl, 115, 116, 97, 116, 105, 99, 0, 0) else 0:
-                pool_len = spl
-                in_int_decl = 0
-                prev_dec = 0
-                continue
+        if t == 3:
+            id_s = ft_id[k]
             if in_int_decl:
-                q = p
-                while 1 if q < p_end and (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) else 0:
-                    q += 1
                 is_p = 0
                 pi = 0
                 while pi < nparams:
-                    if pool_eq(pnames[pi], spl):
+                    if pool_eq(pnames[pi], id_s):
                         is_p = 1
                     pi += 1
                 dup = -1
                 ci = 0
                 while ci < nc:
-                    if pool_eq(cname[ci], spl):
+                    if pool_eq(cname[ci], id_s):
                         dup = ci
                     ci += 1
-                if 1 if (1 if (0 if is_p else 1) and (0 if is_esc_name(spl) else 1) else 0) and (1 if q >= p_end or src[q if q >= 0 else _neg(src, q)] != 91 else 0) else 0:
+                if 1 if (1 if (0 if is_p else 1) and (0 if is_esc_name(id_s) else 1) else 0) and (1 if k + 1 >= k_end or ft_tok[k + 1] != 91 else 0) else 0:
                     ok_init = 1
-                    if 1 if (1 if q < p_end and src[q if q >= 0 else _neg(src, q)] == 61 else 0) and (1 if q + 1 >= p_end or src[_i0 if (_i0 := q + 1) >= 0 else _neg(src, _i0)] != 61 else 0) else 0:
-                        ok_init = is_nonneg_atom(q + 1, p_end)
+                    if 1 if k + 1 < k_end and ft_tok[k + 1] == 61 else 0:
+                        ok_init = is_nonneg_atom_tok(k + 2, k_end)
                     if dup >= 0:
                         if 0 if ok_init else 1:
                             cok[dup if dup >= 0 else _neg(cok, dup)] = 0
-                        pool_len = spl
                     elif nc < 128:
-                        cname[nc] = spl
+                        cname[nc] = id_s
                         cok[nc] = ok_init
                         nc += 1
-                    else:
-                        pool_len = spl
                 else:
                     if dup >= 0:
                         cok[dup if dup >= 0 else _neg(cok, dup)] = 0
-                    pool_len = spl
-                if 1 if q < p_end and src[q if q >= 0 else _neg(src, q)] == 61 else 0:
+                if 1 if k + 1 < k_end and ft_tok[k + 1] == 61 else 0:
                     in_int_decl = 0
-                prev_dec = 0
+                prev_t = 3
+                k += 1
                 continue
             ci = 0
             while ci < nc:
-                if 1 if cok[ci] and pool_eq(cname[ci], spl) else 0:
-                    if prev_dec:
+                if 1 if cok[ci] and pool_eq(cname[ci], id_s) else 0:
+                    if prev_t == 29:
                         cok[ci] = 0
                         break
-                    q = p
-                    while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-                        q += 1
-                    if q < p_end:
-                        nc1 = src[q if q >= 0 else _neg(src, q)]
-                        nc2 = src[_i0 if (_i0 := q + 1) >= 0 else _neg(src, _i0)] if q + 1 < p_end else 0
-                        nc3 = src[_i0 if (_i0 := q + 2) >= 0 else _neg(src, _i0)] if q + 2 < p_end else 0
-                        if 1 if nc1 == 45 and nc2 == 45 else 0:
+                    if k + 1 < k_end:
+                        nt = ft_tok[k + 1]
+                        if nt == 29:
                             cok[ci] = 0
-                        elif 1 if nc1 == 43 and nc2 == 43 else 0:
+                        elif nt == 28:
                             pass
-                        elif 1 if nc1 == 43 and nc2 == 61 else 0:
-                            if 0 if is_nonneg_atom(q + 2, p_end) else 1:
+                        elif nt == 30:
+                            if 0 if is_nonneg_atom_tok(k + 2, k_end) else 1:
                                 cok[ci] = 0
-                        elif 1 if nc1 == 61 and nc2 != 61 else 0:
-                            if 0 if is_nonneg_rhs(q + 1, p_end, cname[ci]) else 1:
+                        elif nt == 61:
+                            if 0 if is_nonneg_rhs_tok(k + 2, k_end, cname[ci]) else 1:
                                 cok[ci] = 0
-                        elif 1 if (1 if (1 if (1 if (1 if (1 if (1 if nc1 == 45 or nc1 == 42 else 0) or nc1 == 47 else 0) or nc1 == 37 else 0) or nc1 == 38 else 0) or nc1 == 124 else 0) or nc1 == 94 else 0) and nc2 == 61 else 0:
+                        elif 1 if nt >= 31 and nt <= 36 else 0:
                             cok[ci] = 0
-                        elif 1 if (1 if (1 if nc1 == 60 and nc2 == 60 else 0) or (1 if nc1 == 62 and nc2 == 62 else 0) else 0) and nc3 == 61 else 0:
+                        elif 1 if (1 if (1 if (1 if nt == 38 or nt == 124 else 0) or nt == 94 else 0) and k + 2 < k_end else 0) and ft_tok[k + 2] == 61 else 0:
                             cok[ci] = 0
                     break
                 ci += 1
-            pool_len = spl
-            prev_dec = 0
+            prev_t = 3
+            k += 1
             continue
-        prev_dec = 0
-        p += 1
+        prev_t = t
+        k += 1
     ci = 0
     while ci < nc:
         if 1 if (1 if cok[ci] and (0 if is_esc_name(cname[ci]) else 1) else 0) and n_nn_loc < 128 else 0:
             nn_loc_name[_i0 if (_i0 := ((n_nn_loc := n_nn_loc + 1) - 1)) >= 0 else _neg(nn_loc_name, _i0)] = cname[ci]
         ci += 1
-    _free(cname, 2022)
-    _free(cok, 2023)
+    _free(cname, 2241)
+    _free(cok, 2242)
 
 def find_fn(name_off):
     i = 0
@@ -2730,18 +2938,15 @@ def parse_primary():
             call_line = src_line
             prev_calls = n_eu_calls
             next_tok()
-            args = _cast(_malloc(32 * 4, 2200), _I32)
-            arg_precs = _cast(_malloc(32 * 4, 2201), _I32)
+            args = _cast(_malloc(32 * 4, 2419), _I32)
+            arg_precs = _cast(_malloc(32 * 4, 2420), _I32)
             nargs = 0
             is_pf = pool_eq_lit(name, 112, 114, 105, 110, 116, 102, 0, 0)
             is_fpf = pool_eq_lit(name, 102, 112, 114, 105, 110, 116, 102, 0)
             if tok != 41:
                 while 1:
                     if 1 if (1 if (1 if (1 if is_pf and nargs == 0 else 0) or (1 if is_fpf and nargs == 1 else 0) else 0) and tok == 2 else 0) and str_is_plain_ascii() else 0:
-                        q = src_pos
-                        while 1 if q < src_len and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-                            q += 1
-                        if 1 if q < src_len and (1 if src[q if q >= 0 else _neg(src, q)] == 44 or src[q if q >= 0 else _neg(src, q)] == 41 else 0) else 0:
+                        if 1 if ft_pos < n_ft and (1 if ft_tok[ft_pos if ft_pos >= 0 else _neg(ft_tok, ft_pos)] == 44 or ft_tok[ft_pos if ft_pos >= 0 else _neg(ft_tok, ft_pos)] == 41 else 0) else 0:
                             ps = epos
                             e_py_str_body()
                             eend()
@@ -2788,8 +2993,8 @@ def parse_primary():
                 e_s6(95, 108, 101, 110, 103, 116)
                 e_s4(104, 40, 41, 0)
                 eend()
-                _free(args, 2260)
-                _free(arg_precs, 2261)
+                _free(args, 2477)
+                _free(arg_precs, 2478)
                 expr_is_ptr = 0
                 expr_is_u32 = 0
                 expr_sz = 4
@@ -2818,8 +3023,8 @@ def parse_primary():
                 e_int(src_line)
             ech(41)
             eend()
-            _free(args, 2290)
-            _free(arg_precs, 2291)
+            _free(args, 2507)
+            _free(arg_precs, 2508)
             expr_is_ptr = get_fn_ret(name)
             expr_is_u32 = 0
             expr_sz = 8 if expr_is_ptr else 4
@@ -3003,16 +3208,12 @@ def parse_primary():
     return 0
 
 def parse_unary():
-    global src_pos, src_line, pool_len, epos, tok, tok_is_uns, tok_num_str, expr_is_ptr, expr_is_u32, expr_sz, expr_prec, expr_nonneg, expr_is_var, in_sizeof
+    global epos, expr_is_ptr, expr_is_u32, expr_sz, expr_prec, expr_nonneg, expr_is_var, in_sizeof
     if tok == 134:
         next_tok()
         sz = 4
         if tok == 40:
-            saved_pos = src_pos
-            saved_line = src_line
-            saved_pool = pool_len
-            saved_uns = tok_is_uns
-            saved_nstr = tok_num_str
+            saved_ft = ft_pos
             next_tok()
             if is_type_tok(tok):
                 bt = parse_base_type()
@@ -3028,12 +3229,7 @@ def parse_unary():
                 else:
                     sz = bt_size(bt)
             else:
-                src_pos = saved_pos
-                src_line = saved_line
-                pool_len = saved_pool
-                tok_is_uns = saved_uns
-                tok_num_str = saved_nstr
-                tok = 40
+                ft_restore(saved_ft)
                 saved_epos = epos
                 in_sizeof += 1
                 parse_unary()
@@ -3058,9 +3254,7 @@ def parse_unary():
         expr_is_var = 0
         return s
     if tok == 40:
-        saved_pos = src_pos
-        saved_line = src_line
-        saved_pool = pool_len
+        saved_ft = ft_pos
         next_tok()
         if is_type_tok(tok):
             bt = parse_base_type()
@@ -3159,10 +3353,7 @@ def parse_unary():
             expr_is_ptr = 0
             expr_is_var = 0
             return s
-        src_pos = saved_pos
-        src_line = saved_line
-        pool_len = saved_pool
-        tok = 40
+        ft_restore(saved_ft)
     if tok == 38:
         next_tok()
         if tok == 3:
@@ -3900,11 +4091,9 @@ def parse_ternary():
     return c
 
 def parse_assign():
-    global src_pos, src_line, pool_len, epos, tok, tok_id, n_eu_mod, expr_is_ptr, expr_is_u32, expr_sz, expr_prec, expr_nonneg, expr_is_var
+    global epos, n_eu_mod, expr_is_ptr, expr_is_u32, expr_sz, expr_prec, expr_nonneg, expr_is_var
     if tok == 42:
-        saved_pos = src_pos
-        saved_line = src_line
-        saved_pool = pool_len
+        saved_ft = ft_pos
         saved_epos = epos
         next_tok()
         lhs = parse_unary()
@@ -3926,15 +4115,10 @@ def parse_assign():
             expr_nonneg = 0
             expr_is_var = 0
             return s
-        src_pos = saved_pos
-        src_line = saved_line
-        pool_len = saved_pool
+        ft_restore(saved_ft)
         epos = saved_epos
-        tok = 42
     if tok == 3:
-        saved_pos = src_pos
-        saved_line = src_line
-        saved_pool = pool_len
+        saved_ft = ft_pos
         name = tok_id
         next_tok()
         if 1 if tok == 61 or (1 if tok >= 30 and tok <= 36 else 0) else 0:
@@ -4147,19 +4331,15 @@ def parse_assign():
             expr_is_var = 0
             return s
         if tok == 91:
-            after_br = src_pos
             depth = 1
-            p = src_pos
-            while 1 if p < src_len and depth > 0 else 0:
-                if src[p if p >= 0 else _neg(src, p)] == 91:
+            p = ft_pos
+            while 1 if p < n_ft and depth > 0 else 0:
+                if ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 91:
                     depth += 1
-                elif src[p if p >= 0 else _neg(src, p)] == 93:
+                elif ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 93:
                     depth -= 1
                 p += 1
-            while 1 if p < src_len and (1 if src[p if p >= 0 else _neg(src, p)] == 32 or src[p if p >= 0 else _neg(src, p)] == 9 else 0) else 0:
-                p += 1
-            if 1 if (1 if p < src_len and src[p if p >= 0 else _neg(src, p)] == 61 else 0) and (1 if p + 1 >= src_len or src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] != 61 else 0) else 0:
-                src_pos = after_br
+            if 1 if p < n_ft and ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 61 else 0:
                 next_tok()
                 idx = parse_expr()
                 expect(93)
@@ -4181,22 +4361,16 @@ def parse_assign():
                 expr_nonneg = 0
                 expr_is_var = 0
                 return s
-        src_pos = saved_pos
-        src_line = saved_line
-        pool_len = saved_pool
-        tok = 3
-        tok_id = name
+        ft_restore(saved_ft)
     return parse_ternary()
 
 def parse_expr():
     return parse_assign()
 
 def emit_expr_stmt_body():
-    global src_pos, src_line, pool_len, epos, tok, tok_id
+    global epos
     if tok == 42:
-        saved_pos = src_pos
-        saved_line = src_line
-        saved_pool = pool_len
+        saved_ft = ft_pos
         saved_epos = epos
         next_tok()
         lhs = parse_unary()
@@ -4213,15 +4387,10 @@ def emit_expr_stmt_body():
             o_str(_str(b"[0] = "))
             print_ebuf(rhs)
             return
-        src_pos = saved_pos
-        src_line = saved_line
-        pool_len = saved_pool
+        ft_restore(saved_ft)
         epos = saved_epos
-        tok = 42
     if tok == 3:
-        saved_pos = src_pos
-        saved_line = src_line
-        saved_pool = pool_len
+        saved_ft = ft_pos
         name = tok_id
         next_tok()
         if 1 if tok == 28 or tok == 29 else 0:
@@ -4365,19 +4534,15 @@ def emit_expr_stmt_body():
                     print_ebuf(rhs)
             return
         if tok == 91:
-            after_br = src_pos
             depth = 1
-            p = src_pos
-            while 1 if p < src_len and depth > 0 else 0:
-                if src[p if p >= 0 else _neg(src, p)] == 91:
+            p = ft_pos
+            while 1 if p < n_ft and depth > 0 else 0:
+                if ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 91:
                     depth += 1
-                elif src[p if p >= 0 else _neg(src, p)] == 93:
+                elif ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 93:
                     depth -= 1
                 p += 1
-            while 1 if p < src_len and (1 if src[p if p >= 0 else _neg(src, p)] == 32 or src[p if p >= 0 else _neg(src, p)] == 9 else 0) else 0:
-                p += 1
-            if 1 if (1 if p < src_len and src[p if p >= 0 else _neg(src, p)] == 61 else 0) and (1 if p + 1 >= src_len or src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] != 61 else 0) else 0:
-                src_pos = after_br
+            if 1 if p < n_ft and ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 61 else 0:
                 next_tok()
                 idx = parse_expr()
                 idx_nn = expr_nonneg
@@ -4408,13 +4573,80 @@ def emit_expr_stmt_body():
                 o_str(_str(b"] = "))
                 print_ebuf(rhs)
                 return
-        src_pos = saved_pos
-        src_line = saved_line
-        pool_len = saved_pool
-        tok = 3
-        tok_id = name
+        ft_restore(saved_ft)
     e = parse_expr()
     print_ebuf(e)
+
+def pc_prim():
+    if tok == 40:
+        next_tok()
+        v = pc_bor()
+        expect(41)
+        return v
+    if tok != 1:
+        expect(1)
+    v = tok_num
+    next_tok()
+    return v
+
+def pc_un():
+    if tok == 45:
+        next_tok()
+        return -pc_un()
+    if tok == 43:
+        next_tok()
+        return pc_un()
+    if tok == 126:
+        next_tok()
+        return ~pc_un()
+    if tok == 33:
+        next_tok()
+        return 0 if pc_un() else 1
+    return pc_prim()
+
+def pc_mul():
+    v = pc_un()
+    while 1 if (1 if tok == 42 or tok == 47 else 0) or tok == 37 else 0:
+        op = tok
+        next_tok()
+        r = pc_un()
+        if op == 42:
+            v = v * r
+        elif r != 0:
+            v = _cdiv(v, r) if op == 47 else _cmod(v, r)
+    return v
+
+def pc_add():
+    v = pc_mul()
+    while 1 if tok == 43 or tok == 45 else 0:
+        op = tok
+        next_tok()
+        r = pc_mul()
+        v = v + r if op == 43 else v - r
+    return v
+
+def pc_shift():
+    v = pc_add()
+    while 1 if tok == 26 or tok == 27 else 0:
+        op = tok
+        next_tok()
+        r = pc_add()
+        v = v << r if op == 26 else v >> r
+    return v
+
+def pc_bor():
+    v = pc_shift()
+    while 1 if (1 if tok == 38 or tok == 94 else 0) or tok == 124 else 0:
+        op = tok
+        next_tok()
+        r = pc_shift()
+        if op == 38:
+            v = v & r
+        elif op == 94:
+            v = v ^ r
+        else:
+            v = v | r
+    return v
 
 def parse_local_decl():
     global epos
@@ -4434,10 +4666,7 @@ def parse_local_decl():
         arr_n = 0
         if tok == 91:
             next_tok()
-            if tok != 1:
-                expect(1)
-            arr_n = tok_num
-            next_tok()
+            arr_n = pc_bor()
             expect(93)
             pk = bt
         check_unsigned_scalar(name, bt, pk, arr_n)
@@ -4547,59 +4776,20 @@ def parse_block():
     n_loc = saved_loc
 
 def loop_body_has_continue():
-    global pool_len
     if 1 if (1 if (1 if tok == 18 or tok == 12 else 0) or tok == 14 else 0) or tok == 15 else 0:
         return 1
     if tok != 123:
         return 0
-    p = src_pos
+    p = ft_pos
     depth = 1
-    while 1 if p < src_len and depth > 0 else 0:
-        c = src[p if p >= 0 else _neg(src, p)]
-        if 1 if (1 if (1 if c == 32 or c == 9 else 0) or c == 10 else 0) or c == 13 else 0:
-            p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            p += 2
-            while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            p += 2
-            while 1 if p + 1 < src_len and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                p += 1
-            if p + 1 < src_len:
-                p += 2
-            continue
-        if 1 if c == 34 or c == 39 else 0:
-            q = c
-            p += 1
-            while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < src_len else 0:
-                    p += 2
-                else:
-                    p += 1
-            if p < src_len:
-                p += 1
-            continue
-        if c == 123:
+    while 1 if p < n_ft and depth > 0 else 0:
+        t = ft_tok[p if p >= 0 else _neg(ft_tok, p)]
+        if t == 123:
             depth += 1
-            p += 1
-            continue
-        if c == 125:
+        elif t == 125:
             depth -= 1
-            p += 1
-            continue
-        if is_alpha(c):
-            saved_pl = pool_len
-            while 1 if p < src_len and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-            is_cont = pool_eq_lit(saved_pl, 99, 111, 110, 116, 105, 110, 117, 101)
-            pool_len = saved_pl
-            if is_cont:
-                return 1
-            continue
+        elif t == 18:
+            return 1
         p += 1
     return 0
 
@@ -4607,34 +4797,10 @@ def find_stmt_end(start_p, first_tok):
     if first_tok == 123:
         p = start_p
         depth = 1
-        while 1 if p < src_len and depth > 0 else 0:
-            c = src[p if p >= 0 else _neg(src, p)]
-            if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-                p += 2
-                while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                    p += 1
-                continue
-            if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-                p += 2
-                while 1 if p + 1 < src_len and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                    p += 1
-                if p + 1 < src_len:
-                    p += 2
-                continue
-            if 1 if c == 34 or c == 39 else 0:
-                q = c
-                p += 1
-                while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                    if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < src_len else 0:
-                        p += 2
-                    else:
-                        p += 1
-                if p < src_len:
-                    p += 1
-                continue
-            if c == 123:
+        while 1 if p < n_ft and depth > 0 else 0:
+            if ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 123:
                 depth += 1
-            elif c == 125:
+            elif ft_tok[p if p >= 0 else _neg(ft_tok, p)] == 125:
                 depth -= 1
             p += 1
         return p if depth == 0 else -1
@@ -4642,243 +4808,109 @@ def find_stmt_end(start_p, first_tok):
         return -1
     p = start_p
     pdepth = 0
-    while p < src_len:
-        c = src[p if p >= 0 else _neg(src, p)]
-        if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            p += 2
-            while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < src_len else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            p += 2
-            while 1 if p + 1 < src_len and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                p += 1
-            if p + 1 < src_len:
-                p += 2
-            continue
-        if 1 if c == 34 or c == 39 else 0:
-            q = c
-            p += 1
-            while 1 if p < src_len and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < src_len else 0:
-                    p += 2
-                else:
-                    p += 1
-            if p < src_len:
-                p += 1
-            continue
-        if c == 40:
+    while p < n_ft:
+        t = ft_tok[p if p >= 0 else _neg(ft_tok, p)]
+        if t == 40:
             pdepth += 1
-        elif c == 41:
+        elif t == 41:
             pdepth -= 1
-        elif 1 if c == 59 and pdepth == 0 else 0:
+        elif 1 if t == 59 and pdepth == 0 else 0:
             return p + 1
-        elif 1 if c == 123 or c == 125 else 0:
+        elif 1 if t == 123 or t == 125 else 0:
             return -1
         p += 1
     return -1
 
 def scan_var_modified(p_start, p_end, v1, v2):
-    global pool_len
     p = p_start
-    prev_ch = 123
-    prev_incdec = 0
+    prev_t = 123
     while p < p_end:
-        c = src[p if p >= 0 else _neg(src, p)]
-        if 1 if (1 if (1 if c == 32 or c == 9 else 0) or c == 10 else 0) or c == 13 else 0:
-            p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            p += 2
-            while 1 if p < p_end and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            p += 2
-            while 1 if p + 1 < p_end and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                p += 1
-            if p + 1 < p_end:
-                p += 2
-            continue
-        if 1 if c == 34 or c == 39 else 0:
-            q = c
-            p += 1
-            while 1 if p < p_end and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < p_end else 0:
-                    p += 2
-                else:
-                    p += 1
-            if p < p_end:
-                p += 1
-            prev_ch = q
-            prev_incdec = 0
-            continue
-        if 1 if (1 if (1 if c == 43 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 43 else 0) or (1 if (1 if c == 45 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 45 else 0) else 0:
-            p += 2
-            prev_ch = c
-            prev_incdec = 1
-            continue
-        if c == 38:
-            prev_incdec = 0
-            if 1 if p + 1 < p_end and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 38 else 0:
-                p += 2
-                prev_ch = 38
-                continue
-            is_u = 0 if (1 if (1 if (1 if is_alpha(prev_ch) or is_digit(prev_ch) else 0) or prev_ch == 41 else 0) or prev_ch == 93 else 0) else 1
-            p += 1
-            if is_u:
-                while 1 if p < p_end and (1 if src[p if p >= 0 else _neg(src, p)] == 32 or src[p if p >= 0 else _neg(src, p)] == 9 else 0) else 0:
-                    p += 1
-                if 1 if p < p_end and is_alpha(src[p if p >= 0 else _neg(src, p)]) else 0:
-                    spl = pool_len
-                    while 1 if p < p_end and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-                    hit = 1 if pool_eq(spl, v1) or (1 if v2 >= 0 and pool_eq(spl, v2) else 0) else 0
-                    pool_len = spl
-                    if hit:
-                        return 1
-                    prev_ch = 97
-                    continue
-            prev_ch = 38
-            continue
-        if is_alpha(c):
-            spl = pool_len
-            while 1 if p < p_end and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-            hit = 1 if pool_eq(spl, v1) or (1 if v2 >= 0 and pool_eq(spl, v2) else 0) else 0
-            pool_len = spl
-            if hit:
-                if prev_incdec:
+        t = ft_tok[p if p >= 0 else _neg(ft_tok, p)]
+        if t == 38:
+            is_u = 0 if (1 if (1 if (1 if prev_t == 3 or prev_t == 1 else 0) or prev_t == 41 else 0) or prev_t == 93 else 0) else 1
+            if 1 if (1 if is_u and p + 1 < p_end else 0) and ft_tok[_i0 if (_i0 := p + 1) >= 0 else _neg(ft_tok, _i0)] == 3 else 0:
+                id_s = ft_id[_i0 if (_i0 := p + 1) >= 0 else _neg(ft_id, _i0)]
+                if 1 if pool_eq(id_s, v1) or (1 if v2 >= 0 and pool_eq(id_s, v2) else 0) else 0:
                     return 1
-                q = p
-                while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-                    q += 1
-                if q < p_end:
-                    nc = src[q if q >= 0 else _neg(src, q)]
-                    nc2 = src[_i0 if (_i0 := q + 1) >= 0 else _neg(src, _i0)] if q + 1 < p_end else 0
-                    nc3 = src[_i0 if (_i0 := q + 2) >= 0 else _neg(src, _i0)] if q + 2 < p_end else 0
-                    if 1 if nc == 61 and nc2 != 61 else 0:
-                        return 1
-                    if 1 if (1 if nc == 43 and nc2 == 43 else 0) or (1 if nc == 45 and nc2 == 45 else 0) else 0:
-                        return 1
-                    if 1 if (1 if (1 if (1 if (1 if (1 if (1 if (1 if nc == 43 or nc == 45 else 0) or nc == 42 else 0) or nc == 47 else 0) or nc == 37 else 0) or nc == 38 else 0) or nc == 124 else 0) or nc == 94 else 0) and nc2 == 61 else 0:
-                        return 1
-                    if 1 if (1 if (1 if nc == 60 and nc2 == 60 else 0) or (1 if nc == 62 and nc2 == 62 else 0) else 0) and nc3 == 61 else 0:
-                        return 1
-            prev_ch = 97
-            prev_incdec = 0
+                prev_t = 3
+                p += 2
+                continue
+            prev_t = 38
+            p += 1
             continue
-        prev_ch = c
-        prev_incdec = 0
+        if t == 3:
+            id_s = ft_id[p if p >= 0 else _neg(ft_id, p)]
+            if 1 if pool_eq(id_s, v1) or (1 if v2 >= 0 and pool_eq(id_s, v2) else 0) else 0:
+                if 1 if prev_t == 28 or prev_t == 29 else 0:
+                    return 1
+                if p + 1 < p_end:
+                    nt = ft_tok[_i0 if (_i0 := p + 1) >= 0 else _neg(ft_tok, _i0)]
+                    if 1 if nt == 61 or (1 if nt >= 28 and nt <= 36 else 0) else 0:
+                        return 1
+                    if 1 if (1 if (1 if (1 if nt == 38 or nt == 124 else 0) or nt == 94 else 0) and p + 2 < p_end else 0) and ft_tok[_i0 if (_i0 := p + 2) >= 0 else _neg(ft_tok, _i0)] == 61 else 0:
+                        return 1
+            prev_t = 3
+            p += 1
+            continue
+        prev_t = t
         p += 1
     return 0
 
 def var_dead_in_range(p_start, p_end, vname):
-    global pool_len
     p = p_start
     depth = 0
     uncond = 1
     in_for_init = 0
     while p < p_end:
-        c = src[p if p >= 0 else _neg(src, p)]
-        if 1 if (1 if (1 if c == 32 or c == 9 else 0) or c == 10 else 0) or c == 13 else 0:
-            p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0:
-            p += 2
-            while 1 if p < p_end and src[p if p >= 0 else _neg(src, p)] != 10 else 0:
-                p += 1
-            continue
-        if 1 if (1 if c == 47 and p + 1 < p_end else 0) and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 42 else 0:
-            p += 2
-            while 1 if p + 1 < p_end and (0 if (1 if src[p if p >= 0 else _neg(src, p)] == 42 and src[_i0 if (_i0 := p + 1) >= 0 else _neg(src, _i0)] == 47 else 0) else 1) else 0:
-                p += 1
-            if p + 1 < p_end:
-                p += 2
-            continue
-        if 1 if c == 34 or c == 39 else 0:
-            q = c
-            p += 1
-            while 1 if p < p_end and src[p if p >= 0 else _neg(src, p)] != q else 0:
-                if 1 if src[p if p >= 0 else _neg(src, p)] == 92 and p + 1 < p_end else 0:
-                    p += 2
-                else:
-                    p += 1
-            if p < p_end:
-                p += 1
-            continue
-        if c == 123:
+        t = ft_tok[p if p >= 0 else _neg(ft_tok, p)]
+        if t == 123:
             depth += 1
             uncond = 0
             in_for_init = 0
             p += 1
             continue
-        if c == 125:
+        if t == 125:
             depth -= 1
             uncond = 0
             in_for_init = 0
             p += 1
             continue
-        if c == 59:
+        if t == 59:
             in_for_init = 0
             p += 1
             continue
-        if is_alpha(c):
-            spl = pool_len
-            while 1 if p < p_end and (1 if is_alpha(src[p if p >= 0 else _neg(src, p)]) or is_digit(src[p if p >= 0 else _neg(src, p)]) else 0) else 0:
-                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((p := p + 1) - 1)) >= 0 else _neg(src, _i0)]
-            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-            if 1 if (1 if depth == 0 and uncond else 0) and pool_eq_lit(spl, 102, 111, 114, 0, 0, 0, 0, 0) else 0:
-                pool_len = spl
-                q = p
-                while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-                    q += 1
-                if 1 if q < p_end and src[q if q >= 0 else _neg(src, q)] == 40 else 0:
-                    p = q + 1
-                    in_for_init = 1
-                    continue
-                uncond = 0
+        if 1 if (1 if depth == 0 and uncond else 0) and t == 15 else 0:
+            if 1 if p + 1 < p_end and ft_tok[_i0 if (_i0 := p + 1) >= 0 else _neg(ft_tok, _i0)] == 40 else 0:
+                p += 2
+                in_for_init = 1
                 continue
-            if 1 if (1 if (1 if (1 if (1 if pool_eq_lit(spl, 105, 102, 0, 0, 0, 0, 0, 0) or pool_eq_lit(spl, 101, 108, 115, 101, 0, 0, 0, 0) else 0) or pool_eq_lit(spl, 119, 104, 105, 108, 101, 0, 0, 0) else 0) or pool_eq_lit(spl, 114, 101, 116, 117, 114, 110, 0, 0) else 0) or pool_eq_lit(spl, 98, 114, 101, 97, 107, 0, 0, 0) else 0) or pool_eq_lit(spl, 99, 111, 110, 116, 105, 110, 117, 101) else 0:
-                pool_len = spl
-                uncond = 0
-                in_for_init = 0
-                continue
-            hit = pool_eq(spl, vname)
-            pool_len = spl
-            if hit:
-                if 1 if depth == 0 and uncond else 0:
-                    q = p
-                    while 1 if q < p_end and (1 if (1 if (1 if src[q if q >= 0 else _neg(src, q)] == 32 or src[q if q >= 0 else _neg(src, q)] == 9 else 0) or src[q if q >= 0 else _neg(src, q)] == 10 else 0) or src[q if q >= 0 else _neg(src, q)] == 13 else 0) else 0:
-                        q += 1
-                    if 1 if (1 if q < p_end and src[q if q >= 0 else _neg(src, q)] == 61 else 0) and (1 if q + 1 >= p_end or src[_i0 if (_i0 := q + 1) >= 0 else _neg(src, _i0)] != 61 else 0) else 0:
-                        r = q + 1
-                        rhs_ok = 1
-                        while 1 if r < p_end and src[r if r >= 0 else _neg(src, r)] != 59 else 0:
-                            if is_alpha(src[r if r >= 0 else _neg(src, r)]):
-                                rpl = pool_len
-                                while 1 if r < p_end and (1 if is_alpha(src[r if r >= 0 else _neg(src, r)]) or is_digit(src[r if r >= 0 else _neg(src, r)]) else 0) else 0:
-                                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = src[_i0 if (_i0 := ((r := r + 1) - 1)) >= 0 else _neg(src, _i0)]
-                                pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-                                if pool_eq(rpl, vname):
-                                    rhs_ok = 0
-                                pool_len = rpl
-                                if 0 if rhs_ok else 1:
-                                    break
-                                continue
-                            if 1 if src[r if r >= 0 else _neg(src, r)] == 123 or src[r if r >= 0 else _neg(src, r)] == 125 else 0:
-                                rhs_ok = 0
-                                break
-                            r += 1
-                        if rhs_ok:
-                            return 1
+            uncond = 0
+            p += 1
+            continue
+        if 1 if t >= 12 and t <= 18 else 0:
+            uncond = 0
+            in_for_init = 0
+            p += 1
+            continue
+        if t == 3:
+            if pool_eq(ft_id[p if p >= 0 else _neg(ft_id, p)], vname):
+                if 1 if (1 if (1 if depth == 0 and uncond else 0) and p + 1 < p_end else 0) and ft_tok[_i0 if (_i0 := p + 1) >= 0 else _neg(ft_tok, _i0)] == 61 else 0:
+                    r = p + 2
+                    rhs_ok = 1
+                    while 1 if r < p_end and ft_tok[r if r >= 0 else _neg(ft_tok, r)] != 59 else 0:
+                        if 1 if ft_tok[r if r >= 0 else _neg(ft_tok, r)] == 3 and pool_eq(ft_id[r if r >= 0 else _neg(ft_id, r)], vname) else 0:
+                            rhs_ok = 0
+                            break
+                        if 1 if ft_tok[r if r >= 0 else _neg(ft_tok, r)] == 123 or ft_tok[r if r >= 0 else _neg(ft_tok, r)] == 125 else 0:
+                            rhs_ok = 0
+                            break
+                        r += 1
+                    if rhs_ok:
+                        return 1
                 return 0
             if in_for_init:
                 uncond = 0
                 in_for_init = 0
-            continue
         p += 1
     return 1
 
@@ -4894,7 +4926,7 @@ def parse_stmt_or_block():
         parse_stmt()
 
 def parse_stmt():
-    global src_pos, src_line, pool_len, epos, tok, tok_num, tok_id, tok_is_uns, tok_num_str, n_loc, loop_depth, outer_loop_start, indent, for_id
+    global epos, n_loc, loop_depth, outer_loop_start, indent, for_id
     epos = 0
     eu_reset()
     if tok == 123:
@@ -4961,7 +4993,7 @@ def parse_stmt():
         epos = 0
         saved_ols = outer_loop_start
         if loop_depth == 0:
-            outer_loop_start = src_pos
+            outer_loop_start = ft_pos
         loop_depth += 1
         indent += 1
         parse_stmt_or_block()
@@ -4970,19 +5002,12 @@ def parse_stmt():
         outer_loop_start = saved_ols
         return
     if tok == 15:
-        for_start_pos = src_pos
+        for_start_pos = ft_pos
         next_tok()
         expect(40)
         saved_loc = n_loc
         if 0 if opt_trap else 1:
-            sp_pos = src_pos
-            sp_line = src_line
-            sp_tok = tok
-            sp_num = tok_num
-            sp_id = tok_id
-            sp_uns = tok_is_uns
-            sp_nstr = tok_num_str
-            sp_pl = pool_len
+            sp_ft = ft_pos
             ok_r = 1
             decl_in_for = 0
             if tok == 10:
@@ -5086,10 +5111,10 @@ def parse_stmt():
             else:
                 ok_r = 0
             if ok_r:
-                body_end = find_stmt_end(src_pos, tok)
+                body_end = find_stmt_end(ft_pos, tok)
                 if body_end < 0:
                     ok_r = 0
-                if 1 if ok_r and scan_var_modified(src_pos, body_end, r_var, bd_id if bd_is_id else -1) else 0:
+                if 1 if ok_r and scan_var_modified(ft_pos, body_end, r_var, bd_id if bd_is_id else -1) else 0:
                     ok_r = 0
                 if 1 if ok_r and (0 if decl_in_for else 1) else 0:
                     if 0 if var_dead_in_range(body_end, fn_end_pos, r_var) else 1:
@@ -5123,7 +5148,7 @@ def parse_stmt():
                 nl()
                 saved_ols = outer_loop_start
                 if loop_depth == 0:
-                    outer_loop_start = src_pos
+                    outer_loop_start = ft_pos
                 loop_depth += 1
                 indent += 1
                 parse_stmt_or_block()
@@ -5132,14 +5157,7 @@ def parse_stmt():
                 outer_loop_start = saved_ols
                 n_loc = saved_loc
                 return
-            src_pos = sp_pos
-            src_line = sp_line
-            tok = sp_tok
-            tok_num = sp_num
-            tok_id = sp_id
-            tok_is_uns = sp_uns
-            tok_num_str = sp_nstr
-            pool_len = sp_pl
+            ft_restore(sp_ft)
         if is_type_tok(tok):
             parse_local_decl()
         elif tok != 59:
@@ -5159,7 +5177,7 @@ def parse_stmt():
             eu_reset()
             cond_off = parse_expr()
         expect(59)
-        cond_save = _cast(_malloc(1024 * 4, 4214), _I32)
+        cond_save = _cast(_malloc(1024 * 4, 4307), _I32)
         clen = 0
         if has_cond:
             while ebuf[_i0 if (_i0 := cond_off + clen) >= 0 else _neg(ebuf, _i0)] != 0:
@@ -5167,13 +5185,8 @@ def parse_stmt():
                 clen += 1
             cond_save[clen] = 0
         epos = 0
-        step_pos = src_pos
+        step_ft = ft_pos
         step_line = src_line
-        step_tok = tok
-        step_num = tok_num
-        step_id = tok_id
-        step_uns = tok_is_uns
-        step_nstr = tok_num_str
         has_step = tok != 41
         depth = 0
         while 1 if tok != 0 and (0 if (1 if depth == 0 and tok == 41 else 0) else 1) else 0:
@@ -5212,33 +5225,15 @@ def parse_stmt():
             o_str(_str(b"else:"))
             nl()
             indent += 1
-            after_pos = src_pos
-            after_line = src_line
-            after_tok = tok
-            after_num = tok_num
-            after_id = tok_id
-            after_uns = tok_is_uns
-            after_nstr = tok_num_str
-            src_pos = step_pos
-            src_line = step_line
-            tok = step_tok
-            tok_num = step_num
-            tok_id = step_id
-            tok_is_uns = step_uns
-            tok_num_str = step_nstr
+            after_ft = ft_pos
+            ft_restore(step_ft)
             rec_line(step_line)
             eu_reset()
             emit_indent()
             emit_expr_stmt_body()
             nl()
             epos = 0
-            src_pos = after_pos
-            src_line = after_line
-            tok = after_tok
-            tok_num = after_num
-            tok_id = after_id
-            tok_is_uns = after_uns
-            tok_num_str = after_nstr
+            ft_restore(after_ft)
             indent -= 1
             if has_cond:
                 rec_line(cond_line)
@@ -5252,7 +5247,7 @@ def parse_stmt():
                 nl()
             saved_ols1 = outer_loop_start
             if loop_depth == 0:
-                outer_loop_start = src_pos
+                outer_loop_start = ft_pos
             loop_depth += 1
             parse_stmt_or_block()
             loop_depth -= 1
@@ -5274,39 +5269,21 @@ def parse_stmt():
                 nl()
             saved_ols2 = outer_loop_start
             if loop_depth == 0:
-                outer_loop_start = src_pos
+                outer_loop_start = ft_pos
             loop_depth += 1
             indent += 1
             parse_stmt_or_block()
             loop_depth -= 1
             outer_loop_start = saved_ols2
-            after_pos = src_pos
-            after_line = src_line
-            after_tok = tok
-            after_num = tok_num
-            after_id = tok_id
-            after_uns = tok_is_uns
-            after_nstr = tok_num_str
-            src_pos = step_pos
-            src_line = step_line
-            tok = step_tok
-            tok_num = step_num
-            tok_id = step_id
-            tok_is_uns = step_uns
-            tok_num_str = step_nstr
+            after_ft = ft_pos
+            ft_restore(step_ft)
             rec_line(step_line)
             eu_reset()
             emit_indent()
             emit_expr_stmt_body()
             nl()
             epos = 0
-            src_pos = after_pos
-            src_line = after_line
-            tok = after_tok
-            tok_num = after_num
-            tok_id = after_id
-            tok_is_uns = after_uns
-            tok_num_str = after_nstr
+            ft_restore(after_ft)
             indent -= 1
         else:
             rec_line(cond_line)
@@ -5324,14 +5301,14 @@ def parse_stmt():
                 nl()
             saved_ols3 = outer_loop_start
             if loop_depth == 0:
-                outer_loop_start = src_pos
+                outer_loop_start = ft_pos
             loop_depth += 1
             indent += 1
             parse_stmt_or_block()
             indent -= 1
             loop_depth -= 1
             outer_loop_start = saved_ols3
-        _free(cond_save, 4351)
+        _free(cond_save, 4423)
         n_loc = saved_loc
         return
     if tok == 16:
@@ -5396,7 +5373,7 @@ def emit_globals_decl(pnames, nparams):
         nl()
 
 def parse_program():
-    global n_loc, n_glb, n_esc, n_nn_loc, fn_has_stack, main_nparams, err_count, indent, cur_fn_idx
+    global src_line, tok, tok_num, tok_id, tok_is_uns, tok_num_str, n_loc, n_glb, n_esc, n_nn_loc, fn_has_stack, ft_mode, ft_pos, main_nparams, err_count, indent, cur_fn_idx
     while tok != 0:
         is_ext = 0
         is_stat = 0
@@ -5426,9 +5403,9 @@ def parse_program():
         next_tok()
         if tok == 40:
             next_tok()
-            pnames = _cast(_malloc(32 * 4, 4452), _I32)
-            pptr = _cast(_malloc(32 * 4, 4453), _I32)
-            pbt_arr = _cast(_malloc(32 * 4, 4454), _I32)
+            pnames = _cast(_malloc(32 * 4, 4524), _I32)
+            pptr = _cast(_malloc(32 * 4, 4525), _I32)
+            pbt_arr = _cast(_malloc(32 * 4, 4526), _I32)
             nparams = 0
             if tok != 41:
                 while 1:
@@ -5471,9 +5448,9 @@ def parse_program():
                     nl()
                 else:
                     reg_fn(name, is_ptr, 0, is_stat, decl_line)
-                _free(pnames, 4494)
-                _free(pptr, 4495)
-                _free(pbt_arr, 4496)
+                _free(pnames, 4566)
+                _free(pptr, 4567)
+                _free(pbt_arr, 4568)
                 continue
             this_fi = reg_fn(name, is_ptr, 1, is_stat, decl_line)
             cur_fn_idx = this_fi
@@ -5482,9 +5459,28 @@ def parse_program():
             if pool_eq_lit(name, 109, 97, 105, 110, 0, 0, 0, 0):
                 main_nparams = nparams
             n_loc = 0
+            has_ft_rec = 0
+            post_tok = 0
+            post_num = 0
+            post_id = 0
+            post_uns = 0
+            post_nstr = -1
+            post_line = 0
             if tok == 123:
+                record_fn_tokens()
+                next_tok()
+                post_tok = tok
+                post_num = tok_num
+                post_id = tok_id
+                post_uns = tok_is_uns
+                post_nstr = tok_num_str
+                post_line = src_line
                 scan_fn_body()
                 scan_fn_nonneg(pnames, nparams)
+                ft_mode = 1
+                ft_pos = 1
+                ft_load(0)
+                has_ft_rec = 1
             else:
                 n_esc = 0
                 n_nn_loc = 0
@@ -5534,10 +5530,18 @@ def parse_program():
                             o_ch(41)
                             nl()
                     i += 1
-            _free(pnames, 4552)
-            _free(pptr, 4553)
-            _free(pbt_arr, 4554)
+            _free(pnames, 4639)
+            _free(pptr, 4640)
+            _free(pbt_arr, 4641)
             parse_block()
+            if has_ft_rec:
+                ft_mode = 0
+                tok = post_tok
+                tok_num = post_num
+                tok_id = post_id
+                tok_is_uns = post_uns
+                tok_num_str = post_nstr
+                src_line = post_line
             if use_stk:
                 indent -= 1
                 emit_indent()
@@ -5557,22 +5561,14 @@ def parse_program():
             arr_n = 0
             if tok == 91:
                 next_tok()
-                if tok != 1:
-                    expect(1)
-                arr_n = tok_num
-                next_tok()
+                arr_n = pc_bor()
                 expect(93)
                 is_ptr = bt
             check_unsigned_scalar(name, bt, is_ptr, arr_n)
             init_val = 0
             if tok == 61:
                 next_tok()
-                if tok == 45:
-                    next_tok()
-                    init_val = -tok_num
-                else:
-                    init_val = tok_num
-                next_tok()
+                init_val = pc_bor()
             expect(59)
             if 1 if (1 if is_ext and in_hdr_mod >= 0 else 0) and (1 if self_mod < 0 or (0 if pool_eq(in_hdr_mod, self_mod) else 1) else 0) else 0:
                 ensure_mod_import(in_hdr_mod)
@@ -6251,7 +6247,7 @@ def emit_compact_runtime():
     return u_out
 
 def main(argc, argv):
-    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, str_buf, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, glb_name, glb_ptr, glb_bt, glb_arr, glb_file, glb_line, glb_stat, glb_written, fn_name, fn_ret, fn_def, fn_file, fn_line, fn_stat, fn_called, fn_cfile, fn_cline, inc_dirs, n_inc, opt_werror, opt_pedantic, eu_calls, eu_mod, eu_read, esc_name, n_esc, nn_loc_name, n_nn_loc, loop_depth, outer_loop_start, mac_name, mac_val, mac_def, n_mac, pp_active, pp_sp, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, in_sizeof, opt_trap, opt_linebuf, opt_strip, opt_no_asan, opt_indent, opt_compact, out_buf, out_len, cur_fn_idx, fn_out_s, fn_out_e, fn_live, cg_from, cg_to, n_cg
+    global src, src_pos, src_len, src_line, pool, pool_len, ebuf, str_buf, loc_name, loc_ptr, loc_bt, loc_arr, loc_esc, glb_name, glb_ptr, glb_bt, glb_arr, glb_file, glb_line, glb_stat, glb_written, fn_name, fn_ret, fn_def, fn_file, fn_line, fn_stat, fn_called, fn_cfile, fn_cline, inc_dirs, n_inc, opt_werror, opt_pedantic, eu_calls, eu_mod, eu_read, esc_name, n_esc, nn_loc_name, n_nn_loc, loop_depth, outer_loop_start, mac_name, mac_body, mac_blen, mac_def, mac_busy, n_mac, pp_active, pp_taken, pp_sp, cur_in_pool, cur_mac, in_is_pool, in_pos, in_end, in_mac, in_sp, ft_mode, ft_tok, ft_num, ft_id, ft_uns, ft_nstr, ft_line, n_ft, ft_pos, ft_sbuf, ft_slen, out_mode, main_nparams, in_hdr_mod, self_mod, ext_name, ext_mod, ext_ptr, ext_bt, n_ext, imp_mod, n_imp, cur_file, err_count, out_line, lmap_py, lmap_c, n_lmap, in_sizeof, opt_trap, opt_linebuf, opt_strip, opt_no_asan, opt_indent, opt_compact, out_buf, out_len, cur_fn_idx, fn_out_s, fn_out_e, fn_live, cg_from, cg_to, n_cg
     out_mode = 0
     main_nparams = 0
     in_hdr_mod = -1
@@ -6279,100 +6275,82 @@ def main(argc, argv):
             ei += 1
         emit_runtime()
         return 0
-    src = _cast(_malloc(250000 * 4, 5317), _I32)
-    pool = _cast(_malloc(250000 * 4, 5318), _I32)
-    ebuf = _cast(_malloc(250000 * 4, 5319), _I32)
-    str_buf = _cast(_malloc(16384 * 4, 5320), _I32)
-    loc_name = _cast(_malloc(512 * 4, 5321), _I32)
-    loc_ptr = _cast(_malloc(512 * 4, 5322), _I32)
-    loc_bt = _cast(_malloc(512 * 4, 5323), _I32)
-    loc_arr = _cast(_malloc(512 * 4, 5324), _I32)
-    loc_esc = _cast(_malloc(512 * 4, 5325), _I32)
-    glb_name = _cast(_malloc(512 * 4, 5326), _I32)
-    glb_ptr = _cast(_malloc(512 * 4, 5327), _I32)
-    glb_bt = _cast(_malloc(512 * 4, 5328), _I32)
-    glb_arr = _cast(_malloc(512 * 4, 5329), _I32)
-    glb_file = _cast(_malloc(512 * 4, 5330), _I32)
-    glb_line = _cast(_malloc(512 * 4, 5331), _I32)
-    glb_stat = _cast(_malloc(512 * 4, 5332), _I32)
-    glb_written = _cast(_malloc(512 * 4, 5333), _I32)
-    fn_name = _cast(_malloc(512 * 4, 5334), _I32)
-    fn_ret = _cast(_malloc(512 * 4, 5335), _I32)
-    fn_def = _cast(_malloc(512 * 4, 5336), _I32)
-    fn_file = _cast(_malloc(512 * 4, 5337), _I32)
-    fn_line = _cast(_malloc(512 * 4, 5338), _I32)
-    fn_stat = _cast(_malloc(512 * 4, 5339), _I32)
-    fn_called = _cast(_malloc(512 * 4, 5340), _I32)
-    fn_cfile = _cast(_malloc(512 * 4, 5341), _I32)
-    fn_cline = _cast(_malloc(512 * 4, 5342), _I32)
-    esc_name = _cast(_malloc(128 * 4, 5343), _I32)
+    src = _cast(_malloc(250000 * 4, 5405), _I32)
+    pool = _cast(_malloc(250000 * 4, 5406), _I32)
+    ebuf = _cast(_malloc(250000 * 4, 5407), _I32)
+    str_buf = _cast(_malloc(16384 * 4, 5408), _I32)
+    loc_name = _cast(_malloc(512 * 4, 5409), _I32)
+    loc_ptr = _cast(_malloc(512 * 4, 5410), _I32)
+    loc_bt = _cast(_malloc(512 * 4, 5411), _I32)
+    loc_arr = _cast(_malloc(512 * 4, 5412), _I32)
+    loc_esc = _cast(_malloc(512 * 4, 5413), _I32)
+    glb_name = _cast(_malloc(512 * 4, 5414), _I32)
+    glb_ptr = _cast(_malloc(512 * 4, 5415), _I32)
+    glb_bt = _cast(_malloc(512 * 4, 5416), _I32)
+    glb_arr = _cast(_malloc(512 * 4, 5417), _I32)
+    glb_file = _cast(_malloc(512 * 4, 5418), _I32)
+    glb_line = _cast(_malloc(512 * 4, 5419), _I32)
+    glb_stat = _cast(_malloc(512 * 4, 5420), _I32)
+    glb_written = _cast(_malloc(512 * 4, 5421), _I32)
+    fn_name = _cast(_malloc(512 * 4, 5422), _I32)
+    fn_ret = _cast(_malloc(512 * 4, 5423), _I32)
+    fn_def = _cast(_malloc(512 * 4, 5424), _I32)
+    fn_file = _cast(_malloc(512 * 4, 5425), _I32)
+    fn_line = _cast(_malloc(512 * 4, 5426), _I32)
+    fn_stat = _cast(_malloc(512 * 4, 5427), _I32)
+    fn_called = _cast(_malloc(512 * 4, 5428), _I32)
+    fn_cfile = _cast(_malloc(512 * 4, 5429), _I32)
+    fn_cline = _cast(_malloc(512 * 4, 5430), _I32)
+    esc_name = _cast(_malloc(128 * 4, 5431), _I32)
     n_esc = 0
-    nn_loc_name = _cast(_malloc(128 * 4, 5345), _I32)
+    nn_loc_name = _cast(_malloc(128 * 4, 5433), _I32)
     n_nn_loc = 0
-    mac_name = _cast(_malloc(256 * 4, 5347), _I32)
-    mac_val = _cast(_malloc(256 * 4, 5348), _I32)
-    mac_def = _cast(_malloc(256 * 4, 5349), _I32)
+    mac_name = _cast(_malloc(512 * 4, 5435), _I32)
+    mac_body = _cast(_malloc(512 * 4, 5436), _I32)
+    mac_blen = _cast(_malloc(512 * 4, 5437), _I32)
+    mac_def = _cast(_malloc(512 * 4, 5438), _I32)
+    mac_busy = _cast(_malloc(512 * 4, 5439), _I32)
     n_mac = 0
-    pp_active = _cast(_malloc(64 * 4, 5351), _I32)
+    pp_active = _cast(_malloc(64 * 4, 5441), _I32)
+    pp_taken = _cast(_malloc(64 * 4, 5442), _I32)
     pp_sp = 0
-    ext_name = _cast(_malloc(256 * 4, 5353), _I32)
-    ext_mod = _cast(_malloc(256 * 4, 5354), _I32)
-    ext_ptr = _cast(_malloc(256 * 4, 5355), _I32)
-    ext_bt = _cast(_malloc(256 * 4, 5356), _I32)
+    cur_in_pool = 0
+    cur_mac = -1
+    in_is_pool = _cast(_malloc(32 * 4, 5446), _I32)
+    in_pos = _cast(_malloc(32 * 4, 5447), _I32)
+    in_end = _cast(_malloc(32 * 4, 5448), _I32)
+    in_mac = _cast(_malloc(32 * 4, 5449), _I32)
+    in_sp = 0
+    ft_mode = 0
+    ft_tok = _cast(_malloc(65536 * 4, 5452), _I32)
+    ft_num = _cast(_malloc(65536 * 4, 5453), _I32)
+    ft_id = _cast(_malloc(65536 * 4, 5454), _I32)
+    ft_uns = _cast(_malloc(65536 * 4, 5455), _I32)
+    ft_nstr = _cast(_malloc(65536 * 4, 5456), _I32)
+    ft_line = _cast(_malloc(65536 * 4, 5457), _I32)
+    ft_sbuf = _cast(_malloc(131072 * 4, 5458), _I32)
+    n_ft = 0
+    ft_pos = 0
+    ft_slen = 0
+    ext_name = _cast(_malloc(256 * 4, 5462), _I32)
+    ext_mod = _cast(_malloc(256 * 4, 5463), _I32)
+    ext_ptr = _cast(_malloc(256 * 4, 5464), _I32)
+    ext_bt = _cast(_malloc(256 * 4, 5465), _I32)
     n_ext = 0
-    imp_mod = _cast(_malloc(64 * 4, 5358), _I32)
+    imp_mod = _cast(_malloc(64 * 4, 5467), _I32)
     n_imp = 0
-    lmap_py = _cast(_malloc(32768 * 4, 5360), _I32)
-    lmap_c = _cast(_malloc(32768 * 4, 5361), _I32)
+    lmap_py = _cast(_malloc(32768 * 4, 5469), _I32)
+    lmap_c = _cast(_malloc(32768 * 4, 5470), _I32)
     n_lmap = 0
-    inc_dirs = _cast(_malloc(64 * 4, 5363), _I32)
+    inc_dirs = _cast(_malloc(64 * 4, 5472), _I32)
     n_inc = 0
-    eu_calls = _cast(_malloc(128 * 4, 5365), _I32)
-    eu_mod = _cast(_malloc(128 * 4, 5366), _I32)
-    eu_read = _cast(_malloc(128 * 4, 5367), _I32)
+    eu_calls = _cast(_malloc(128 * 4, 5474), _I32)
+    eu_mod = _cast(_malloc(128 * 4, 5475), _I32)
+    eu_read = _cast(_malloc(128 * 4, 5476), _I32)
     eu_reset()
-    m1 = pool_len
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 79
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 84
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 67
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 67
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 80
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 89
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-    def_mac(m1, 8)
-    m2 = pool_len
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 79
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 84
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 67
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 67
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 80
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 89
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 86
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 69
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 82
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 83
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 73
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 79
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 78
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 95
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-    def_mac(m2, 890)
-    m3 = pool_len
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 69
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 79
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 70
-    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
-    def_mac(m3, -1)
+    def_mac_cstr(_str(b"__OTCC_PY__"), _str(b"8"))
+    def_mac_cstr(_str(b"__OTCC_PY_VERSION__"), _str(b"891"))
+    def_mac_cstr(_str(b"EOF"), _str(b"-1"))
     arg_src_idx = -1
     arg_file_idx = -1
     arg_mod_idx = -1
@@ -6462,20 +6440,19 @@ def main(argc, argv):
                     if 1 if nlen == 0 or bad_name else 0:
                         _fprintf(stderr, "error: invalid -D macro name '%s'\n", argv[arg_i if arg_i >= 0 else _neg(argv, arg_i)])
                         return 1
-                    val = 1
+                    bs = pool_len
+                    bl = 0
                     if argv[arg_i if arg_i >= 0 else _neg(argv, arg_i)][off] == 61:
                         off += 1
-                        src_len = 0
                         while argv[arg_i if arg_i >= 0 else _neg(argv, arg_i)][off] != 0:
-                            src[_i0 if (_i0 := ((src_len := src_len + 1) - 1)) >= 0 else _neg(src, _i0)] = argv[arg_i if arg_i >= 0 else _neg(argv, arg_i)][off] & 255
+                            pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = argv[arg_i if arg_i >= 0 else _neg(argv, arg_i)][off] & 255
+                            bl += 1
                             off += 1
-                        src_pos = 0
-                        src_line = 1
-                        val = pp_eval_def_body(ns, 0)
-                        if pp_err:
-                            _fprintf(stderr, "error: invalid -D expression '%s'\n", argv[arg_i if arg_i >= 0 else _neg(argv, arg_i)])
-                            return 1
-                    def_mac(ns, val)
+                    else:
+                        pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 49
+                        bl = 1
+                    pool[_i0 if (_i0 := ((pool_len := pool_len + 1) - 1)) >= 0 else _neg(pool, _i0)] = 0
+                    def_mac_text(ns, bs, bl)
             else:
                 _fprintf(stderr, "error: unknown option '%s'\n", argv[ai])
                 return 1
@@ -6542,12 +6519,12 @@ def main(argc, argv):
         opt_no_asan = 1
         opt_trap = 0
         opt_indent = 1
-        out_buf = _cast(_malloc(1024 * 1024, 5569), 'B')
-        fn_out_s = _cast(_malloc(512 * 4, 5570), _I32)
-        fn_out_e = _cast(_malloc(512 * 4, 5571), _I32)
-        fn_live = _cast(_malloc(512 * 4, 5572), _I32)
-        cg_from = _cast(_malloc(8192 * 4, 5573), _I32)
-        cg_to = _cast(_malloc(8192 * 4, 5574), _I32)
+        out_buf = _cast(_malloc(1024 * 1024, 5662), 'B')
+        fn_out_s = _cast(_malloc(512 * 4, 5663), _I32)
+        fn_out_e = _cast(_malloc(512 * 4, 5664), _I32)
+        fn_live = _cast(_malloc(512 * 4, 5665), _I32)
+        cg_from = _cast(_malloc(8192 * 4, 5666), _I32)
+        cg_to = _cast(_malloc(8192 * 4, 5667), _I32)
         ci = 0
         while ci < 512:
             fn_out_s[ci] = -1
@@ -6679,59 +6656,73 @@ def main(argc, argv):
                     _printf("    _linebuf_on()\n")
                 _printf("    _run_main(main, %d)\n", main_nparams)
     if opt_compact:
-        _free(out_buf, 5708)
-        _free(fn_out_s, 5708)
-        _free(fn_out_e, 5708)
-        _free(fn_live, 5708)
-        _free(cg_from, 5708)
-        _free(cg_to, 5708)
-    _free(src, 5709)
-    _free(pool, 5709)
-    _free(ebuf, 5709)
-    _free(str_buf, 5709)
-    _free(loc_name, 5710)
-    _free(loc_ptr, 5710)
-    _free(loc_bt, 5710)
-    _free(loc_arr, 5710)
-    _free(loc_esc, 5710)
-    _free(glb_name, 5711)
-    _free(glb_ptr, 5711)
-    _free(glb_bt, 5711)
-    _free(glb_arr, 5711)
-    _free(glb_file, 5711)
-    _free(glb_line, 5711)
-    _free(glb_stat, 5711)
-    _free(glb_written, 5711)
-    _free(fn_name, 5712)
-    _free(fn_ret, 5712)
-    _free(fn_def, 5712)
-    _free(fn_file, 5712)
-    _free(fn_line, 5712)
-    _free(fn_stat, 5712)
-    _free(fn_called, 5713)
-    _free(fn_cfile, 5713)
-    _free(fn_cline, 5713)
-    _free(esc_name, 5713)
-    _free(nn_loc_name, 5713)
-    _free(mac_name, 5714)
-    _free(mac_val, 5714)
-    _free(mac_def, 5714)
-    _free(pp_active, 5714)
-    _free(ext_name, 5715)
-    _free(ext_mod, 5715)
-    _free(ext_ptr, 5715)
-    _free(ext_bt, 5715)
-    _free(imp_mod, 5715)
-    _free(lmap_py, 5716)
-    _free(lmap_c, 5716)
-    _free(inc_dirs, 5716)
-    _free(eu_calls, 5716)
-    _free(eu_mod, 5716)
-    _free(eu_read, 5716)
+        _free(out_buf, 5801)
+        _free(fn_out_s, 5801)
+        _free(fn_out_e, 5801)
+        _free(fn_live, 5801)
+        _free(cg_from, 5801)
+        _free(cg_to, 5801)
+    _free(src, 5802)
+    _free(pool, 5802)
+    _free(ebuf, 5802)
+    _free(str_buf, 5802)
+    _free(loc_name, 5803)
+    _free(loc_ptr, 5803)
+    _free(loc_bt, 5803)
+    _free(loc_arr, 5803)
+    _free(loc_esc, 5803)
+    _free(glb_name, 5804)
+    _free(glb_ptr, 5804)
+    _free(glb_bt, 5804)
+    _free(glb_arr, 5804)
+    _free(glb_file, 5804)
+    _free(glb_line, 5804)
+    _free(glb_stat, 5804)
+    _free(glb_written, 5804)
+    _free(fn_name, 5805)
+    _free(fn_ret, 5805)
+    _free(fn_def, 5805)
+    _free(fn_file, 5805)
+    _free(fn_line, 5805)
+    _free(fn_stat, 5805)
+    _free(fn_called, 5806)
+    _free(fn_cfile, 5806)
+    _free(fn_cline, 5806)
+    _free(esc_name, 5806)
+    _free(nn_loc_name, 5806)
+    _free(mac_name, 5807)
+    _free(mac_body, 5807)
+    _free(mac_blen, 5807)
+    _free(mac_def, 5807)
+    _free(mac_busy, 5807)
+    _free(pp_active, 5808)
+    _free(pp_taken, 5808)
+    _free(in_is_pool, 5809)
+    _free(in_pos, 5809)
+    _free(in_end, 5809)
+    _free(in_mac, 5809)
+    _free(ft_tok, 5810)
+    _free(ft_num, 5810)
+    _free(ft_id, 5810)
+    _free(ft_uns, 5810)
+    _free(ft_nstr, 5810)
+    _free(ft_line, 5810)
+    _free(ft_sbuf, 5810)
+    _free(ext_name, 5811)
+    _free(ext_mod, 5811)
+    _free(ext_ptr, 5811)
+    _free(ext_bt, 5811)
+    _free(imp_mod, 5811)
+    _free(lmap_py, 5812)
+    _free(lmap_c, 5812)
+    _free(inc_dirs, 5812)
+    _free(eu_calls, 5812)
+    _free(eu_mod, 5812)
+    _free(eu_read, 5812)
     if err_count > 0:
         return 1
     return 0
 
-_LMAP = [(110,174),(111,175),(112,176),(113,177),(115,178),(117,179),(118,181),(120,184),(121,185),(123,186),(125,187),(127,188),(129,189),(131,190),(133,191),(135,192),(137,193),(139,194),(141,195),(143,196),(145,197),(147,198),(149,199),(151,200),(153,201),(155,202),(157,205),(159,206),(160,207),(162,210),(164,211),(165,212),(167,215),(169,216),(170,217),(171,218),(172,219),(173,220),(175,224),(177,225),(178,226),(179,227),(180,228),(181,229),(183,233),(184,234),(185,235),(186,236),(187,237),(192,238),(197,239),(198,241),(199,243),(201,244),(203,247),(204,248),(205,249),(208,252),(209,253),(210,254),(212,255),(214,256),(217,259),(218,260),(219,261),(221,262),(223,263),(225,264),(227,265),(230,268),(232,269),(233,270),(234,271),(236,273),(238,277),(239,278),(240,279),(241,280),(242,281),(244,285),(245,286),(246,287),(247,288),(250,289),(251,291),(253,292),(255,295),(256,296),(257,297),(258,298),(259,299),(261,303),(262,304),(263,305),(264,306),(265,307),(267,311),(268,312),(270,313),(272,314),(274,315),(276,316),(278,317),(280,318),(282,319),(284,320),(286,321),(288,322),(290,323),(292,324),(294,325),(296,326),(298,327),(300,328),(302,329),(304,330),(306,331),(308,332),(310,333),(312,339),(313,340),(314,341),(315,342),(317,343),(318,345),(320,348),(322,349),(323,350),(326,352),(327,353),(329,357),(331,358),(332,359),(333,360),(334,361),(336,365),(337,366),(338,367),(339,368),(340,369),(342,373),(343,374),(344,375),(346,378),(348,379),(349,380),(350,381),(351,382),(353,384),(355,388),(357,389),(358,390),(359,391),(361,394),(362,395),(363,396),(364,397),(366,398),(367,400),(369,403),(371,404),(373,405),(374,406),(375,407),(376,408),(377,409),(378,411),(379,412),(381,416),(383,417),(385,418),(386,419),(387,420),(388,421),(389,422),(390,424),(391,425),(393,429),(394,430),(396,431),(398,432),(400,433),(404,434),(406,435),(408,436),(410,437),(412,438),(414,439),(416,440),(418,441),(420,442),(422,443),(424,444),(426,445),(428,446),(430,447),(432,448),(434,449),(436,450),(438,451),(440,452),(443,453),(445,456),(447,457),(449,458),(450,459),(451,460),(452,461),(453,462),(455,465),(457,466),(458,467),(459,468),(461,469),(462,471),(463,472),(464,473),(465,474),(466,475),(468,478),(469,479),(470,480),(471,481),(472,482),(473,483),(474,486),(475,487),(476,488),(477,490),(479,493),(480,494),(481,495),(482,496),(483,497),(484,498),(485,501),(487,502),(489,505),(490,506),(491,507),(492,508),(493,509),(494,510),(496,514),(497,515),(498,516),(499,517),(500,518),(502,520),(504,524),(505,525),(506,526),(507,527),(508,528),(510,529),(511,531),(513,534),(514,535),(515,536),(516,537),(517,538),(518,539),(521,540),(524,541),(527,542),(530,543),(533,544),(534,545),(535,546),(536,547),(538,548),(539,549),(541,551),(542,553),(543,555),(545,558),(546,559),(547,560),(548,561),(550,565),(551,566),(553,567),(555,568),(557,569),(559,572),(560,573),(562,574),(564,577),(565,578),(567,579),(569,580),(571,581),(573,584),(574,585),(576,586),(578,587),(580,590),(582,591),(583,592),(584,593),(586,594),(588,595),(590,596),(592,597),(593,598),(594,599),(595,600),(596,601),(597,603),(598,605),(600,609),(601,610),(602,611),(603,612),(605,613),(606,615),(608,618),(609,619),(610,620),(612,621),(614,624),(616,625),(617,626),(618,627),(619,628),(620,629),(621,631),(622,632),(623,633),(624,634),(626,637),(627,638),(628,639),(631,642),(633,643),(636,646),(638,647),(640,648),(641,649),(642,650),(644,654),(646,655),(647,656),(648,657),(649,658),(650,659),(651,661),(652,662),(653,663),(655,666),(657,667),(659,668),(660,669),(661,670),(662,671),(663,672),(665,676),(667,677),(668,678),(669,679),(670,680),(671,681),(672,683),(673,684),(674,685),(675,686),(676,688),(677,689),(678,690),(679,691),(680,693),(681,694),(682,695),(683,696),(685,697),(686,699),(687,700),(689,702),(690,703),(691,704),(692,706),(693,708),(695,712),(696,713),(698,714),(699,715),(701,716),(703,717),(705,722),(707,723),(708,724),(710,725),(711,726),(712,727),(713,729),(714,730),(715,731),(716,732),(717,733),(719,734),(720,735),(721,736),(722,737),(723,739),(724,740),(725,742),(726,743),(727,744),(728,745),(729,746),(730,748),(731,749),(732,750),(733,751),(734,752),(735,753),(736,755),(738,757),(739,758),(740,760),(741,761),(742,762),(743,764),(744,765),(746,766),(747,768),(748,769),(749,770),(750,771),(751,772),(752,773),(753,774),(754,776),(755,777),(756,778),(757,780),(758,781),(759,782),(760,783),(761,785),(762,786),(763,787),(765,790),(766,791),(767,792),(768,795),(769,796),(770,797),(771,798),(774,799),(775,800),(776,802),(777,803),(778,804),(779,806),(780,807),(781,808),(782,810),(783,812),(784,813),(785,814),(786,815),(787,816),(788,817),(789,818),(790,819),(791,820),(792,821),(793,822),(794,824),(795,825),(796,826),(797,828),(798,829),(799,830),(800,831),(801,832),(802,833),(803,834),(804,835),(805,837),(806,839),(807,841),(808,842),(809,843),(810,844),(811,845),(812,847),(813,848),(814,849),(815,851),(816,852),(817,853),(818,854),(819,855),(820,856),(821,857),(822,858),(823,861),(824,862),(825,864),(826,865),(828,868),(830,869),(831,870),(833,871),(834,872),(835,873),(836,875),(837,876),(840,877),(843,878),(846,879),(849,880),(851,883),(853,884),(854,885),(855,886),(856,887),(858,888),(859,889),(860,890),(861,891),(862,892),(864,893),(865,894),(867,896),(868,897),(869,898),(870,899),(871,901),(872,902),(873,903),(875,905),(877,909),(878,912),(880,915),(882,916),(883,917),(884,918),(885,919),(887,920),(888,921),(889,922),(890,923),(891,924),(893,925),(895,927),(896,930),(898,933),(900,934),(901,935),(902,936),(903,937),(905,938),(906,939),(907,940),(908,941),(909,942),(910,943),(912,944),(913,945),(914,946),(915,947),(916,948),(918,949),(920,951),(921,954),(923,957),(925,958),(926,959),(927,960),(928,961),(930,962),(931,963),(932,964),(933,965),(934,966),(935,967),(936,968),(937,969),(938,970),(939,971),(940,972),(941,973),(942,974),(943,975),(945,977),(946,980),(948,983),(950,984),(951,985),(952,986),(953,987),(955,988),(956,989),(957,990),(958,991),(959,992),(960,993),(961,994),(962,995),(964,997),(965,1000),(967,1003),(969,1004),(970,1005),(971,1006),(972,1007),(974,1008),(975,1009),(976,1010),(977,1011),(978,1012),(980,1014),(981,1017),(983,1020),(985,1021),(986,1022),(987,1023),(988,1024),(990,1025),(991,1026),(992,1027),(994,1029),(995,1032),(997,1035),(999,1036),(1000,1037),(1001,1038),(1002,1039),(1004,1040),(1005,1041),(1006,1042),(1007,1043),(1008,1044),(1010,1046),(1011,1049),(1013,1052),(1015,1053),(1016,1054),(1017,1055),(1018,1056),(1020,1057),(1021,1058),(1022,1059),(1023,1060),(1024,1061),(1025,1062),(1027,1063),(1028,1064),(1029,1065),(1031,1067),(1032,1070),(1034,1073),(1036,1074),(1037,1075),(1038,1076),(1039,1077),(1041,1078),(1042,1079),(1043,1080),(1044,1081),(1045,1082),(1046,1083),(1048,1084),(1049,1085),(1050,1086),(1052,1088),(1053,1091),(1055,1094),(1057,1095),(1058,1096),(1060,1097),(1061,1098),(1062,1099),(1063,1100),(1064,1101),(1066,1102),(1067,1103),(1068,1104),(1070,1105),(1071,1106),(1072,1107),(1073,1108),(1074,1110),(1075,1111),(1077,1112),(1078,1113),(1079,1114),(1080,1116),(1082,1119),(1084,1120),(1085,1121),(1086,1122),(1087,1123),(1088,1124),(1089,1125),(1090,1126),(1091,1127),(1092,1128),(1093,1131),(1095,1134),(1097,1135),(1098,1136),(1099,1137),(1100,1138),(1101,1139),(1102,1140),(1103,1141),(1104,1142),(1105,1144),(1106,1145),(1107,1146),(1109,1148),(1110,1150),(1111,1151),(1112,1152),(1113,1153),(1114,1154),(1115,1155),(1116,1156),(1117,1157),(1118,1158),(1119,1159),(1120,1161),(1121,1164),(1123,1167),(1125,1168),(1126,1169),(1127,1170),(1128,1171),(1129,1172),(1130,1173),(1131,1174),(1132,1175),(1133,1176),(1134,1177),(1135,1178),(1136,1179),(1137,1180),(1138,1181),(1139,1182),(1140,1183),(1141,1184),(1143,1185),(1144,1186),(1145,1187),(1146,1188),(1147,1189),(1148,1190),(1149,1192),(1150,1193),(1152,1194),(1153,1195),(1154,1196),(1155,1197),(1156,1198),(1157,1199),(1158,1200),(1160,1202),(1161,1203),(1162,1204),(1163,1205),(1164,1206),(1165,1207),(1166,1208),(1168,1210),(1169,1211),(1170,1212),(1171,1213),(1172,1214),(1173,1215),(1175,1217),(1176,1218),(1178,1224),(1179,1225),(1180,1226),(1181,1227),(1182,1228),(1183,1230),(1184,1231),(1185,1232),(1186,1233),(1187,1234),(1188,1235),(1189,1236),(1190,1237),(1191,1238),(1192,1239),(1193,1240),(1194,1242),(1195,1243),(1196,1244),(1198,1245),(1199,1248),(1200,1249),(1201,1250),(1202,1251),(1204,1252),(1205,1254),(1206,1255),(1207,1256),(1208,1257),(1209,1258),(1210,1259),(1211,1261),(1212,1262),(1213,1264),(1214,1265),(1215,1266),(1216,1267),(1217,1268),(1218,1269),(1219,1271),(1220,1272),(1221,1275),(1222,1276),(1223,1277),(1224,1278),(1225,1279),(1226,1280),(1228,1281),(1229,1283),(1230,1284),(1231,1285),(1232,1286),(1235,1287),(1236,1288),(1238,1289),(1239,1290),(1240,1292),(1241,1293),(1242,1295),(1243,1296),(1244,1297),(1245,1298),(1246,1299),(1248,1300),(1250,1301),(1251,1302),(1253,1303),(1254,1304),(1255,1305),(1256,1307),(1257,1308),(1258,1309),(1259,1310),(1260,1311),(1261,1312),(1262,1313),(1263,1314),(1264,1316),(1265,1317),(1266,1318),(1267,1319),(1268,1320),(1270,1321),(1271,1322),(1272,1324),(1273,1325),(1277,1326),(1280,1327),(1282,1328),(1284,1329),(1288,1330),(1290,1331),(1291,1332),(1292,1333),(1293,1334),(1297,1335),(1300,1336),(1302,1337),(1304,1338),(1305,1339),(1306,1343),(1308,1346),(1309,1347),(1311,1348),(1313,1349),(1315,1350),(1317,1353),(1318,1354),(1320,1355),(1322,1356),(1324,1357),(1326,1358),(1328,1361),(1330,1362),(1331,1363),(1332,1364),(1334,1365),(1335,1367),(1336,1368),(1337,1369),(1338,1371),(1339,1372),(1340,1373),(1341,1375),(1342,1376),(1343,1377),(1344,1379),(1345,1380),(1347,1381),(1348,1383),(1349,1384),(1350,1385),(1351,1386),(1353,1387),(1354,1389),(1356,1390),(1357,1392),(1358,1395),(1359,1398),(1360,1399),(1361,1400),(1362,1401),(1363,1402),(1364,1403),(1365,1404),(1366,1405),(1367,1406),(1368,1407),(1370,1408),(1372,1411),(1373,1412),(1374,1413),(1376,1414),(1377,1417),(1378,1418),(1379,1419),(1380,1420),(1381,1421),(1384,1422),(1385,1423),(1386,1425),(1387,1426),(1388,1427),(1389,1428),(1390,1430),(1391,1431),(1392,1432),(1393,1433),(1394,1434),(1395,1438),(1396,1439),(1397,1440),(1398,1441),(1399,1442),(1400,1443),(1402,1445),(1403,1446),(1404,1448),(1406,1449),(1408,1450),(1409,1451),(1410,1452),(1411,1453),(1412,1454),(1413,1458),(1414,1459),(1415,1460),(1416,1461),(1417,1462),(1418,1463),(1419,1464),(1420,1465),(1422,1467),(1423,1468),(1424,1470),(1425,1471),(1426,1473),(1428,1474),(1429,1475),(1430,1479),(1431,1480),(1432,1481),(1433,1482),(1434,1483),(1435,1484),(1436,1486),(1437,1487),(1438,1488),(1439,1490),(1442,1491),(1445,1492),(1448,1493),(1451,1494),(1454,1495),(1457,1496),(1460,1497),(1463,1498),(1466,1499),(1469,1500),(1472,1501),(1475,1502),(1478,1503),(1481,1504),(1484,1505),(1487,1506),(1490,1507),(1493,1508),(1494,1509),(1495,1510),(1496,1511),(1497,1512),(1498,1513),(1499,1514),(1500,1516),(1501,1517),(1502,1521),(1503,1522),(1505,1523),(1509,1524),(1513,1525),(1517,1526),(1521,1527),(1525,1528),(1529,1529),(1530,1530),(1532,1531),(1536,1532),(1540,1533),(1544,1534),(1548,1535),(1552,1536),(1556,1537),(1560,1538),(1564,1539),(1568,1540),(1572,1541),(1576,1543),(1577,1544),(1579,1547),(1580,1548),(1581,1549),(1582,1550),(1583,1551),(1584,1552),(1585,1553),(1586,1554),(1587,1555),(1588,1557),(1590,1562),(1591,1563),(1593,1564),(1595,1565),(1597,1566),(1599,1569),(1600,1570),(1602,1571),(1604,1572),(1606,1575),(1608,1576),(1609,1577),(1610,1578),(1611,1579),(1612,1580),(1614,1581),(1616,1582),(1618,1583),(1620,1584),(1622,1585),(1623,1587),(1624,1588),(1625,1589),(1626,1590),(1627,1592),(1629,1593),(1631,1594),(1633,1595),(1635,1598),(1637,1599),(1638,1600),(1639,1601),(1640,1602),(1641,1603),(1642,1604),(1644,1608),(1645,1609),(1649,1610),(1653,1611),(1657,1612),(1661,1613),(1664,1614),(1666,1617),(1667,1618),(1669,1619),(1671,1620),(1673,1621),(1675,1622),(1678,1623),(1680,1627),(1681,1628),(1682,1629),(1683,1630),(1685,1631),(1686,1633),(1688,1636),(1689,1637),(1690,1638),(1691,1639),(1693,1640),(1694,1642),(1696,1645),(1698,1646),(1699,1647),(1700,1648),(1701,1649),(1702,1650),(1703,1651),(1705,1654),(1706,1655),(1707,1656),(1708,1657),(1710,1658),(1711,1660),(1713,1663),(1714,1664),(1715,1665),(1717,1666),(1719,1669),(1720,1670),(1721,1671),(1723,1672),(1724,1673),(1726,1674),(1727,1675),(1729,1676),(1731,1679),(1732,1680),(1733,1681),(1735,1682),(1736,1683),(1738,1684),(1740,1687),(1742,1688),(1743,1689),(1744,1690),(1745,1691),(1748,1692),(1749,1693),(1750,1694),(1751,1695),(1752,1696),(1753,1697),(1754,1698),(1755,1699),(1756,1700),(1757,1701),(1760,1702),(1761,1703),(1762,1704),(1764,1705),(1765,1707),(1766,1708),(1767,1709),(1769,1710),(1771,1711),(1772,1713),(1773,1714),(1774,1715),(1775,1716),(1776,1717),(1779,1718),(1780,1720),(1782,1721),(1783,1722),(1784,1723),(1785,1725),(1786,1727),(1787,1728),(1788,1729),(1789,1730),(1790,1732),(1797,1733),(1804,1734),(1805,1735),(1810,1737),(1811,1738),(1813,1739),(1817,1741),(1818,1742),(1819,1743),(1820,1744),(1823,1746),(1824,1747),(1826,1748),(1827,1749),(1828,1750),(1830,1751),(1831,1752),(1832,1753),(1833,1754),(1834,1756),(1835,1757),(1836,1758),(1838,1759),(1839,1760),(1840,1761),(1841,1762),(1842,1765),(1843,1766),(1844,1769),(1845,1770),(1846,1772),(1847,1773),(1848,1774),(1849,1775),(1850,1777),(1851,1778),(1852,1786),(1853,1787),(1854,1788),(1855,1789),(1856,1790),(1857,1791),(1859,1792),(1860,1793),(1862,1795),(1864,1798),(1865,1799),(1866,1800),(1867,1801),(1868,1802),(1869,1803),(1872,1804),(1873,1806),(1874,1807),(1875,1808),(1876,1809),(1878,1810),(1879,1811),(1880,1812),(1881,1813),(1882,1814),(1884,1815),(1886,1816),(1888,1817),(1890,1819),(1892,1822),(1893,1824),(1894,1825),(1895,1826),(1896,1828),(1897,1829),(1898,1830),(1899,1832),(1900,1833),(1902,1836),(1903,1837),(1904,1838),(1905,1839),(1907,1840),(1908,1842),(1910,1846),(1912,1847),(1914,1848),(1916,1849),(1917,1850),(1919,1851),(1921,1852),(1923,1853),(1924,1855),(1925,1856),(1926,1857),(1928,1858),(1929,1859),(1930,1860),(1931,1861),(1932,1862),(1934,1863),(1936,1864),(1938,1866),(1940,1870),(1942,1871),(1944,1872),(1946,1873),(1947,1874),(1948,1875),(1950,1876),(1951,1877),(1952,1878),(1953,1879),(1955,1880),(1957,1881),(1958,1882),(1959,1885),(1961,1888),(1963,1889),(1964,1890),(1965,1891),(1966,1892),(1967,1893),(1968,1894),(1969,1895),(1970,1896),(1971,1897),(1972,1898),(1973,1899),(1976,1900),(1977,1901),(1981,1903),(1982,1904),(1985,1905),(1987,1906),(1988,1908),(1989,1909),(1991,1910),(1992,1911),(1996,1913),(1998,1914),(2000,1916),(2001,1917),(2004,1919),(2005,1920),(2008,1922),(2009,1923),(2013,1925),(2014,1926),(2018,1928),(2019,1929),(2020,1930),(2022,1931),(2023,1932),(2024,1933),(2025,1934),(2026,1935),(2028,1936),(2030,1937),(2032,1939),(2033,1947),(2034,1948),(2037,1950),(2038,1951),(2039,1952),(2041,1953),(2042,1954),(2043,1955),(2047,1956),(2048,1957),(2049,1958),(2053,1959),(2054,1960),(2055,1961),(2056,1962),(2057,1964),(2058,1965),(2060,1966),(2061,1967),(2062,1968),(2063,1969),(2064,1970),(2066,1972),(2068,1975),(2070,1976),(2071,1979),(2072,1980),(2073,1982),(2075,1984),(2076,1985),(2077,1986),(2078,1987),(2081,1988),(2082,1989),(2084,1990),(2085,1991),(2086,1992),(2087,1993),(2088,1994),(2090,1995),(2092,1996),(2093,1997),(2095,1998),(2096,1999),(2098,2000),(2099,2001),(2100,2002),(2101,2003),(2102,2006),(2103,2008),(2104,2010),(2105,2011),(2107,2013),(2109,2015),(2110,2016),(2111,2017),(2112,2018),(2113,2020),(2114,2022),(2115,2023),(2117,2026),(2118,2027),(2119,2028),(2120,2029),(2122,2030),(2123,2032),(2125,2035),(2127,2036),(2128,2037),(2129,2038),(2130,2039),(2131,2040),(2132,2041),(2133,2042),(2134,2043),(2135,2044),(2136,2045),(2137,2046),(2138,2047),(2140,2049),(2141,2050),(2142,2051),(2143,2052),(2144,2054),(2145,2055),(2146,2057),(2147,2059),(2148,2060),(2149,2061),(2150,2062),(2151,2063),(2152,2064),(2153,2065),(2154,2066),(2155,2067),(2156,2068),(2157,2069),(2159,2072),(2160,2073),(2162,2074),(2164,2075),(2166,2076),(2168,2077),(2170,2078),(2172,2079),(2173,2080),(2174,2081),(2176,2082),(2177,2084),(2179,2087),(2180,2088),(2181,2089),(2183,2090),(2184,2091),(2186,2092),(2187,2093),(2189,2094),(2191,2097),(2192,2098),(2194,2099),(2196,2100),(2198,2101),(2200,2102),(2202,2103),(2204,2104),(2206,2105),(2208,2106),(2210,2107),(2212,2108),(2214,2109),(2216,2110),(2218,2111),(2220,2112),(2222,2113),(2224,2118),(2226,2119),(2227,2120),(2228,2121),(2231,2122),(2232,2123),(2233,2124),(2234,2125),(2235,2126),(2236,2127),(2237,2128),(2238,2129),(2239,2130),(2240,2131),(2241,2133),(2242,2134),(2243,2135),(2244,2136),(2245,2137),(2246,2138),(2247,2139),(2248,2140),(2249,2141),(2250,2142),(2251,2143),(2252,2144),(2253,2146),(2254,2147),(2255,2148),(2256,2149),(2257,2150),(2258,2151),(2259,2152),(2260,2153),(2261,2154),(2262,2155),(2263,2156),(2264,2157),(2265,2158),(2266,2159),(2267,2160),(2268,2161),(2269,2162),(2270,2163),(2271,2164),(2272,2165),(2274,2166),(2275,2167),(2277,2169),(2278,2170),(2279,2171),(2280,2172),(2281,2174),(2282,2175),(2283,2176),(2284,2177),(2285,2178),(2286,2179),(2287,2180),(2288,2181),(2289,2183),(2290,2184),(2291,2185),(2292,2186),(2293,2187),(2294,2188),(2295,2189),(2296,2191),(2297,2192),(2298,2193),(2299,2196),(2300,2197),(2301,2198),(2302,2199),(2303,2200),(2304,2201),(2305,2202),(2306,2203),(2307,2204),(2308,2205),(2309,2206),(2310,2207),(2311,2208),(2312,2209),(2314,2210),(2315,2211),(2316,2212),(2317,2213),(2318,2214),(2319,2215),(2320,2216),(2321,2217),(2322,2218),(2325,2219),(2326,2222),(2327,2223),(2328,2224),(2329,2225),(2332,2226),(2333,2229),(2334,2230),(2335,2231),(2336,2232),(2337,2233),(2338,2234),(2339,2235),(2340,2237),(2341,2238),(2342,2239),(2343,2240),(2344,2242),(2345,2243),(2346,2244),(2347,2245),(2348,2246),(2349,2248),(2351,2250),(2352,2251),(2353,2252),(2354,2253),(2355,2254),(2356,2255),(2357,2256),(2358,2257),(2359,2258),(2360,2259),(2361,2260),(2362,2261),(2363,2262),(2364,2263),(2365,2264),(2366,2265),(2367,2266),(2368,2267),(2369,2268),(2370,2270),(2371,2271),(2372,2272),(2373,2273),(2375,2275),(2376,2277),(2377,2278),(2378,2279),(2379,2280),(2382,2281),(2383,2282),(2384,2284),(2385,2285),(2388,2286),(2389,2288),(2390,2289),(2391,2290),(2392,2291),(2393,2292),(2394,2293),(2395,2294),(2396,2295),(2397,2296),(2398,2297),(2399,2298),(2400,2302),(2401,2303),(2402,2304),(2403,2305),(2404,2306),(2405,2307),(2406,2308),(2407,2309),(2408,2310),(2409,2311),(2410,2312),(2411,2313),(2414,2314),(2416,2315),(2417,2316),(2418,2317),(2420,2318),(2421,2319),(2422,2320),(2424,2321),(2425,2322),(2428,2323),(2429,2324),(2432,2325),(2434,2327),(2436,2328),(2437,2329),(2438,2330),(2439,2331),(2442,2332),(2443,2333),(2446,2334),(2447,2336),(2448,2337),(2449,2338),(2450,2339),(2451,2340),(2452,2341),(2453,2342),(2454,2343),(2455,2347),(2456,2348),(2457,2349),(2458,2350),(2459,2351),(2460,2352),(2461,2353),(2462,2354),(2463,2355),(2464,2356),(2465,2357),(2466,2358),(2467,2359),(2468,2361),(2469,2362),(2470,2363),(2471,2364),(2472,2365),(2473,2366),(2474,2367),(2476,2368),(2477,2369),(2479,2370),(2482,2371),(2484,2372),(2485,2373),(2486,2374),(2487,2375),(2488,2376),(2489,2377),(2490,2378),(2491,2379),(2492,2380),(2493,2382),(2494,2383),(2495,2384),(2496,2385),(2497,2386),(2498,2387),(2499,2388),(2500,2389),(2501,2390),(2502,2391),(2503,2392),(2504,2393),(2505,2394),(2506,2395),(2508,2396),(2509,2397),(2511,2399),(2512,2400),(2513,2401),(2514,2402),(2515,2403),(2516,2404),(2517,2405),(2518,2406),(2519,2407),(2520,2409),(2522,2411),(2523,2412),(2524,2413),(2526,2414),(2527,2415),(2529,2418),(2530,2419),(2531,2420),(2532,2421),(2533,2423),(2534,2424),(2535,2426),(2536,2427),(2537,2428),(2538,2429),(2539,2430),(2540,2431),(2541,2432),(2542,2436),(2543,2437),(2544,2438),(2545,2439),(2546,2440),(2547,2441),(2551,2443),(2552,2445),(2553,2446),(2554,2447),(2555,2448),(2556,2449),(2557,2450),(2558,2451),(2560,2452),(2563,2453),(2564,2454),(2565,2455),(2566,2456),(2567,2457),(2568,2460),(2569,2461),(2570,2462),(2571,2463),(2572,2464),(2573,2465),(2575,2468),(2577,2469),(2578,2470),(2579,2471),(2580,2472),(2581,2473),(2582,2474),(2583,2475),(2584,2476),(2585,2477),(2586,2478),(2587,2479),(2588,2480),(2589,2481),(2590,2482),(2595,2483),(2596,2484),(2599,2485),(2601,2487),(2602,2488),(2603,2489),(2604,2490),(2605,2491),(2606,2492),(2607,2493),(2608,2494),(2609,2495),(2610,2496),(2611,2497),(2612,2498),(2614,2501),(2615,2502),(2616,2503),(2617,2504),(2618,2505),(2619,2506),(2620,2508),(2621,2509),(2622,2510),(2623,2511),(2624,2512),(2625,2513),(2626,2514),(2627,2515),(2628,2516),(2629,2517),(2630,2519),(2631,2520),(2632,2521),(2633,2522),(2634,2523),(2635,2524),(2636,2525),(2637,2526),(2638,2527),(2643,2528),(2644,2529),(2645,2530),(2646,2531),(2647,2532),(2648,2533),(2649,2534),(2650,2535),(2651,2536),(2652,2537),(2654,2538),(2655,2539),(2656,2540),(2658,2542),(2659,2543),(2660,2545),(2661,2546),(2662,2547),(2663,2548),(2664,2549),(2665,2550),(2666,2552),(2667,2553),(2669,2554),(2673,2555),(2674,2556),(2680,2557),(2684,2558),(2685,2559),(2688,2560),(2692,2561),(2693,2562),(2700,2563),(2704,2564),(2705,2565),(2709,2566),(2713,2567),(2714,2568),(2718,2569),(2723,2571),(2724,2572),(2728,2574),(2729,2575),(2730,2576),(2731,2577),(2732,2579),(2733,2580),(2734,2581),(2735,2582),(2736,2584),(2737,2585),(2738,2586),(2739,2587),(2740,2588),(2741,2589),(2742,2590),(2743,2591),(2744,2592),(2745,2593),(2746,2594),(2747,2595),(2748,2596),(2750,2597),(2751,2598),(2752,2599),(2753,2600),(2754,2601),(2756,2602),(2757,2603),(2758,2604),(2759,2605),(2760,2607),(2761,2608),(2762,2609),(2763,2610),(2764,2611),(2765,2612),(2766,2613),(2767,2614),(2768,2616),(2769,2617),(2770,2618),(2771,2619),(2772,2620),(2773,2621),(2774,2623),(2775,2624),(2776,2625),(2777,2627),(2778,2628),(2779,2629),(2780,2630),(2781,2631),(2782,2632),(2783,2633),(2784,2634),(2789,2635),(2790,2636),(2791,2637),(2796,2638),(2798,2640),(2800,2641),(2801,2643),(2802,2644),(2803,2645),(2804,2646),(2805,2647),(2806,2648),(2807,2649),(2808,2651),(2809,2652),(2810,2653),(2811,2655),(2812,2656),(2813,2657),(2814,2658),(2815,2659),(2816,2660),(2817,2661),(2818,2662),(2819,2663),(2820,2664),(2821,2665),(2822,2666),(2823,2667),(2824,2668),(2825,2669),(2826,2670),(2827,2671),(2828,2673),(2829,2674),(2830,2675),(2831,2676),(2832,2677),(2833,2678),(2834,2679),(2835,2680),(2840,2681),(2842,2683),(2844,2684),(2845,2686),(2846,2687),(2847,2688),(2848,2689),(2849,2690),(2850,2691),(2851,2692),(2852,2694),(2853,2695),(2854,2696),(2855,2697),(2856,2698),(2857,2699),(2858,2700),(2859,2701),(2862,2702),(2863,2703),(2864,2704),(2865,2705),(2866,2706),(2867,2707),(2868,2708),(2869,2709),(2870,2711),(2871,2712),(2872,2713),(2873,2714),(2874,2715),(2875,2716),(2876,2717),(2877,2718),(2878,2719),(2879,2720),(2880,2721),(2881,2722),(2882,2723),(2883,2724),(2886,2725),(2887,2726),(2891,2727),(2892,2728),(2893,2729),(2894,2730),(2895,2731),(2896,2732),(2897,2733),(2899,2734),(2900,2735),(2903,2736),(2904,2737),(2907,2739),(2908,2740),(2909,2741),(2910,2742),(2911,2743),(2914,2744),(2915,2745),(2916,2747),(2917,2748),(2918,2749),(2919,2750),(2920,2751),(2921,2752),(2922,2753),(2923,2754),(2924,2756),(2926,2759),(2928,2760),(2929,2761),(2930,2762),(2931,2763),(2932,2764),(2933,2765),(2934,2766),(2935,2767),(2936,2768),(2937,2769),(2938,2770),(2939,2771),(2940,2772),(2941,2773),(2942,2774),(2943,2775),(2944,2776),(2947,2777),(2950,2778),(2951,2779),(2952,2780),(2953,2781),(2957,2782),(2958,2783),(2959,2784),(2962,2785),(2963,2786),(2969,2787),(2970,2788),(2972,2789),(2978,2790),(2979,2791),(2980,2792),(2982,2793),(2984,2795),(2985,2796),(2991,2797),(2992,2798),(2994,2799),(3000,2800),(3001,2801),(3002,2802),(3003,2804),(3004,2805),(3005,2806),(3006,2807),(3007,2808),(3008,2809),(3009,2810),(3010,2812),(3011,2813),(3012,2814),(3013,2815),(3014,2816),(3015,2817),(3017,2820),(3019,2821),(3020,2822),(3021,2823),(3022,2824),(3023,2825),(3024,2826),(3025,2827),(3026,2828),(3027,2829),(3028,2830),(3029,2831),(3030,2832),(3031,2833),(3032,2834),(3033,2835),(3034,2836),(3035,2837),(3036,2838),(3037,2839),(3039,2840),(3043,2841),(3044,2842),(3045,2843),(3046,2844),(3047,2845),(3048,2846),(3049,2847),(3050,2848),(3052,2850),(3053,2851),(3056,2852),(3059,2853),(3060,2854),(3063,2855),(3064,2856),(3068,2857),(3069,2858),(3070,2859),(3071,2860),(3072,2861),(3073,2862),(3074,2863),(3075,2864),(3076,2867),(3077,2868),(3078,2869),(3079,2870),(3080,2871),(3081,2872),(3083,2875),(3085,2876),(3086,2877),(3087,2878),(3088,2879),(3089,2880),(3090,2881),(3091,2882),(3092,2883),(3093,2884),(3094,2885),(3095,2886),(3096,2887),(3097,2888),(3098,2889),(3101,2890),(3102,2891),(3103,2892),(3104,2893),(3106,2894),(3107,2895),(3108,2896),(3110,2898),(3111,2899),(3114,2900),(3115,2901),(3118,2902),(3119,2903),(3120,2904),(3124,2905),(3125,2907),(3126,2908),(3127,2909),(3128,2910),(3129,2911),(3130,2912),(3131,2914),(3132,2915),(3133,2916),(3134,2917),(3135,2918),(3136,2919),(3138,2922),(3140,2923),(3141,2924),(3142,2925),(3143,2926),(3144,2927),(3145,2928),(3146,2929),(3147,2930),(3148,2931),(3149,2932),(3150,2933),(3151,2934),(3152,2935),(3153,2936),(3154,2937),(3155,2939),(3156,2940),(3157,2941),(3159,2942),(3161,2943),(3164,2944),(3165,2945),(3166,2946),(3167,2947),(3168,2948),(3169,2949),(3170,2950),(3171,2951),(3172,2953),(3173,2954),(3174,2955),(3175,2956),(3176,2957),(3179,2958),(3181,2961),(3183,2962),(3184,2963),(3185,2964),(3186,2965),(3187,2966),(3188,2967),(3189,2968),(3190,2969),(3191,2970),(3192,2971),(3193,2972),(3194,2973),(3195,2974),(3196,2975),(3197,2976),(3198,2978),(3199,2979),(3200,2980),(3203,2981),(3204,2982),(3205,2983),(3206,2984),(3207,2985),(3208,2986),(3209,2987),(3210,2988),(3211,2990),(3212,2991),(3213,2992),(3214,2993),(3215,2994),(3218,2995),(3220,2998),(3222,2999),(3223,3000),(3224,3001),(3225,3002),(3226,3003),(3227,3004),(3228,3005),(3229,3006),(3230,3007),(3231,3008),(3232,3009),(3233,3010),(3234,3011),(3235,3012),(3236,3013),(3242,3014),(3243,3015),(3244,3016),(3250,3017),(3251,3018),(3252,3019),(3253,3020),(3254,3021),(3255,3022),(3256,3023),(3257,3024),(3258,3025),(3259,3027),(3260,3028),(3261,3029),(3262,3030),(3263,3031),(3264,3032),(3266,3035),(3268,3036),(3269,3037),(3270,3038),(3271,3039),(3272,3040),(3273,3041),(3274,3042),(3275,3043),(3276,3044),(3277,3045),(3278,3046),(3279,3047),(3280,3048),(3281,3049),(3282,3050),(3288,3051),(3289,3052),(3290,3053),(3296,3054),(3297,3055),(3298,3056),(3299,3057),(3300,3058),(3301,3059),(3302,3060),(3303,3061),(3304,3062),(3305,3064),(3306,3065),(3307,3066),(3308,3067),(3309,3068),(3310,3069),(3312,3072),(3314,3073),(3315,3074),(3316,3075),(3317,3076),(3318,3077),(3319,3078),(3320,3079),(3321,3080),(3322,3081),(3323,3082),(3324,3083),(3325,3084),(3326,3085),(3327,3086),(3328,3087),(3334,3088),(3335,3089),(3336,3090),(3342,3091),(3343,3092),(3344,3093),(3345,3094),(3346,3095),(3347,3096),(3348,3097),(3349,3098),(3350,3099),(3351,3101),(3352,3102),(3353,3103),(3354,3104),(3355,3105),(3356,3106),(3358,3109),(3360,3110),(3361,3111),(3362,3112),(3363,3113),(3364,3114),(3365,3115),(3366,3116),(3367,3117),(3368,3118),(3369,3119),(3370,3120),(3371,3121),(3372,3122),(3373,3123),(3374,3124),(3375,3125),(3376,3126),(3377,3127),(3378,3128),(3379,3129),(3380,3130),(3381,3131),(3382,3132),(3383,3133),(3384,3134),(3385,3135),(3386,3137),(3387,3138),(3388,3139),(3389,3140),(3390,3141),(3391,3142),(3393,3145),(3395,3146),(3396,3147),(3397,3148),(3398,3149),(3399,3150),(3400,3151),(3401,3152),(3402,3153),(3403,3154),(3404,3155),(3405,3156),(3406,3157),(3407,3158),(3408,3159),(3409,3160),(3410,3161),(3411,3162),(3412,3163),(3413,3164),(3414,3165),(3415,3166),(3416,3167),(3417,3168),(3418,3169),(3419,3170),(3420,3171),(3421,3173),(3422,3174),(3423,3175),(3424,3176),(3425,3177),(3426,3178),(3428,3181),(3430,3182),(3431,3183),(3432,3184),(3433,3185),(3434,3186),(3435,3187),(3436,3188),(3437,3189),(3438,3190),(3439,3191),(3440,3192),(3441,3193),(3442,3194),(3443,3195),(3444,3196),(3445,3197),(3446,3198),(3447,3199),(3448,3200),(3449,3201),(3450,3202),(3451,3203),(3452,3204),(3453,3205),(3454,3206),(3455,3207),(3456,3208),(3457,3209),(3458,3210),(3459,3211),(3460,3212),(3461,3213),(3462,3214),(3463,3215),(3464,3216),(3465,3218),(3466,3219),(3467,3220),(3468,3221),(3469,3222),(3470,3223),(3472,3226),(3474,3227),(3475,3228),(3476,3229),(3477,3230),(3478,3231),(3479,3232),(3480,3233),(3481,3234),(3482,3235),(3483,3236),(3484,3237),(3485,3238),(3486,3239),(3487,3240),(3488,3241),(3489,3242),(3490,3243),(3491,3244),(3492,3245),(3493,3246),(3494,3247),(3495,3248),(3496,3249),(3497,3250),(3498,3251),(3499,3253),(3500,3254),(3501,3255),(3502,3256),(3503,3257),(3504,3259),(3505,3260),(3506,3261),(3507,3262),(3508,3263),(3509,3264),(3510,3267),(3511,3268),(3512,3269),(3513,3270),(3514,3271),(3515,3272),(3516,3273),(3517,3274),(3518,3275),(3519,3277),(3521,3278),(3522,3279),(3523,3280),(3524,3281),(3525,3282),(3526,3283),(3527,3284),(3528,3285),(3529,3286),(3530,3287),(3531,3288),(3532,3289),(3533,3290),(3539,3291),(3540,3292),(3541,3293),(3544,3294),(3547,3295),(3549,3296),(3550,3297),(3553,3298),(3556,3299),(3558,3300),(3559,3301),(3562,3302),(3565,3303),(3567,3304),(3568,3305),(3571,3306),(3577,3307),(3579,3308),(3580,3309),(3586,3310),(3587,3311),(3588,3312),(3590,3313),(3596,3315),(3601,3318),(3602,3319),(3604,3320),(3610,3322),(3614,3325),(3616,3327),(3617,3328),(3618,3329),(3619,3330),(3620,3331),(3621,3332),(3622,3333),(3623,3334),(3625,3335),(3626,3336),(3627,3337),(3628,3338),(3631,3339),(3632,3340),(3637,3342),(3638,3344),(3639,3345),(3642,3346),(3645,3347),(3647,3348),(3648,3349),(3651,3350),(3654,3351),(3656,3352),(3657,3353),(3660,3354),(3663,3355),(3665,3356),(3666,3357),(3669,3358),(3675,3359),(3677,3360),(3678,3361),(3684,3362),(3685,3363),(3686,3364),(3688,3365),(3694,3367),(3698,3370),(3699,3371),(3701,3372),(3707,3374),(3710,3377),(3711,3379),(3712,3380),(3713,3381),(3714,3382),(3715,3383),(3716,3384),(3717,3385),(3718,3386),(3719,3390),(3720,3391),(3721,3392),(3722,3393),(3723,3394),(3724,3395),(3726,3396),(3728,3397),(3729,3399),(3731,3400),(3732,3401),(3733,3402),(3734,3403),(3735,3404),(3736,3405),(3737,3406),(3738,3407),(3739,3408),(3740,3409),(3741,3410),(3743,3411),(3744,3412),(3746,3413),(3747,3414),(3748,3415),(3749,3416),(3750,3417),(3751,3418),(3752,3419),(3753,3420),(3754,3425),(3755,3426),(3756,3427),(3757,3428),(3758,3429),(3759,3431),(3761,3434),(3762,3435),(3764,3439),(3766,3440),(3767,3441),(3768,3442),(3769,3443),(3770,3444),(3771,3445),(3772,3446),(3773,3447),(3774,3448),(3775,3449),(3776,3450),(3777,3451),(3782,3452),(3783,3453),(3785,3454),(3786,3456),(3787,3457),(3788,3458),(3789,3459),(3790,3460),(3791,3462),(3792,3463),(3793,3464),(3794,3465),(3795,3466),(3796,3467),(3797,3470),(3798,3471),(3799,3472),(3800,3473),(3801,3474),(3802,3475),(3803,3476),(3804,3477),(3806,3478),(3807,3479),(3808,3480),(3809,3481),(3811,3482),(3814,3483),(3816,3485),(3819,3486),(3820,3488),(3821,3493),(3822,3494),(3823,3495),(3824,3496),(3825,3497),(3826,3498),(3827,3499),(3828,3500),(3829,3501),(3830,3503),(3831,3504),(3832,3505),(3833,3506),(3835,3507),(3836,3508),(3837,3509),(3838,3510),(3839,3511),(3844,3512),(3845,3513),(3848,3514),(3849,3515),(3853,3517),(3855,3520),(3856,3521),(3865,3522),(3867,3524),(3868,3525),(3877,3526),(3879,3528),(3880,3529),(3889,3530),(3891,3532),(3892,3533),(3896,3534),(3902,3535),(3904,3537),(3905,3538),(3912,3540),(3913,3541),(3922,3542),(3925,3545),(3934,3546),(3936,3548),(3937,3552),(3938,3553),(3939,3554),(3940,3555),(3941,3556),(3942,3557),(3944,3558),(3946,3559),(3947,3561),(3949,3562),(3950,3563),(3951,3564),(3952,3565),(3953,3566),(3954,3567),(3955,3568),(3956,3569),(3957,3570),(3958,3571),(3959,3572),(3960,3573),(3961,3574),(3962,3575),(3963,3576),(3964,3577),(3965,3578),(3966,3579),(3967,3580),(3968,3581),(3969,3582),(3971,3584),(3972,3585),(3973,3586),(3974,3587),(3975,3588),(3977,3591),(3978,3593),(3979,3594),(3980,3595),(3981,3600),(3982,3601),(3983,3602),(3984,3603),(3985,3604),(3986,3607),(3987,3608),(3989,3612),(3991,3613),(3992,3614),(3993,3615),(3994,3616),(3995,3617),(4000,3618),(4002,3619),(4003,3620),(4004,3621),(4005,3622),(4006,3623),(4007,3624),(4009,3625),(4010,3626),(4011,3627),(4012,3628),(4013,3630),(4014,3631),(4015,3632),(4016,3633),(4017,3634),(4018,3635),(4019,3636),(4020,3637),(4023,3638),(4024,3639),(4025,3640),(4026,3641),(4027,3642),(4029,3644),(4030,3646),(4031,3647),(4032,3648),(4033,3649),(4034,3650),(4035,3651),(4036,3652),(4037,3653),(4038,3654),(4039,3655),(4044,3656),(4045,3657),(4046,3658),(4047,3659),(4048,3660),(4050,3662),(4051,3664),(4053,3666),(4054,3667),(4055,3668),(4056,3669),(4057,3670),(4058,3671),(4060,3673),(4061,3675),(4062,3677),(4063,3678),(4064,3679),(4065,3680),(4066,3681),(4067,3682),(4068,3683),(4069,3684),(4070,3685),(4071,3686),(4072,3687),(4073,3688),(4074,3689),(4075,3690),(4076,3691),(4077,3692),(4078,3693),(4079,3694),(4080,3695),(4081,3696),(4082,3697),(4083,3698),(4085,3700),(4086,3701),(4087,3702),(4089,3705),(4090,3706),(4091,3708),(4092,3709),(4095,3710),(4096,3712),(4098,3715),(4100,3716),(4101,3717),(4102,3718),(4103,3719),(4104,3720),(4107,3721),(4110,3722),(4111,3723),(4112,3725),(4113,3726),(4114,3727),(4115,3728),(4116,3730),(4117,3731),(4119,3734),(4121,3735),(4123,3736),(4125,3737),(4126,3738),(4127,3739),(4128,3740),(4129,3741),(4132,3742),(4133,3743),(4134,3744),(4136,3745),(4137,3747),(4138,3748),(4139,3749),(4141,3750),(4143,3751),(4144,3753),(4145,3754),(4146,3755),(4147,3756),(4148,3757),(4151,3758),(4152,3760),(4154,3761),(4155,3763),(4159,3764),(4163,3765),(4164,3766),(4165,3767),(4166,3768),(4167,3770),(4168,3771),(4169,3772),(4170,3773),(4172,3774),(4173,3776),(4174,3778),(4176,3781),(4177,3782),(4178,3783),(4179,3784),(4180,3785),(4181,3786),(4182,3787),(4183,3788),(4187,3790),(4188,3791),(4191,3792),(4193,3793),(4194,3795),(4195,3796),(4197,3797),(4198,3798),(4202,3800),(4204,3801),(4205,3803),(4207,3804),(4209,3805),(4210,3807),(4211,3809),(4213,3810),(4214,3811),(4215,3812),(4216,3813),(4217,3814),(4218,3815),(4222,3817),(4223,3818),(4226,3819),(4228,3820),(4229,3822),(4230,3823),(4232,3824),(4233,3825),(4237,3827),(4239,3828),(4240,3830),(4242,3831),(4244,3832),(4246,3833),(4248,3834),(4249,3836),(4251,3839),(4253,3840),(4254,3841),(4255,3842),(4256,3843),(4257,3844),(4258,3845),(4261,3846),(4262,3847),(4266,3849),(4267,3850),(4270,3851),(4272,3852),(4273,3854),(4274,3855),(4276,3856),(4277,3857),(4281,3859),(4283,3860),(4286,3862),(4287,3864),(4291,3866),(4292,3867),(4293,3868),(4297,3869),(4298,3870),(4299,3871),(4300,3872),(4302,3873),(4303,3874),(4304,3875),(4306,3876),(4307,3877),(4308,3878),(4309,3879),(4311,3880),(4313,3883),(4315,3885),(4316,3886),(4317,3887),(4319,3888),(4320,3889),(4321,3890),(4322,3891),(4323,3892),(4325,3893),(4326,3894),(4328,3895),(4329,3896),(4330,3897),(4331,3898),(4332,3899),(4334,3900),(4336,3901),(4338,3902),(4340,3905),(4343,3907),(4346,3909),(4348,3912),(4350,3913),(4351,3914),(4352,3915),(4353,3916),(4354,3917),(4355,3918),(4356,3919),(4359,3920),(4360,3921),(4364,3923),(4365,3924),(4368,3925),(4370,3926),(4371,3928),(4372,3929),(4374,3930),(4375,3931),(4379,3933),(4381,3934),(4382,3936),(4388,3937),(4394,3938),(4398,3939),(4399,3940),(4400,3941),(4402,3942),(4403,3943),(4404,3944),(4405,3945),(4406,3946),(4408,3947),(4409,3948),(4410,3949),(4411,3950),(4412,3952),(4413,3953),(4414,3955),(4415,3961),(4416,3962),(4417,3963),(4418,3964),(4419,3966),(4420,3967),(4421,3968),(4422,3969),(4423,3970),(4424,3971),(4426,3972),(4427,3974),(4428,3975),(4429,3976),(4430,3977),(4431,3978),(4432,3979),(4434,3980),(4435,3981),(4437,3982),(4438,3983),(4440,3984),(4441,3986),(4444,3987),(4445,3989),(4447,3992),(4448,3994),(4451,3995),(4452,3997),(4453,3999),(4455,4002),(4456,4003),(4457,4004),(4458,4005),(4459,4006),(4460,4007),(4461,4008),(4462,4009),(4464,4011),(4466,4015),(4468,4016),(4469,4017),(4470,4018),(4473,4019),(4476,4020),(4477,4022),(4478,4023),(4479,4024),(4480,4025),(4481,4026),(4482,4027),(4483,4028),(4484,4029),(4485,4030),(4486,4031),(4488,4032),(4489,4033),(4490,4034),(4491,4035),(4492,4036),(4493,4037),(4494,4038),(4495,4039),(4496,4040),(4497,4041),(4498,4042),(4499,4043),(4500,4044),(4501,4045),(4502,4046),(4503,4047),(4504,4048),(4505,4049),(4507,4050),(4508,4051),(4509,4052),(4510,4053),(4512,4055),(4513,4056),(4515,4057),(4516,4058),(4517,4059),(4518,4060),(4519,4063),(4520,4066),(4521,4067),(4522,4068),(4523,4069),(4524,4070),(4525,4071),(4526,4072),(4527,4073),(4528,4074),(4529,4075),(4531,4076),(4532,4077),(4533,4078),(4535,4079),(4536,4080),(4537,4081),(4538,4082),(4539,4083),(4540,4084),(4541,4085),(4542,4088),(4543,4089),(4544,4090),(4545,4091),(4546,4092),(4547,4095),(4548,4096),(4551,4097),(4554,4098),(4556,4099),(4557,4100),(4558,4101),(4561,4102),(4562,4103),(4563,4104),(4564,4105),(4565,4106),(4568,4108),(4570,4110),(4572,4111),(4573,4112),(4577,4113),(4580,4114),(4581,4115),(4584,4116),(4589,4117),(4590,4119),(4594,4120),(4598,4121),(4602,4122),(4605,4123),(4606,4124),(4609,4125),(4614,4126),(4615,4128),(4619,4129),(4620,4130),(4621,4131),(4622,4132),(4626,4133),(4627,4134),(4628,4135),(4630,4136),(4631,4137),(4632,4138),(4636,4139),(4637,4140),(4638,4141),(4642,4142),(4646,4143),(4651,4144),(4653,4145),(4654,4147),(4658,4148),(4659,4149),(4660,4150),(4662,4151),(4664,4152),(4665,4153),(4667,4154),(4669,4157),(4670,4158),(4672,4159),(4673,4160),(4674,4161),(4675,4162),(4676,4163),(4677,4164),(4678,4165),(4681,4166),(4683,4168),(4686,4169),(4687,4170),(4688,4171),(4691,4172),(4692,4174),(4694,4175),(4695,4176),(4697,4177),(4698,4178),(4699,4179),(4700,4180),(4701,4181),(4702,4182),(4703,4183),(4704,4184),(4705,4186),(4708,4187),(4711,4188),(4713,4190),(4714,4191),(4715,4192),(4716,4193),(4717,4194),(4718,4195),(4719,4196),(4720,4197),(4721,4198),(4723,4200),(4724,4203),(4725,4204),(4726,4205),(4727,4206),(4728,4207),(4729,4208),(4730,4209),(4731,4211),(4732,4214),(4733,4215),(4734,4216),(4735,4217),(4736,4218),(4737,4219),(4738,4221),(4739,4223),(4740,4226),(4741,4227),(4742,4228),(4743,4229),(4744,4230),(4745,4231),(4746,4232),(4747,4233),(4748,4234),(4749,4235),(4750,4236),(4752,4237),(4754,4238),(4755,4240),(4756,4242),(4757,4243),(4758,4244),(4759,4245),(4760,4246),(4761,4247),(4765,4248),(4766,4249),(4768,4250),(4769,4251),(4770,4252),(4774,4253),(4775,4254),(4776,4255),(4780,4256),(4781,4257),(4782,4258),(4784,4259),(4785,4261),(4786,4262),(4787,4263),(4788,4264),(4789,4265),(4790,4266),(4791,4267),(4792,4268),(4797,4269),(4799,4270),(4800,4271),(4801,4272),(4802,4273),(4803,4274),(4804,4275),(4805,4276),(4810,4277),(4812,4278),(4813,4279),(4814,4280),(4815,4281),(4816,4282),(4817,4283),(4818,4284),(4821,4285),(4823,4287),(4824,4288),(4826,4289),(4827,4290),(4828,4291),(4829,4292),(4830,4293),(4831,4294),(4832,4295),(4833,4296),(4834,4297),(4835,4298),(4836,4299),(4837,4300),(4840,4301),(4843,4303),(4845,4305),(4846,4306),(4848,4307),(4849,4308),(4850,4309),(4851,4310),(4852,4311),(4853,4313),(4854,4314),(4855,4315),(4856,4316),(4857,4317),(4858,4318),(4859,4319),(4860,4320),(4865,4321),(4867,4322),(4868,4323),(4869,4324),(4870,4325),(4871,4326),(4872,4327),(4873,4328),(4878,4329),(4880,4330),(4882,4332),(4883,4333),(4884,4334),(4885,4335),(4886,4336),(4887,4337),(4890,4338),(4893,4340),(4895,4342),(4896,4343),(4898,4344),(4899,4345),(4900,4346),(4901,4347),(4902,4348),(4903,4349),(4904,4351),(4905,4352),(4906,4353),(4907,4356),(4908,4357),(4909,4358),(4910,4359),(4911,4360),(4912,4361),(4913,4362),(4916,4364),(4917,4365),(4918,4366),(4919,4367),(4920,4368),(4921,4370),(4922,4371),(4923,4374),(4924,4375),(4925,4376),(4926,4377),(4927,4378),(4928,4379),(4930,4380),(4931,4383),(4932,4384),(4933,4385),(4934,4386),(4935,4387),(4936,4388),(4938,4389),(4939,4392),(4940,4393),(4941,4394),(4942,4395),(4943,4396),(4944,4397),(4946,4401),(4947,4402),(4948,4403),(4949,4404),(4950,4405),(4951,4406),(4952,4407),(4953,4408),(4955,4409),(4956,4411),(4957,4412),(4958,4413),(4959,4414),(4960,4415),(4962,4417),(4963,4419),(4964,4421),(4965,4423),(4968,4426),(4970,4427),(4971,4428),(4972,4429),(4973,4430),(4974,4431),(4976,4432),(4978,4433),(4979,4435),(4980,4436),(4981,4437),(4982,4438),(4983,4439),(4984,4440),(4985,4441),(4986,4443),(4987,4444),(4988,4445),(4993,4446),(4995,4447),(4996,4448),(4997,4450),(4998,4451),(4999,4452),(5000,4453),(5001,4454),(5002,4455),(5003,4456),(5004,4457),(5005,4458),(5006,4459),(5008,4460),(5009,4461),(5014,4462),(5015,4463),(5016,4464),(5017,4465),(5018,4466),(5019,4467),(5020,4468),(5021,4470),(5024,4471),(5025,4474),(5026,4477),(5027,4478),(5028,4479),(5029,4480),(5030,4481),(5031,4482),(5032,4483),(5033,4484),(5034,4485),(5035,4486),(5036,4487),(5037,4488),(5038,4489),(5041,4490),(5043,4492),(5044,4494),(5045,4495),(5046,4496),(5047,4497),(5048,4500),(5049,4501),(5050,4502),(5052,4503),(5054,4504),(5055,4505),(5059,4506),(5062,4507),(5063,4508),(5064,4509),(5065,4510),(5066,4511),(5067,4512),(5068,4513),(5069,4514),(5071,4515),(5072,4516),(5073,4517),(5074,4518),(5075,4520),(5077,4521),(5078,4522),(5079,4523),(5080,4524),(5081,4525),(5082,4526),(5084,4527),(5085,4528),(5087,4529),(5088,4531),(5089,4532),(5090,4533),(5091,4534),(5092,4535),(5093,4536),(5094,4537),(5095,4538),(5096,4539),(5097,4540),(5098,4541),(5099,4542),(5100,4543),(5101,4544),(5104,4546),(5106,4549),(5107,4552),(5108,4553),(5109,4554),(5110,4555),(5111,4556),(5112,4557),(5113,4558),(5114,4559),(5116,4560),(5117,4561),(5118,4562),(5120,4563),(5121,4565),(5122,4566),(5123,4567),(5125,4568),(5127,4571),(5128,4572),(5129,4573),(5130,4574),(5132,4575),(5133,4576),(5134,4577),(5135,4578),(5136,4580),(5137,4581),(5138,4582),(5139,4583),(5140,4584),(5144,4585),(5145,4586),(5146,4588),(5147,4589),(5148,4590),(5149,4591),(5150,4592),(5151,4593),(5152,4594),(5153,4595),(5154,4596),(5155,4597),(5158,4598),(5159,4599),(5160,4600),(5161,4601),(5162,4602),(5163,4603),(5164,4604),(5165,4605),(5166,4606),(5167,4607),(5168,4608),(5169,4609),(5171,4611),(5172,4612),(5173,4613),(5174,4614),(5175,4615),(5176,4616),(5177,4617),(5178,4618),(5179,4619),(5180,4620),(5181,4621),(5184,4622),(5185,4623),(5188,4625),(5192,4633),(5193,4634),(5194,4635),(5195,4636),(5196,4637),(5197,4638),(5198,4639),(5199,4640),(5200,4641),(5201,4642),(5202,4643),(5203,4644),(5204,4645),(5205,4646),(5206,4647),(5207,4649),(5208,4650),(5209,4652),(5210,4653),(5211,4655),(5212,4656),(5213,4657),(5215,4659),(5216,4662),(5217,4663),(5218,4664),(5219,4665),(5220,4666),(5221,4667),(5222,4668),(5223,4669),(5224,4670),(5225,4671),(5226,4672),(5227,4673),(5228,4674),(5229,4675),(5230,4676),(5231,4677),(5232,4679),(5233,4680),(5234,4681),(5235,4682),(5236,4684),(5237,4685),(5238,4686),(5239,4687),(5241,4689),(5242,4690),(5243,4691),(5244,4692),(5245,4695),(5246,4696),(5247,4697),(5248,4698),(5249,4700),(5250,4701),(5251,4702),(5252,4703),(5253,4704),(5254,4705),(5255,4706),(5256,4707),(5257,4708),(5258,4709),(5259,4710),(5260,4711),(5261,4712),(5262,4714),(5263,4716),(5264,4717),(5265,4718),(5266,4719),(5267,4720),(5268,4721),(5269,4722),(5270,4723),(5271,4724),(5272,4726),(5273,4727),(5274,4729),(5275,4730),(5276,4732),(5277,4733),(5278,4734),(5279,4735),(5280,4737),(5281,4738),(5282,4739),(5283,4740),(5284,4741),(5285,4742),(5286,4743),(5287,4744),(5288,4745),(5289,4747),(5290,4748),(5291,4749),(5292,4750),(5293,4752),(5294,4753),(5295,4754),(5296,4755),(5297,4756),(5298,4758),(5299,4759),(5300,4760),(5301,4761),(5302,4762),(5303,4764),(5304,4765),(5305,4766),(5306,4767),(5307,4769),(5308,4770),(5309,4772),(5310,4773),(5311,4774),(5312,4775),(5313,4777),(5314,4778),(5315,4779),(5316,4781),(5317,4782),(5318,4784),(5319,4785),(5320,4786),(5321,4787),(5322,4789),(5323,4790),(5324,4791),(5325,4792),(5326,4793),(5327,4794),(5328,4795),(5329,4797),(5330,4798),(5331,4800),(5332,4801),(5333,4802),(5334,4803),(5335,4804),(5336,4805),(5337,4806),(5338,4807),(5339,4808),(5340,4809),(5341,4810),(5342,4811),(5343,4812),(5344,4813),(5345,4814),(5346,4815),(5347,4816),(5348,4817),(5349,4818),(5350,4819),(5351,4821),(5352,4822),(5353,4823),(5354,4824),(5355,4825),(5356,4826),(5357,4827),(5358,4828),(5359,4829),(5361,4831),(5362,4832),(5363,4834),(5364,4835),(5365,4837),(5366,4838),(5367,4841),(5368,4842),(5369,4843),(5370,4844),(5371,4845),(5372,4846),(5373,4847),(5374,4848),(5375,4849),(5376,4850),(5377,4852),(5378,4853),(5379,4854),(5380,4855),(5381,4856),(5382,4857),(5383,4858),(5384,4859),(5385,4861),(5386,4862),(5387,4863),(5388,4864),(5389,4865),(5390,4866),(5391,4867),(5392,4868),(5393,4870),(5394,4871),(5395,4872),(5396,4873),(5397,4874),(5398,4875),(5399,4877),(5400,4878),(5401,4879),(5402,4880),(5403,4881),(5404,4882),(5405,4883),(5406,4884),(5407,4885),(5408,4886),(5409,4887),(5410,4888),(5411,4889),(5412,4890),(5413,4892),(5414,4893),(5415,4894),(5416,4895),(5417,4896),(5418,4897),(5419,4898),(5420,4899),(5421,4900),(5422,4901),(5423,4902),(5424,4904),(5425,4905),(5426,4906),(5427,4907),(5428,4908),(5429,4909),(5430,4910),(5431,4911),(5432,4912),(5433,4913),(5434,4915),(5435,4916),(5436,4917),(5437,4919),(5438,4920),(5439,4922),(5440,4923),(5441,4924),(5442,4926),(5443,4927),(5444,4928),(5445,4929),(5446,4930),(5447,4931),(5448,4932),(5449,4933),(5450,4934),(5451,4935),(5452,4936),(5453,4937),(5454,4938),(5455,4939),(5456,4940),(5457,4941),(5458,4943),(5459,4944),(5460,4945),(5461,4946),(5462,4947),(5463,4948),(5464,4950),(5465,4951),(5466,4952),(5467,4953),(5468,4954),(5469,4955),(5470,4956),(5471,4957),(5472,4958),(5473,4960),(5474,4961),(5475,4962),(5476,4963),(5477,4964),(5478,4965),(5479,4966),(5480,4967),(5481,4968),(5482,4969),(5483,4970),(5484,4971),(5485,4972),(5486,4973),(5487,4974),(5488,4975),(5489,4976),(5490,4977),(5491,4978),(5492,4979),(5493,4980),(5494,4981),(5495,4982),(5496,4983),(5497,4984),(5498,4985),(5499,4986),(5500,4987),(5501,4988),(5502,4989),(5503,4990),(5504,4991),(5505,4992),(5506,4993),(5507,4994),(5508,4995),(5509,4996),(5510,4997),(5511,4998),(5512,4999),(5513,5000),(5514,5001),(5515,5003),(5516,5004),(5517,5005),(5518,5006),(5519,5007),(5520,5008),(5521,5010),(5522,5011),(5523,5012),(5524,5013),(5525,5014),(5526,5015),(5527,5016),(5528,5017),(5529,5018),(5530,5019),(5531,5021),(5532,5022),(5533,5023),(5534,5024),(5535,5025),(5536,5027),(5537,5029),(5538,5030),(5539,5031),(5540,5032),(5541,5033),(5542,5034),(5543,5036),(5544,5037),(5545,5038),(5546,5039),(5547,5040),(5548,5041),(5549,5042),(5550,5043),(5551,5044),(5552,5045),(5553,5046),(5554,5047),(5555,5048),(5556,5049),(5557,5050),(5558,5051),(5559,5052),(5560,5053),(5561,5054),(5562,5055),(5563,5056),(5564,5057),(5565,5058),(5566,5059),(5567,5060),(5568,5061),(5569,5062),(5570,5063),(5571,5064),(5572,5065),(5573,5066),(5574,5067),(5575,5068),(5576,5069),(5577,5070),(5578,5071),(5579,5072),(5580,5073),(5581,5074),(5582,5075),(5583,5076),(5584,5077),(5585,5078),(5586,5079),(5587,5080),(5588,5081),(5589,5082),(5590,5083),(5591,5084),(5592,5085),(5593,5086),(5594,5087),(5595,5088),(5596,5089),(5598,5091),(5599,5092),(5601,5097),(5602,5098),(5603,5099),(5604,5100),(5605,5101),(5607,5103),(5608,5105),(5610,5108),(5611,5109),(5612,5110),(5614,5111),(5615,5112),(5616,5113),(5617,5114),(5620,5115),(5621,5116),(5622,5117),(5624,5118),(5626,5119),(5627,5120),(5628,5121),(5629,5122),(5632,5123),(5633,5125),(5635,5128),(5636,5130),(5638,5133),(5639,5134),(5640,5135),(5641,5136),(5642,5137),(5645,5138),(5646,5139),(5648,5143),(5649,5144),(5650,5145),(5653,5146),(5654,5147),(5655,5148),(5656,5149),(5659,5151),(5661,5153),(5662,5155),(5663,5156),(5664,5157),(5665,5158),(5666,5159),(5667,5160),(5668,5161),(5669,5162),(5670,5163),(5671,5164),(5672,5166),(5674,5171),(5675,5172),(5676,5173),(5677,5174),(5678,5175),(5679,5176),(5680,5177),(5681,5178),(5682,5179),(5683,5180),(5684,5181),(5685,5182),(5686,5183),(5687,5184),(5688,5185),(5689,5186),(5690,5187),(5691,5188),(5692,5189),(5693,5190),(5694,5191),(5695,5192),(5696,5193),(5697,5194),(5698,5195),(5699,5196),(5700,5197),(5701,5198),(5702,5199),(5703,5200),(5704,5201),(5705,5203),(5706,5204),(5707,5205),(5708,5206),(5709,5207),(5710,5208),(5711,5209),(5712,5211),(5714,5212),(5716,5213),(5719,5214),(5722,5215),(5726,5216),(5728,5217),(5730,5218),(5732,5220),(5733,5221),(5736,5222),(5737,5223),(5738,5224),(5739,5225),(5740,5226),(5741,5228),(5743,5229),(5745,5230),(5747,5231),(5749,5232),(5751,5233),(5753,5234),(5755,5235),(5757,5236),(5758,5237),(5759,5238),(5760,5240),(5761,5241),(5762,5243),(5763,5244),(5764,5246),(5766,5247),(5768,5248),(5770,5249),(5772,5250),(5774,5251),(5776,5252),(5778,5253),(5780,5254),(5782,5255),(5784,5256),(5786,5257),(5787,5258),(5788,5260),(5790,5261),(5792,5262),(5794,5263),(5795,5264),(5796,5266),(5797,5267),(5798,5268),(5800,5269),(5801,5271),(5803,5272),(5805,5273),(5807,5274),(5809,5275),(5811,5276),(5813,5277),(5814,5278),(5815,5280),(5817,5281),(5819,5282),(5821,5283),(5823,5286),(5825,5287),(5826,5288),(5827,5289),(5828,5290),(5829,5291),(5830,5292),(5831,5293),(5832,5294),(5833,5295),(5834,5296),(5835,5297),(5836,5298),(5837,5299),(5838,5301),(5839,5302),(5840,5303),(5841,5304),(5842,5305),(5843,5306),(5844,5307),(5845,5308),(5846,5309),(5847,5310),(5849,5311),(5850,5313),(5851,5314),(5852,5317),(5853,5318),(5854,5319),(5855,5320),(5856,5321),(5857,5322),(5858,5323),(5859,5324),(5860,5325),(5861,5326),(5862,5327),(5863,5328),(5864,5329),(5865,5330),(5866,5331),(5867,5332),(5868,5333),(5869,5334),(5870,5335),(5871,5336),(5872,5337),(5873,5338),(5874,5339),(5875,5340),(5876,5341),(5877,5342),(5878,5343),(5879,5344),(5880,5345),(5881,5346),(5882,5347),(5883,5348),(5884,5349),(5885,5350),(5886,5351),(5887,5352),(5888,5353),(5889,5354),(5890,5355),(5891,5356),(5892,5357),(5893,5358),(5894,5359),(5895,5360),(5896,5361),(5897,5362),(5898,5363),(5899,5364),(5900,5365),(5901,5366),(5902,5367),(5903,5368),(5904,5371),(5905,5372),(5909,5373),(5913,5374),(5917,5375),(5918,5377),(5919,5378),(5923,5379),(5927,5380),(5931,5381),(5935,5382),(5939,5383),(5940,5385),(5941,5386),(5945,5387),(5946,5389),(5947,5390),(5948,5391),(5949,5392),(5950,5393),(5951,5394),(5952,5395),(5953,5396),(5954,5397),(5957,5398),(5958,5399),(5959,5400),(5960,5401),(5963,5402),(5964,5403),(5965,5404),(5966,5405),(5967,5406),(5968,5407),(5969,5408),(5970,5409),(5971,5410),(5972,5411),(5973,5412),(5974,5413),(5975,5414),(5976,5415),(5977,5416),(5978,5417),(5979,5418),(5980,5419),(5981,5420),(5982,5421),(5983,5423),(5984,5424),(5985,5425),(5986,5427),(5987,5428),(5988,5429),(5989,5431),(5991,5433),(5992,5434),(5993,5436),(5994,5437),(5995,5438),(5996,5439),(5997,5440),(5998,5441),(5999,5442),(6000,5443),(6001,5444),(6002,5446),(6003,5447),(6004,5448),(6005,5450),(6006,5451),(6007,5452),(6008,5453),(6010,5454),(6011,5455),(6012,5457),(6013,5458),(6014,5459),(6016,5460),(6017,5461),(6019,5463),(6020,5464),(6021,5465),(6022,5466),(6023,5467),(6024,5468),(6026,5469),(6028,5470),(6029,5471),(6030,5472),(6031,5474),(6032,5475),(6033,5476),(6034,5477),(6035,5479),(6036,5480),(6037,5481),(6038,5482),(6039,5483),(6040,5484),(6041,5485),(6042,5487),(6043,5488),(6044,5489),(6045,5490),(6046,5491),(6047,5492),(6048,5495),(6050,5498),(6051,5499),(6053,5502),(6054,5504),(6055,5507),(6056,5508),(6057,5509),(6058,5510),(6059,5511),(6060,5513),(6061,5517),(6062,5518),(6063,5519),(6064,5520),(6066,5521),(6067,5522),(6068,5523),(6069,5524),(6071,5525),(6072,5526),(6073,5527),(6074,5528),(6076,5529),(6080,5531),(6083,5532),(6086,5533),(6088,5538),(6089,5539),(6090,5540),(6091,5541),(6092,5542),(6093,5543),(6094,5545),(6095,5546),(6096,5547),(6098,5548),(6099,5550),(6101,5552),(6102,5553),(6103,5554),(6105,5555),(6106,5558),(6107,5559),(6108,5560),(6109,5561),(6110,5564),(6111,5565),(6112,5566),(6113,5567),(6114,5568),(6115,5569),(6116,5570),(6117,5571),(6118,5572),(6119,5573),(6120,5574),(6121,5575),(6122,5576),(6128,5578),(6129,5579),(6131,5581),(6132,5582),(6133,5583),(6134,5584),(6135,5585),(6136,5587),(6137,5588),(6138,5589),(6139,5590),(6140,5592),(6141,5593),(6142,5595),(6143,5596),(6144,5599),(6145,5600),(6146,5601),(6147,5602),(6148,5603),(6149,5604),(6150,5605),(6151,5606),(6152,5608),(6153,5611),(6154,5612),(6155,5613),(6156,5614),(6157,5615),(6158,5616),(6160,5618),(6161,5619),(6162,5621),(6163,5622),(6164,5623),(6165,5624),(6166,5625),(6167,5626),(6168,5627),(6169,5628),(6170,5629),(6171,5630),(6173,5631),(6176,5632),(6177,5634),(6178,5636),(6179,5637),(6180,5638),(6181,5639),(6183,5640),(6186,5641),(6187,5643),(6188,5645),(6189,5646),(6191,5648),(6192,5649),(6193,5650),(6195,5651),(6197,5653),(6198,5654),(6201,5655),(6202,5657),(6203,5658),(6206,5659),(6207,5660),(6210,5661),(6211,5662),(6213,5666),(6214,5667),(6215,5668),(6216,5669),(6217,5670),(6219,5671),(6220,5672),(6221,5674),(6222,5677),(6223,5678),(6224,5679),(6225,5680),(6226,5681),(6227,5682),(6228,5683),(6230,5684),(6233,5685),(6234,5687),(6235,5689),(6236,5690),(6237,5691),(6238,5692),(6240,5693),(6243,5694),(6244,5696),(6245,5698),(6246,5701),(6247,5702),(6248,5703),(6250,5704),(6251,5708),(6258,5709),(6262,5710),(6267,5711),(6275,5712),(6281,5713),(6286,5714),(6290,5715),(6295,5716),(6301,5717),(6303,5718)]
+_LMAP = [(132,199),(133,200),(134,201),(135,202),(137,203),(139,204),(140,206),(142,209),(143,210),(145,211),(147,212),(149,213),(151,214),(153,215),(155,216),(157,217),(159,218),(161,219),(163,220),(165,221),(167,222),(169,223),(171,224),(173,225),(175,226),(177,227),(179,230),(181,231),(182,232),(184,235),(186,236),(187,237),(189,240),(191,241),(192,242),(193,243),(194,244),(195,245),(197,249),(199,250),(200,251),(201,252),(202,253),(203,254),(205,258),(206,259),(207,260),(208,261),(209,262),(214,263),(219,264),(220,266),(221,268),(223,269),(225,272),(226,273),(227,274),(230,277),(231,278),(232,279),(234,280),(236,281),(239,284),(240,285),(241,286),(243,287),(245,288),(247,289),(249,290),(252,293),(254,294),(255,295),(256,296),(258,298),(260,302),(261,303),(262,304),(263,305),(264,306),(266,310),(267,311),(268,312),(269,313),(272,314),(273,316),(275,317),(277,320),(278,321),(279,322),(280,323),(281,324),(283,328),(284,329),(285,330),(286,331),(287,332),(289,336),(290,337),(292,338),(294,339),(296,340),(298,341),(300,342),(302,343),(304,344),(306,345),(308,346),(310,347),(312,348),(314,349),(316,350),(318,351),(320,352),(322,353),(324,354),(326,355),(328,356),(330,357),(332,358),(334,364),(335,365),(336,366),(337,367),(339,368),(340,370),(342,373),(344,374),(345,375),(348,377),(349,378),(351,382),(353,383),(354,384),(355,385),(356,386),(358,390),(359,391),(360,392),(361,393),(362,394),(364,398),(365,399),(366,400),(368,403),(370,404),(371,405),(372,406),(373,407),(375,409),(377,413),(379,414),(380,415),(381,416),(383,419),(384,420),(385,421),(386,422),(388,423),(389,425),(391,428),(393,429),(395,430),(396,431),(397,432),(398,433),(399,434),(400,436),(401,437),(403,441),(405,442),(407,443),(408,444),(409,445),(410,446),(411,447),(412,449),(413,450),(415,454),(416,455),(418,456),(420,457),(422,458),(426,459),(428,460),(430,461),(432,462),(434,463),(436,464),(438,465),(440,466),(442,467),(444,468),(446,469),(448,470),(450,471),(452,472),(454,473),(456,474),(458,475),(460,476),(462,477),(465,478),(467,481),(469,482),(471,483),(472,484),(473,485),(474,486),(475,487),(477,490),(479,491),(480,492),(481,493),(483,494),(484,496),(485,497),(486,498),(487,499),(488,500),(490,503),(491,504),(492,505),(493,506),(494,507),(495,508),(496,511),(497,512),(498,513),(499,515),(501,518),(502,519),(503,520),(504,521),(505,522),(506,523),(507,526),(509,527),(511,530),(512,531),(513,532),(514,533),(515,534),(516,535),(518,539),(519,540),(520,541),(521,542),(522,543),(524,545),(526,549),(527,550),(528,551),(529,552),(530,553),(532,554),(533,556),(535,559),(536,560),(537,561),(538,562),(539,563),(540,564),(543,565),(546,566),(549,567),(552,568),(555,569),(556,570),(557,571),(558,572),(560,573),(561,574),(563,576),(564,578),(565,580),(567,583),(568,584),(569,585),(570,586),(572,590),(573,591),(575,592),(577,593),(579,594),(581,597),(582,598),(584,599),(586,602),(587,603),(589,604),(591,605),(593,606),(595,609),(596,610),(598,611),(600,612),(602,615),(603,616),(605,619),(607,620),(608,621),(609,622),(611,623),(613,624),(615,625),(617,626),(618,627),(619,628),(620,629),(621,630),(622,632),(623,634),(625,638),(626,639),(627,640),(628,641),(630,642),(631,644),(633,647),(634,648),(635,649),(637,650),(639,653),(641,654),(642,655),(643,656),(644,657),(645,658),(646,659),(647,661),(648,662),(649,663),(650,664),(651,665),(652,667),(653,668),(654,669),(655,670),(656,671),(657,672),(659,675),(661,676),(662,677),(663,678),(666,679),(667,680),(668,681),(669,682),(672,683),(673,684),(675,687),(676,688),(677,689),(680,692),(682,693),(685,696),(687,697),(689,698),(690,699),(691,700),(693,704),(695,705),(696,706),(697,707),(698,708),(699,709),(700,711),(701,712),(702,713),(704,716),(706,717),(708,718),(709,719),(710,720),(711,721),(712,722),(714,726),(716,727),(717,728),(718,729),(719,730),(720,731),(721,733),(722,734),(723,735),(724,736),(725,738),(726,739),(727,740),(728,741),(729,743),(730,744),(731,745),(732,746),(734,747),(735,749),(736,750),(738,752),(739,753),(740,754),(741,756),(742,758),(744,762),(745,763),(747,764),(748,765),(750,766),(752,767),(754,772),(756,773),(757,774),(759,775),(760,776),(761,777),(762,779),(763,780),(764,781),(765,782),(766,783),(768,784),(769,785),(770,786),(771,787),(772,789),(773,790),(774,792),(775,793),(776,794),(777,795),(778,796),(779,798),(780,799),(781,800),(782,801),(783,802),(784,803),(785,805),(787,807),(788,808),(789,810),(790,811),(791,812),(792,814),(793,815),(795,816),(796,817),(797,819),(798,820),(799,821),(800,822),(801,823),(802,824),(803,825),(804,826),(805,827),(806,828),(807,830),(808,831),(809,832),(810,833),(811,835),(813,836),(814,837),(815,838),(816,839),(817,840),(818,841),(819,843),(820,844),(821,845),(822,847),(825,849),(826,850),(827,851),(828,852),(829,855),(830,856),(831,857),(832,858),(835,859),(836,860),(837,862),(838,863),(839,864),(840,866),(841,867),(842,868),(843,870),(844,871),(845,873),(846,874),(847,875),(848,876),(849,877),(850,878),(851,879),(852,880),(853,881),(854,882),(855,883),(856,885),(857,886),(858,887),(859,889),(860,890),(861,891),(862,892),(863,893),(864,894),(865,895),(866,896),(867,898),(868,900),(869,901),(870,903),(871,904),(872,905),(873,907),(874,908),(876,911),(878,912),(879,913),(881,914),(882,915),(883,916),(884,918),(885,919),(886,920),(887,921),(888,922),(890,923),(891,925),(894,926),(897,927),(902,928),(904,931),(906,932),(907,933),(908,934),(909,935),(910,936),(912,937),(913,938),(914,939),(915,940),(916,941),(917,942),(919,943),(920,944),(921,945),(924,946),(926,948),(927,949),(928,950),(929,951),(930,953),(931,954),(932,955),(933,956),(934,957),(936,959),(937,962),(939,964),(940,967),(941,968),(943,971),(945,972),(946,973),(947,974),(948,975),(949,976),(951,977),(952,978),(953,979),(954,980),(955,981),(956,982),(958,983),(959,984),(960,985),(962,987),(963,989),(965,991),(966,994),(967,995),(969,998),(971,999),(972,1000),(973,1001),(974,1002),(975,1003),(977,1004),(978,1005),(979,1006),(980,1007),(981,1008),(982,1009),(984,1010),(987,1011),(988,1012),(989,1013),(990,1014),(991,1015),(993,1016),(996,1017),(998,1019),(999,1022),(1000,1023),(1002,1026),(1004,1027),(1005,1028),(1006,1029),(1007,1030),(1008,1031),(1010,1032),(1011,1033),(1012,1034),(1013,1035),(1016,1036),(1019,1037),(1022,1038),(1026,1039),(1027,1040),(1028,1041),(1029,1042),(1030,1043),(1032,1044),(1034,1045),(1037,1046),(1039,1048),(1041,1049),(1043,1050),(1046,1051),(1047,1053),(1048,1055),(1049,1056),(1051,1059),(1053,1060),(1054,1061),(1055,1062),(1056,1063),(1057,1064),(1059,1065),(1060,1066),(1061,1067),(1062,1068),(1063,1069),(1064,1070),(1065,1071),(1066,1072),(1067,1073),(1068,1074),(1069,1075),(1070,1076),(1072,1078),(1073,1081),(1074,1082),(1076,1085),(1078,1086),(1079,1087),(1080,1088),(1081,1089),(1082,1090),(1084,1091),(1085,1092),(1086,1093),(1087,1094),(1088,1095),(1089,1096),(1090,1097),(1092,1099),(1093,1102),(1094,1103),(1096,1106),(1098,1107),(1099,1108),(1100,1109),(1101,1110),(1102,1111),(1104,1112),(1105,1113),(1106,1114),(1107,1115),(1108,1116),(1110,1118),(1111,1121),(1112,1122),(1114,1125),(1116,1126),(1117,1127),(1118,1128),(1119,1129),(1120,1130),(1122,1131),(1123,1132),(1124,1133),(1125,1134),(1126,1135),(1127,1136),(1128,1137),(1130,1139),(1131,1142),(1132,1143),(1134,1146),(1136,1147),(1137,1148),(1138,1149),(1139,1150),(1140,1151),(1142,1152),(1143,1153),(1144,1154),(1145,1155),(1146,1156),(1147,1157),(1149,1158),(1150,1159),(1151,1160),(1152,1161),(1154,1163),(1155,1166),(1156,1167),(1158,1170),(1160,1171),(1161,1172),(1162,1173),(1163,1174),(1164,1175),(1166,1176),(1167,1177),(1168,1178),(1169,1179),(1170,1180),(1171,1181),(1173,1182),(1174,1183),(1175,1184),(1176,1185),(1178,1187),(1179,1190),(1180,1191),(1182,1194),(1184,1195),(1185,1196),(1186,1197),(1188,1198),(1189,1199),(1190,1200),(1191,1201),(1192,1202),(1194,1203),(1195,1204),(1196,1205),(1197,1206),(1199,1207),(1200,1208),(1201,1209),(1202,1210),(1203,1212),(1204,1213),(1206,1214),(1207,1215),(1208,1216),(1209,1217),(1210,1218),(1211,1220),(1212,1221),(1214,1224),(1216,1225),(1217,1226),(1218,1227),(1219,1228),(1220,1229),(1221,1230),(1222,1231),(1223,1232),(1224,1233),(1225,1234),(1226,1235),(1227,1236),(1228,1237),(1229,1238),(1230,1241),(1231,1243),(1232,1244),(1233,1245),(1234,1246),(1235,1247),(1236,1249),(1237,1250),(1238,1251),(1239,1252),(1240,1253),(1242,1254),(1244,1255),(1245,1256),(1246,1257),(1248,1259),(1250,1260),(1251,1262),(1252,1263),(1253,1264),(1254,1265),(1255,1266),(1257,1267),(1258,1268),(1260,1269),(1262,1271),(1263,1272),(1265,1274),(1266,1276),(1267,1277),(1268,1279),(1270,1282),(1272,1283),(1273,1284),(1274,1285),(1275,1286),(1276,1287),(1277,1288),(1278,1289),(1279,1290),(1280,1291),(1283,1293),(1284,1294),(1287,1296),(1288,1297),(1289,1298),(1290,1299),(1292,1300),(1293,1302),(1297,1303),(1299,1304),(1300,1306),(1301,1307),(1302,1308),(1304,1309),(1305,1310),(1306,1311),(1307,1312),(1308,1313),(1309,1314),(1310,1315),(1311,1318),(1312,1320),(1313,1321),(1314,1323),(1315,1324),(1316,1325),(1317,1326),(1318,1328),(1322,1329),(1326,1330),(1327,1331),(1328,1332),(1329,1333),(1330,1334),(1331,1335),(1332,1336),(1333,1337),(1334,1338),(1335,1339),(1336,1343),(1340,1344),(1341,1345),(1342,1346),(1344,1349),(1346,1350),(1347,1351),(1348,1352),(1349,1353),(1350,1354),(1351,1355),(1352,1356),(1353,1357),(1354,1358),(1355,1359),(1356,1360),(1357,1361),(1358,1362),(1359,1363),(1360,1364),(1361,1365),(1362,1366),(1363,1367),(1364,1368),(1365,1369),(1366,1370),(1368,1371),(1369,1372),(1370,1373),(1371,1374),(1372,1375),(1373,1376),(1374,1377),(1375,1378),(1376,1379),(1377,1380),(1378,1381),(1381,1383),(1382,1386),(1383,1387),(1384,1388),(1385,1389),(1386,1390),(1387,1392),(1388,1393),(1390,1394),(1391,1395),(1392,1396),(1393,1397),(1394,1398),(1395,1399),(1396,1400),(1398,1402),(1399,1403),(1400,1404),(1401,1405),(1402,1406),(1403,1407),(1404,1408),(1406,1410),(1407,1411),(1408,1412),(1409,1413),(1410,1414),(1411,1415),(1412,1416),(1413,1417),(1416,1419),(1417,1420),(1420,1422),(1421,1423),(1422,1424),(1423,1425),(1425,1426),(1426,1428),(1430,1429),(1432,1430),(1433,1432),(1434,1433),(1435,1434),(1437,1435),(1438,1436),(1439,1437),(1440,1438),(1441,1439),(1442,1440),(1443,1441),(1444,1444),(1445,1446),(1446,1447),(1447,1449),(1449,1450),(1450,1451),(1451,1452),(1453,1456),(1454,1457),(1455,1458),(1456,1459),(1457,1460),(1458,1462),(1459,1463),(1460,1464),(1461,1465),(1462,1466),(1463,1467),(1464,1468),(1465,1469),(1466,1470),(1467,1471),(1468,1472),(1469,1474),(1470,1475),(1471,1476),(1473,1477),(1474,1480),(1475,1481),(1476,1482),(1477,1483),(1479,1484),(1480,1486),(1481,1487),(1482,1488),(1483,1489),(1484,1490),(1485,1491),(1486,1493),(1487,1494),(1488,1496),(1489,1497),(1490,1498),(1491,1499),(1492,1500),(1493,1501),(1494,1503),(1495,1504),(1496,1507),(1497,1508),(1498,1509),(1499,1510),(1500,1511),(1501,1512),(1503,1513),(1504,1515),(1505,1516),(1506,1517),(1507,1518),(1510,1519),(1511,1520),(1513,1521),(1514,1522),(1515,1524),(1516,1525),(1517,1527),(1518,1528),(1519,1529),(1520,1530),(1521,1531),(1523,1532),(1525,1533),(1526,1534),(1528,1535),(1529,1536),(1530,1537),(1531,1539),(1532,1540),(1533,1541),(1534,1542),(1535,1543),(1536,1544),(1537,1545),(1538,1546),(1539,1548),(1540,1549),(1541,1550),(1542,1551),(1543,1552),(1545,1553),(1546,1554),(1547,1556),(1548,1557),(1552,1558),(1555,1559),(1557,1560),(1559,1561),(1563,1562),(1565,1563),(1566,1564),(1567,1565),(1568,1566),(1572,1567),(1575,1568),(1577,1569),(1579,1570),(1580,1571),(1581,1575),(1583,1578),(1584,1579),(1586,1580),(1588,1581),(1590,1582),(1592,1585),(1593,1586),(1595,1587),(1597,1588),(1599,1589),(1601,1590),(1603,1593),(1605,1594),(1606,1595),(1607,1596),(1608,1597),(1609,1598),(1610,1599),(1611,1600),(1614,1601),(1615,1602),(1616,1603),(1617,1604),(1619,1606),(1620,1607),(1621,1608),(1622,1609),(1624,1613),(1626,1614),(1627,1615),(1629,1618),(1631,1619),(1632,1620),(1633,1621),(1634,1622),(1636,1624),(1637,1626),(1638,1628),(1639,1629),(1640,1630),(1641,1631),(1643,1632),(1644,1634),(1645,1635),(1646,1636),(1647,1637),(1648,1638),(1649,1639),(1650,1640),(1651,1641),(1652,1642),(1653,1644),(1654,1645),(1655,1647),(1656,1648),(1657,1649),(1658,1651),(1659,1652),(1660,1653),(1661,1655),(1662,1656),(1664,1657),(1665,1659),(1666,1660),(1667,1661),(1668,1662),(1670,1663),(1671,1665),(1673,1666),(1674,1668),(1675,1671),(1676,1674),(1677,1675),(1678,1676),(1679,1677),(1680,1678),(1681,1679),(1682,1680),(1683,1681),(1684,1682),(1685,1683),(1687,1684),(1688,1686),(1689,1687),(1690,1688),(1691,1689),(1692,1690),(1693,1691),(1694,1692),(1696,1693),(1698,1696),(1699,1697),(1700,1698),(1702,1699),(1703,1702),(1704,1703),(1705,1704),(1706,1705),(1707,1706),(1710,1707),(1711,1708),(1712,1710),(1713,1711),(1714,1712),(1715,1713),(1716,1715),(1717,1716),(1718,1717),(1719,1718),(1720,1719),(1721,1723),(1722,1724),(1723,1725),(1724,1726),(1725,1727),(1726,1728),(1728,1730),(1729,1731),(1730,1733),(1732,1734),(1734,1735),(1735,1736),(1736,1737),(1737,1738),(1738,1739),(1739,1743),(1740,1744),(1741,1745),(1742,1746),(1743,1747),(1744,1748),(1745,1749),(1746,1750),(1748,1752),(1749,1753),(1750,1755),(1751,1756),(1752,1758),(1754,1759),(1755,1760),(1756,1764),(1757,1765),(1758,1766),(1759,1767),(1760,1768),(1761,1769),(1762,1771),(1763,1772),(1764,1775),(1765,1776),(1766,1777),(1767,1778),(1768,1779),(1769,1780),(1770,1781),(1771,1782),(1772,1783),(1773,1785),(1774,1786),(1775,1787),(1776,1788),(1777,1789),(1778,1790),(1779,1791),(1780,1792),(1781,1793),(1782,1794),(1783,1795),(1784,1798),(1785,1799),(1788,1800),(1791,1801),(1794,1802),(1797,1803),(1800,1804),(1803,1805),(1806,1806),(1809,1807),(1812,1808),(1815,1809),(1818,1810),(1821,1811),(1824,1812),(1827,1813),(1830,1814),(1833,1815),(1836,1816),(1839,1817),(1840,1818),(1841,1822),(1842,1823),(1844,1824),(1848,1825),(1852,1826),(1856,1827),(1860,1828),(1864,1829),(1868,1830),(1869,1831),(1871,1832),(1875,1833),(1879,1834),(1883,1835),(1887,1836),(1891,1837),(1895,1838),(1899,1839),(1903,1840),(1907,1841),(1911,1842),(1915,1844),(1916,1845),(1917,1846),(1919,1850),(1920,1851),(1921,1852),(1922,1853),(1923,1854),(1924,1855),(1925,1856),(1926,1857),(1927,1858),(1928,1860),(1930,1865),(1931,1866),(1933,1867),(1935,1868),(1937,1869),(1939,1872),(1940,1873),(1942,1874),(1944,1875),(1946,1878),(1948,1879),(1949,1880),(1950,1881),(1951,1882),(1952,1883),(1954,1884),(1956,1885),(1958,1886),(1960,1887),(1962,1888),(1963,1890),(1964,1891),(1965,1892),(1966,1893),(1967,1895),(1969,1896),(1971,1897),(1973,1898),(1975,1901),(1977,1902),(1978,1903),(1979,1904),(1980,1905),(1981,1906),(1982,1907),(1984,1911),(1985,1912),(1989,1913),(1993,1914),(1997,1915),(2001,1916),(2004,1917),(2006,1920),(2007,1921),(2009,1922),(2011,1923),(2013,1924),(2015,1925),(2018,1926),(2020,1930),(2021,1931),(2022,1932),(2023,1933),(2025,1934),(2026,1936),(2028,1939),(2029,1940),(2030,1941),(2031,1942),(2033,1943),(2034,1945),(2036,1948),(2038,1949),(2039,1950),(2040,1951),(2041,1952),(2042,1953),(2043,1954),(2045,1957),(2046,1958),(2047,1959),(2048,1960),(2050,1961),(2051,1963),(2053,1966),(2054,1967),(2055,1968),(2057,1969),(2059,1972),(2060,1973),(2061,1974),(2063,1975),(2064,1976),(2066,1977),(2067,1978),(2069,1979),(2071,1982),(2072,1983),(2073,1984),(2075,1985),(2076,1986),(2078,1987),(2080,1990),(2082,1991),(2083,1992),(2084,1993),(2085,1994),(2086,1995),(2087,1996),(2088,1997),(2089,1998),(2090,2000),(2091,2001),(2092,2002),(2093,2003),(2094,2004),(2095,2005),(2096,2006),(2097,2007),(2098,2008),(2099,2009),(2101,2012),(2102,2013),(2103,2014),(2104,2015),(2105,2017),(2106,2018),(2108,2019),(2109,2020),(2110,2021),(2112,2023),(2113,2025),(2115,2028),(2117,2029),(2118,2030),(2119,2031),(2120,2032),(2123,2033),(2124,2034),(2125,2035),(2126,2036),(2127,2037),(2128,2038),(2129,2039),(2130,2040),(2131,2041),(2132,2042),(2133,2043),(2134,2044),(2135,2045),(2136,2047),(2137,2048),(2139,2049),(2140,2050),(2141,2051),(2142,2053),(2143,2054),(2144,2055),(2145,2056),(2146,2057),(2147,2059),(2148,2060),(2149,2061),(2150,2062),(2151,2063),(2152,2064),(2153,2065),(2154,2066),(2155,2069),(2156,2070),(2157,2071),(2158,2073),(2159,2074),(2160,2075),(2161,2077),(2162,2078),(2163,2079),(2164,2080),(2165,2081),(2167,2084),(2168,2085),(2169,2086),(2170,2087),(2171,2088),(2172,2089),(2175,2090),(2176,2092),(2177,2093),(2178,2094),(2179,2095),(2180,2096),(2182,2097),(2184,2099),(2186,2103),(2187,2104),(2188,2105),(2189,2107),(2190,2108),(2191,2110),(2193,2113),(2194,2114),(2195,2115),(2196,2116),(2198,2117),(2199,2119),(2201,2123),(2202,2124),(2203,2125),(2206,2126),(2208,2127),(2209,2128),(2210,2129),(2212,2130),(2214,2132),(2216,2133),(2218,2137),(2219,2138),(2221,2139),(2222,2140),(2223,2141),(2224,2144),(2226,2147),(2228,2148),(2229,2149),(2230,2150),(2231,2151),(2232,2152),(2233,2153),(2234,2154),(2235,2155),(2236,2156),(2237,2157),(2238,2158),(2239,2159),(2240,2160),(2241,2161),(2242,2162),(2243,2164),(2244,2165),(2246,2166),(2247,2167),(2248,2168),(2249,2170),(2250,2171),(2251,2172),(2252,2173),(2253,2174),(2254,2176),(2255,2177),(2256,2178),(2257,2179),(2258,2180),(2259,2181),(2263,2182),(2264,2183),(2265,2184),(2269,2185),(2270,2186),(2271,2187),(2272,2188),(2273,2190),(2274,2191),(2276,2192),(2277,2193),(2278,2194),(2279,2195),(2281,2198),(2283,2200),(2285,2201),(2286,2202),(2287,2203),(2288,2205),(2289,2206),(2290,2207),(2291,2208),(2294,2209),(2295,2210),(2296,2211),(2298,2212),(2300,2213),(2301,2214),(2303,2215),(2304,2216),(2306,2217),(2307,2218),(2308,2219),(2309,2220),(2310,2223),(2311,2225),(2312,2227),(2313,2228),(2314,2229),(2315,2231),(2316,2232),(2317,2234),(2318,2235),(2319,2236),(2320,2237),(2321,2239),(2322,2241),(2323,2242),(2325,2245),(2326,2246),(2327,2247),(2328,2248),(2330,2249),(2331,2251),(2333,2254),(2335,2255),(2336,2256),(2337,2257),(2338,2258),(2339,2259),(2340,2260),(2341,2261),(2342,2262),(2343,2263),(2344,2264),(2345,2265),(2346,2266),(2348,2268),(2349,2269),(2350,2270),(2351,2271),(2352,2273),(2353,2274),(2354,2276),(2355,2278),(2356,2279),(2357,2280),(2358,2281),(2359,2282),(2360,2283),(2361,2284),(2362,2285),(2363,2286),(2364,2287),(2365,2288),(2367,2291),(2368,2292),(2370,2293),(2372,2294),(2374,2295),(2376,2296),(2378,2297),(2380,2298),(2381,2299),(2382,2300),(2384,2301),(2385,2303),(2387,2306),(2388,2307),(2389,2308),(2391,2309),(2392,2310),(2394,2311),(2395,2312),(2397,2313),(2399,2316),(2400,2317),(2402,2318),(2404,2319),(2406,2320),(2408,2321),(2410,2322),(2412,2323),(2414,2324),(2416,2325),(2418,2326),(2420,2327),(2422,2328),(2424,2329),(2426,2330),(2428,2331),(2430,2332),(2432,2337),(2434,2338),(2435,2339),(2436,2340),(2439,2341),(2440,2342),(2441,2343),(2442,2344),(2443,2345),(2444,2346),(2445,2347),(2446,2348),(2447,2349),(2448,2350),(2449,2352),(2450,2353),(2451,2354),(2452,2355),(2453,2356),(2454,2357),(2455,2358),(2456,2359),(2457,2360),(2458,2361),(2459,2362),(2460,2363),(2461,2365),(2462,2366),(2463,2367),(2464,2368),(2465,2369),(2466,2370),(2467,2371),(2468,2372),(2469,2373),(2470,2374),(2471,2375),(2472,2376),(2473,2377),(2474,2378),(2475,2379),(2476,2380),(2477,2381),(2478,2382),(2479,2383),(2480,2384),(2482,2385),(2483,2386),(2485,2388),(2486,2389),(2487,2390),(2488,2391),(2489,2393),(2490,2394),(2491,2395),(2492,2396),(2493,2397),(2494,2398),(2495,2399),(2496,2400),(2497,2402),(2498,2403),(2499,2404),(2500,2405),(2501,2406),(2502,2407),(2503,2408),(2504,2410),(2505,2411),(2506,2412),(2507,2415),(2508,2416),(2509,2417),(2510,2418),(2511,2419),(2512,2420),(2513,2421),(2514,2422),(2515,2423),(2516,2424),(2517,2425),(2518,2426),(2519,2427),(2520,2428),(2521,2429),(2522,2430),(2523,2431),(2524,2432),(2525,2433),(2526,2434),(2527,2435),(2530,2436),(2531,2439),(2532,2440),(2533,2441),(2534,2442),(2537,2443),(2538,2446),(2539,2447),(2540,2448),(2541,2449),(2542,2450),(2543,2451),(2544,2452),(2545,2454),(2546,2455),(2547,2456),(2548,2457),(2549,2459),(2550,2460),(2551,2461),(2552,2462),(2553,2463),(2554,2465),(2556,2467),(2557,2468),(2558,2469),(2559,2470),(2560,2471),(2561,2472),(2562,2473),(2563,2474),(2564,2475),(2565,2476),(2566,2477),(2567,2478),(2568,2479),(2569,2480),(2570,2481),(2571,2482),(2572,2483),(2573,2484),(2574,2485),(2575,2487),(2576,2488),(2577,2489),(2578,2490),(2580,2492),(2581,2494),(2582,2495),(2583,2496),(2584,2497),(2587,2498),(2588,2499),(2589,2501),(2590,2502),(2593,2503),(2594,2505),(2595,2506),(2596,2507),(2597,2508),(2598,2509),(2599,2510),(2600,2511),(2601,2512),(2602,2513),(2603,2514),(2604,2515),(2605,2519),(2606,2520),(2607,2521),(2608,2522),(2609,2523),(2610,2524),(2611,2525),(2612,2526),(2613,2527),(2614,2528),(2615,2529),(2616,2530),(2619,2531),(2621,2532),(2622,2533),(2623,2534),(2625,2535),(2626,2536),(2627,2537),(2629,2538),(2630,2539),(2633,2540),(2634,2541),(2637,2542),(2639,2544),(2641,2545),(2642,2546),(2643,2547),(2644,2548),(2647,2549),(2648,2550),(2651,2551),(2652,2553),(2653,2554),(2654,2555),(2655,2556),(2656,2557),(2657,2558),(2658,2559),(2659,2560),(2660,2564),(2661,2565),(2662,2566),(2663,2567),(2664,2568),(2665,2569),(2666,2570),(2667,2571),(2668,2572),(2669,2573),(2670,2574),(2671,2575),(2672,2576),(2673,2578),(2674,2579),(2675,2580),(2676,2581),(2677,2582),(2678,2583),(2679,2584),(2681,2585),(2682,2586),(2684,2587),(2687,2588),(2689,2589),(2690,2590),(2691,2591),(2692,2592),(2693,2593),(2694,2594),(2695,2595),(2696,2596),(2697,2597),(2698,2599),(2699,2600),(2700,2601),(2701,2602),(2702,2603),(2703,2604),(2704,2605),(2705,2606),(2706,2607),(2707,2608),(2708,2609),(2709,2610),(2710,2611),(2711,2612),(2713,2613),(2714,2614),(2716,2616),(2717,2617),(2718,2618),(2719,2619),(2720,2620),(2721,2621),(2722,2622),(2723,2623),(2724,2624),(2725,2626),(2727,2628),(2728,2629),(2729,2630),(2731,2631),(2732,2632),(2734,2635),(2735,2636),(2736,2637),(2737,2638),(2738,2640),(2739,2641),(2740,2643),(2741,2644),(2742,2645),(2743,2646),(2744,2647),(2745,2648),(2746,2649),(2747,2653),(2748,2654),(2749,2655),(2750,2656),(2751,2657),(2752,2658),(2756,2660),(2757,2662),(2758,2663),(2759,2664),(2760,2665),(2761,2666),(2762,2667),(2763,2668),(2765,2669),(2768,2670),(2769,2671),(2770,2672),(2771,2673),(2772,2674),(2773,2677),(2774,2678),(2775,2679),(2776,2680),(2777,2681),(2778,2682),(2780,2685),(2782,2686),(2783,2687),(2784,2688),(2785,2689),(2786,2690),(2787,2691),(2788,2692),(2789,2693),(2790,2694),(2791,2695),(2796,2696),(2797,2697),(2800,2698),(2802,2700),(2803,2701),(2804,2702),(2805,2703),(2806,2704),(2807,2705),(2808,2706),(2810,2709),(2811,2710),(2812,2711),(2813,2712),(2814,2713),(2815,2714),(2816,2716),(2817,2717),(2818,2718),(2819,2719),(2820,2720),(2821,2721),(2822,2722),(2823,2723),(2824,2724),(2825,2725),(2826,2727),(2827,2728),(2828,2729),(2829,2730),(2830,2731),(2831,2732),(2832,2733),(2837,2734),(2838,2735),(2839,2736),(2840,2737),(2841,2738),(2842,2739),(2843,2740),(2844,2741),(2845,2742),(2846,2743),(2848,2744),(2849,2745),(2850,2746),(2852,2748),(2853,2749),(2854,2751),(2855,2752),(2856,2753),(2857,2754),(2858,2755),(2859,2756),(2860,2758),(2861,2759),(2863,2760),(2867,2761),(2868,2762),(2874,2763),(2878,2764),(2879,2765),(2882,2766),(2886,2767),(2887,2768),(2894,2769),(2898,2770),(2899,2771),(2903,2772),(2907,2773),(2908,2774),(2912,2775),(2917,2777),(2918,2778),(2922,2780),(2923,2781),(2924,2782),(2925,2783),(2926,2785),(2927,2787),(2928,2788),(2929,2789),(2930,2790),(2931,2791),(2932,2792),(2933,2793),(2934,2794),(2935,2795),(2936,2796),(2937,2797),(2938,2798),(2939,2799),(2941,2800),(2942,2801),(2943,2802),(2944,2803),(2945,2804),(2947,2805),(2948,2806),(2949,2807),(2950,2808),(2951,2810),(2952,2811),(2953,2812),(2954,2813),(2955,2814),(2956,2815),(2957,2816),(2958,2817),(2959,2819),(2960,2820),(2961,2821),(2962,2822),(2963,2823),(2964,2824),(2965,2826),(2966,2827),(2967,2828),(2968,2830),(2969,2831),(2970,2832),(2971,2833),(2972,2834),(2973,2835),(2974,2836),(2975,2837),(2980,2838),(2981,2839),(2982,2840),(2987,2841),(2989,2843),(2991,2844),(2992,2846),(2993,2847),(2994,2848),(2995,2849),(2996,2850),(2997,2851),(2998,2852),(2999,2854),(3000,2855),(3001,2856),(3002,2858),(3003,2859),(3004,2860),(3005,2861),(3006,2862),(3007,2863),(3008,2864),(3009,2865),(3010,2866),(3011,2867),(3012,2868),(3013,2869),(3014,2870),(3015,2871),(3016,2872),(3017,2873),(3018,2874),(3019,2876),(3020,2877),(3021,2878),(3022,2879),(3023,2880),(3024,2881),(3025,2882),(3026,2883),(3031,2884),(3033,2886),(3035,2887),(3036,2889),(3037,2890),(3038,2891),(3039,2892),(3040,2893),(3041,2894),(3042,2895),(3043,2897),(3044,2898),(3045,2899),(3046,2900),(3047,2901),(3048,2902),(3049,2903),(3050,2904),(3053,2905),(3054,2906),(3055,2907),(3056,2908),(3057,2909),(3058,2910),(3059,2911),(3060,2912),(3061,2914),(3062,2915),(3063,2916),(3064,2917),(3065,2918),(3066,2919),(3067,2920),(3068,2921),(3069,2922),(3070,2923),(3071,2924),(3072,2925),(3073,2926),(3074,2927),(3077,2928),(3078,2929),(3082,2930),(3083,2931),(3084,2932),(3085,2933),(3086,2934),(3087,2935),(3088,2936),(3090,2937),(3091,2938),(3094,2939),(3095,2940),(3098,2942),(3099,2943),(3100,2944),(3101,2945),(3102,2946),(3105,2947),(3106,2948),(3107,2950),(3108,2951),(3109,2952),(3110,2953),(3111,2954),(3112,2955),(3113,2956),(3114,2957),(3115,2959),(3117,2962),(3119,2963),(3120,2964),(3121,2965),(3122,2966),(3123,2967),(3124,2968),(3125,2969),(3126,2970),(3127,2971),(3128,2972),(3129,2973),(3130,2974),(3131,2975),(3132,2976),(3133,2977),(3134,2978),(3135,2979),(3138,2980),(3141,2981),(3142,2982),(3143,2983),(3144,2984),(3148,2985),(3149,2986),(3150,2987),(3153,2988),(3154,2989),(3160,2990),(3161,2991),(3163,2992),(3169,2993),(3170,2994),(3171,2995),(3173,2996),(3175,2998),(3176,2999),(3182,3000),(3183,3001),(3185,3002),(3191,3003),(3192,3004),(3193,3005),(3194,3007),(3195,3008),(3196,3009),(3197,3010),(3198,3011),(3199,3012),(3200,3013),(3201,3015),(3202,3016),(3203,3017),(3204,3018),(3205,3019),(3206,3020),(3208,3023),(3210,3024),(3211,3025),(3212,3026),(3213,3027),(3214,3028),(3215,3029),(3216,3030),(3217,3031),(3218,3032),(3219,3033),(3220,3034),(3221,3035),(3222,3036),(3223,3037),(3224,3038),(3225,3039),(3226,3040),(3227,3041),(3228,3042),(3230,3043),(3234,3044),(3235,3045),(3236,3046),(3237,3047),(3238,3048),(3239,3049),(3240,3050),(3241,3051),(3243,3053),(3244,3054),(3247,3055),(3250,3056),(3251,3057),(3254,3058),(3255,3059),(3259,3060),(3260,3061),(3261,3062),(3262,3063),(3263,3064),(3264,3065),(3265,3066),(3266,3067),(3267,3070),(3268,3071),(3269,3072),(3270,3073),(3271,3074),(3272,3075),(3274,3078),(3276,3079),(3277,3080),(3278,3081),(3279,3082),(3280,3083),(3281,3084),(3282,3085),(3283,3086),(3284,3087),(3285,3088),(3286,3089),(3287,3090),(3288,3091),(3289,3092),(3292,3093),(3293,3094),(3294,3095),(3295,3096),(3297,3097),(3298,3098),(3299,3099),(3301,3101),(3302,3102),(3305,3103),(3306,3104),(3309,3105),(3310,3106),(3311,3107),(3315,3108),(3316,3110),(3317,3111),(3318,3112),(3319,3113),(3320,3114),(3321,3115),(3322,3117),(3323,3118),(3324,3119),(3325,3120),(3326,3121),(3327,3122),(3329,3125),(3331,3126),(3332,3127),(3333,3128),(3334,3129),(3335,3130),(3336,3131),(3337,3132),(3338,3133),(3339,3134),(3340,3135),(3341,3136),(3342,3137),(3343,3138),(3344,3139),(3345,3140),(3346,3142),(3347,3143),(3348,3144),(3350,3145),(3352,3146),(3355,3147),(3356,3148),(3357,3149),(3358,3150),(3359,3151),(3360,3152),(3361,3153),(3362,3154),(3363,3156),(3364,3157),(3365,3158),(3366,3159),(3367,3160),(3370,3161),(3372,3164),(3374,3165),(3375,3166),(3376,3167),(3377,3168),(3378,3169),(3379,3170),(3380,3171),(3381,3172),(3382,3173),(3383,3174),(3384,3175),(3385,3176),(3386,3177),(3387,3178),(3388,3179),(3389,3181),(3390,3182),(3391,3183),(3394,3184),(3395,3185),(3396,3186),(3397,3187),(3398,3188),(3399,3189),(3400,3190),(3401,3191),(3402,3193),(3403,3194),(3404,3195),(3405,3196),(3406,3197),(3409,3198),(3411,3201),(3413,3202),(3414,3203),(3415,3204),(3416,3205),(3417,3206),(3418,3207),(3419,3208),(3420,3209),(3421,3210),(3422,3211),(3423,3212),(3424,3213),(3425,3214),(3426,3215),(3427,3216),(3433,3217),(3434,3218),(3435,3219),(3441,3220),(3442,3221),(3443,3222),(3444,3223),(3445,3224),(3446,3225),(3447,3226),(3448,3227),(3449,3228),(3450,3230),(3451,3231),(3452,3232),(3453,3233),(3454,3234),(3455,3235),(3457,3238),(3459,3239),(3460,3240),(3461,3241),(3462,3242),(3463,3243),(3464,3244),(3465,3245),(3466,3246),(3467,3247),(3468,3248),(3469,3249),(3470,3250),(3471,3251),(3472,3252),(3473,3253),(3479,3254),(3480,3255),(3481,3256),(3487,3257),(3488,3258),(3489,3259),(3490,3260),(3491,3261),(3492,3262),(3493,3263),(3494,3264),(3495,3265),(3496,3267),(3497,3268),(3498,3269),(3499,3270),(3500,3271),(3501,3272),(3503,3275),(3505,3276),(3506,3277),(3507,3278),(3508,3279),(3509,3280),(3510,3281),(3511,3282),(3512,3283),(3513,3284),(3514,3285),(3515,3286),(3516,3287),(3517,3288),(3518,3289),(3519,3290),(3525,3291),(3526,3292),(3527,3293),(3533,3294),(3534,3295),(3535,3296),(3536,3297),(3537,3298),(3538,3299),(3539,3300),(3540,3301),(3541,3302),(3542,3304),(3543,3305),(3544,3306),(3545,3307),(3546,3308),(3547,3309),(3549,3312),(3551,3313),(3552,3314),(3553,3315),(3554,3316),(3555,3317),(3556,3318),(3557,3319),(3558,3320),(3559,3321),(3560,3322),(3561,3323),(3562,3324),(3563,3325),(3564,3326),(3565,3327),(3566,3328),(3567,3329),(3568,3330),(3569,3331),(3570,3332),(3571,3333),(3572,3334),(3573,3335),(3574,3336),(3575,3337),(3576,3338),(3577,3340),(3578,3341),(3579,3342),(3580,3343),(3581,3344),(3582,3345),(3584,3348),(3586,3349),(3587,3350),(3588,3351),(3589,3352),(3590,3353),(3591,3354),(3592,3355),(3593,3356),(3594,3357),(3595,3358),(3596,3359),(3597,3360),(3598,3361),(3599,3362),(3600,3363),(3601,3364),(3602,3365),(3603,3366),(3604,3367),(3605,3368),(3606,3369),(3607,3370),(3608,3371),(3609,3372),(3610,3373),(3611,3374),(3612,3376),(3613,3377),(3614,3378),(3615,3379),(3616,3380),(3617,3381),(3619,3384),(3621,3385),(3622,3386),(3623,3387),(3624,3388),(3625,3389),(3626,3390),(3627,3391),(3628,3392),(3629,3393),(3630,3394),(3631,3395),(3632,3396),(3633,3397),(3634,3398),(3635,3399),(3636,3400),(3637,3401),(3638,3402),(3639,3403),(3640,3404),(3641,3405),(3642,3406),(3643,3407),(3644,3408),(3645,3409),(3646,3410),(3647,3411),(3648,3412),(3649,3413),(3650,3414),(3651,3415),(3652,3416),(3653,3417),(3654,3418),(3655,3419),(3656,3421),(3657,3422),(3658,3423),(3659,3424),(3660,3425),(3661,3426),(3663,3429),(3665,3430),(3666,3431),(3667,3432),(3668,3433),(3669,3434),(3670,3435),(3671,3436),(3672,3437),(3673,3438),(3674,3439),(3675,3440),(3676,3441),(3677,3442),(3678,3443),(3679,3444),(3680,3445),(3681,3446),(3682,3447),(3683,3448),(3684,3449),(3685,3450),(3686,3451),(3687,3452),(3688,3454),(3689,3455),(3690,3457),(3691,3458),(3692,3459),(3693,3460),(3694,3463),(3695,3464),(3696,3465),(3697,3466),(3698,3467),(3699,3468),(3700,3469),(3701,3470),(3702,3471),(3703,3473),(3705,3474),(3706,3475),(3707,3476),(3708,3477),(3709,3478),(3710,3479),(3711,3480),(3712,3481),(3713,3482),(3714,3483),(3715,3484),(3716,3485),(3717,3486),(3723,3487),(3724,3488),(3725,3489),(3728,3490),(3731,3491),(3733,3492),(3734,3493),(3737,3494),(3740,3495),(3742,3496),(3743,3497),(3746,3498),(3749,3499),(3751,3500),(3752,3501),(3755,3502),(3761,3503),(3763,3504),(3764,3505),(3770,3506),(3771,3507),(3772,3508),(3774,3509),(3780,3511),(3785,3514),(3786,3515),(3788,3516),(3794,3518),(3798,3521),(3800,3523),(3801,3524),(3802,3525),(3803,3526),(3804,3527),(3805,3528),(3806,3529),(3807,3530),(3809,3531),(3810,3532),(3811,3533),(3812,3534),(3815,3535),(3816,3536),(3821,3538),(3822,3540),(3823,3541),(3826,3542),(3829,3543),(3831,3544),(3832,3545),(3835,3546),(3838,3547),(3840,3548),(3841,3549),(3844,3550),(3847,3551),(3849,3552),(3850,3553),(3853,3554),(3859,3555),(3861,3556),(3862,3557),(3868,3558),(3869,3559),(3870,3560),(3872,3561),(3878,3563),(3882,3566),(3883,3567),(3885,3568),(3891,3570),(3894,3573),(3895,3575),(3896,3576),(3897,3577),(3898,3578),(3899,3579),(3900,3580),(3901,3581),(3902,3582),(3903,3586),(3904,3587),(3905,3588),(3906,3589),(3907,3590),(3909,3591),(3911,3592),(3912,3594),(3913,3595),(3914,3596),(3915,3597),(3916,3598),(3917,3599),(3918,3600),(3919,3601),(3920,3602),(3921,3603),(3923,3604),(3924,3605),(3926,3606),(3927,3607),(3928,3608),(3929,3609),(3930,3610),(3931,3611),(3932,3612),(3933,3613),(3934,3618),(3935,3620),(3937,3623),(3938,3624),(3940,3628),(3942,3629),(3943,3630),(3944,3631),(3945,3632),(3946,3633),(3947,3634),(3948,3635),(3949,3636),(3950,3637),(3951,3638),(3956,3639),(3957,3640),(3959,3641),(3960,3643),(3961,3644),(3962,3646),(3963,3647),(3964,3648),(3965,3649),(3966,3652),(3967,3653),(3968,3654),(3969,3655),(3970,3656),(3971,3657),(3972,3658),(3973,3659),(3975,3660),(3976,3661),(3977,3662),(3978,3663),(3980,3664),(3983,3665),(3985,3667),(3988,3668),(3989,3670),(3990,3675),(3991,3676),(3992,3677),(3993,3678),(3994,3679),(3995,3680),(3996,3681),(3997,3682),(3998,3683),(3999,3685),(4000,3686),(4001,3687),(4002,3688),(4004,3689),(4005,3690),(4006,3691),(4007,3692),(4008,3693),(4013,3694),(4014,3695),(4017,3696),(4018,3697),(4022,3699),(4024,3702),(4025,3703),(4034,3704),(4036,3706),(4037,3707),(4046,3708),(4048,3710),(4049,3711),(4058,3712),(4060,3714),(4061,3715),(4065,3716),(4071,3717),(4073,3719),(4074,3720),(4081,3722),(4082,3723),(4091,3724),(4094,3727),(4103,3728),(4105,3730),(4106,3734),(4107,3735),(4108,3736),(4109,3737),(4110,3738),(4112,3739),(4114,3740),(4115,3742),(4116,3743),(4117,3744),(4118,3745),(4119,3746),(4120,3747),(4121,3748),(4122,3749),(4123,3750),(4124,3751),(4125,3752),(4126,3753),(4127,3754),(4128,3755),(4129,3756),(4130,3757),(4131,3758),(4132,3759),(4133,3760),(4134,3761),(4136,3763),(4137,3764),(4138,3765),(4139,3766),(4140,3767),(4142,3770),(4143,3772),(4144,3773),(4145,3774),(4146,3779),(4147,3782),(4148,3783),(4150,3789),(4151,3790),(4152,3791),(4153,3792),(4154,3793),(4155,3794),(4156,3796),(4158,3797),(4159,3798),(4160,3799),(4162,3802),(4163,3803),(4166,3804),(4169,3805),(4172,3806),(4175,3807),(4177,3810),(4178,3811),(4179,3812),(4180,3813),(4182,3814),(4183,3815),(4185,3816),(4187,3818),(4189,3821),(4190,3822),(4191,3823),(4192,3824),(4194,3825),(4195,3826),(4196,3828),(4198,3831),(4199,3832),(4200,3833),(4201,3834),(4203,3835),(4204,3836),(4205,3838),(4207,3841),(4208,3842),(4209,3843),(4210,3844),(4212,3845),(4213,3846),(4215,3847),(4218,3848),(4219,3850),(4221,3854),(4223,3855),(4224,3856),(4225,3857),(4226,3858),(4227,3859),(4232,3860),(4234,3861),(4235,3862),(4236,3863),(4237,3864),(4238,3865),(4239,3866),(4240,3867),(4241,3868),(4242,3870),(4243,3871),(4244,3872),(4245,3873),(4246,3874),(4247,3875),(4248,3876),(4249,3877),(4252,3878),(4253,3879),(4254,3880),(4255,3881),(4256,3882),(4258,3884),(4259,3886),(4260,3887),(4261,3888),(4262,3889),(4263,3890),(4264,3891),(4265,3892),(4266,3893),(4267,3894),(4268,3895),(4273,3896),(4274,3897),(4275,3898),(4276,3899),(4277,3900),(4279,3902),(4280,3904),(4282,3906),(4283,3907),(4284,3908),(4285,3909),(4286,3910),(4287,3911),(4289,3913),(4290,3915),(4291,3917),(4292,3918),(4293,3919),(4294,3920),(4295,3921),(4296,3922),(4297,3923),(4298,3924),(4299,3925),(4300,3926),(4301,3927),(4302,3928),(4303,3929),(4304,3930),(4305,3931),(4306,3932),(4307,3933),(4308,3934),(4309,3935),(4310,3936),(4311,3937),(4312,3938),(4314,3940),(4315,3941),(4316,3942),(4318,3945),(4319,3946),(4320,3948),(4321,3949),(4324,3950),(4325,3952),(4327,3955),(4329,3956),(4330,3957),(4331,3958),(4332,3959),(4333,3960),(4336,3961),(4339,3962),(4340,3963),(4341,3965),(4342,3966),(4343,3967),(4344,3968),(4345,3970),(4346,3971),(4348,3974),(4349,3975),(4351,3976),(4353,3977),(4354,3978),(4355,3979),(4356,3980),(4357,3981),(4359,3982),(4361,3983),(4363,3984),(4364,3986),(4366,3989),(4367,3990),(4368,3991),(4369,3992),(4370,3993),(4371,3994),(4373,3995),(4375,3996),(4376,3998),(4377,4000),(4379,4001),(4380,4002),(4381,4003),(4382,4004),(4383,4005),(4385,4006),(4387,4007),(4389,4008),(4391,4009),(4392,4011),(4394,4014),(4395,4015),(4396,4016),(4397,4017),(4398,4018),(4399,4019),(4400,4020),(4401,4021),(4402,4022),(4403,4023),(4405,4024),(4406,4025),(4407,4026),(4408,4028),(4409,4029),(4410,4030),(4411,4032),(4412,4033),(4413,4034),(4414,4035),(4416,4036),(4417,4037),(4418,4038),(4420,4039),(4422,4042),(4423,4043),(4424,4044),(4425,4046),(4426,4047),(4427,4049),(4429,4052),(4430,4053),(4431,4054),(4432,4055),(4433,4056),(4434,4057),(4435,4058),(4436,4059),(4442,4060),(4448,4061),(4452,4062),(4453,4063),(4454,4064),(4455,4065),(4456,4066),(4457,4068),(4458,4069),(4459,4070),(4460,4072),(4461,4073),(4462,4074),(4463,4075),(4464,4076),(4465,4078),(4466,4079),(4467,4080),(4468,4081),(4469,4082),(4470,4083),(4471,4084),(4474,4085),(4477,4086),(4478,4088),(4480,4090),(4481,4092),(4484,4094),(4485,4096),(4487,4099),(4488,4100),(4489,4101),(4490,4102),(4491,4103),(4492,4104),(4493,4105),(4494,4106),(4496,4108),(4498,4112),(4500,4113),(4501,4114),(4502,4115),(4505,4116),(4508,4117),(4509,4119),(4510,4120),(4511,4121),(4512,4122),(4513,4123),(4514,4124),(4515,4125),(4516,4126),(4517,4127),(4518,4128),(4520,4129),(4521,4130),(4522,4131),(4523,4132),(4524,4133),(4525,4134),(4526,4135),(4527,4136),(4528,4137),(4529,4138),(4530,4139),(4531,4140),(4532,4141),(4533,4142),(4534,4143),(4535,4144),(4536,4145),(4537,4146),(4539,4147),(4540,4148),(4541,4149),(4542,4150),(4544,4152),(4545,4153),(4547,4154),(4548,4155),(4549,4156),(4550,4157),(4551,4160),(4552,4163),(4553,4164),(4554,4165),(4555,4166),(4556,4167),(4557,4168),(4558,4169),(4559,4170),(4560,4171),(4561,4172),(4563,4173),(4564,4174),(4565,4175),(4567,4176),(4568,4177),(4569,4178),(4570,4179),(4571,4180),(4572,4181),(4573,4182),(4574,4185),(4575,4186),(4576,4187),(4577,4188),(4578,4189),(4579,4192),(4580,4193),(4581,4194),(4582,4195),(4583,4196),(4586,4197),(4587,4198),(4588,4199),(4589,4200),(4590,4201),(4593,4203),(4595,4205),(4597,4206),(4598,4207),(4602,4208),(4605,4209),(4606,4210),(4609,4211),(4614,4212),(4615,4214),(4619,4215),(4623,4216),(4627,4217),(4630,4218),(4631,4219),(4634,4220),(4639,4221),(4640,4223),(4644,4224),(4645,4225),(4646,4226),(4647,4227),(4651,4228),(4652,4229),(4653,4230),(4655,4231),(4656,4232),(4657,4233),(4661,4234),(4662,4235),(4663,4236),(4667,4237),(4671,4238),(4676,4239),(4678,4240),(4679,4242),(4683,4243),(4684,4244),(4685,4245),(4687,4246),(4689,4247),(4690,4248),(4692,4249),(4694,4252),(4695,4253),(4697,4254),(4698,4255),(4699,4256),(4700,4257),(4701,4258),(4702,4259),(4703,4260),(4706,4261),(4708,4263),(4711,4264),(4712,4265),(4713,4266),(4716,4267),(4717,4269),(4719,4270),(4720,4271),(4722,4272),(4723,4273),(4724,4274),(4725,4275),(4726,4276),(4727,4277),(4728,4278),(4729,4279),(4730,4281),(4731,4283),(4732,4284),(4733,4285),(4734,4286),(4735,4287),(4736,4288),(4737,4289),(4738,4290),(4739,4291),(4741,4293),(4742,4296),(4743,4297),(4744,4298),(4745,4299),(4746,4300),(4747,4301),(4748,4302),(4749,4304),(4750,4307),(4751,4308),(4752,4309),(4753,4310),(4754,4311),(4755,4312),(4756,4314),(4757,4316),(4758,4319),(4759,4320),(4760,4321),(4761,4322),(4762,4323),(4763,4324),(4765,4325),(4767,4326),(4768,4328),(4769,4330),(4770,4331),(4771,4332),(4772,4333),(4773,4334),(4774,4335),(4778,4336),(4779,4337),(4781,4338),(4782,4339),(4783,4340),(4787,4341),(4788,4342),(4789,4343),(4793,4344),(4794,4345),(4795,4346),(4797,4347),(4798,4349),(4799,4350),(4800,4351),(4801,4352),(4802,4353),(4803,4354),(4804,4355),(4805,4356),(4806,4357),(4807,4358),(4808,4359),(4809,4360),(4810,4361),(4811,4362),(4812,4363),(4813,4364),(4816,4365),(4818,4367),(4819,4368),(4821,4369),(4822,4370),(4823,4371),(4824,4372),(4825,4373),(4826,4374),(4827,4375),(4828,4376),(4829,4377),(4830,4378),(4831,4379),(4832,4380),(4835,4381),(4838,4383),(4840,4385),(4841,4386),(4843,4387),(4844,4388),(4845,4389),(4846,4390),(4847,4391),(4848,4393),(4849,4394),(4850,4395),(4851,4396),(4852,4397),(4853,4398),(4854,4399),(4855,4400),(4856,4401),(4857,4402),(4859,4404),(4860,4405),(4861,4406),(4862,4407),(4863,4408),(4864,4409),(4867,4410),(4870,4412),(4872,4414),(4873,4415),(4875,4416),(4876,4417),(4877,4418),(4878,4419),(4879,4420),(4880,4421),(4881,4423),(4882,4424),(4883,4425),(4884,4428),(4885,4429),(4886,4430),(4887,4431),(4888,4432),(4889,4433),(4890,4434),(4893,4436),(4894,4437),(4895,4438),(4896,4439),(4897,4440),(4898,4442),(4899,4443),(4900,4446),(4901,4447),(4902,4448),(4903,4449),(4904,4450),(4905,4451),(4907,4452),(4908,4455),(4909,4456),(4910,4457),(4911,4458),(4912,4459),(4913,4460),(4915,4461),(4916,4464),(4917,4465),(4918,4466),(4919,4467),(4920,4468),(4921,4469),(4923,4473),(4924,4474),(4925,4475),(4926,4476),(4927,4477),(4928,4478),(4929,4479),(4930,4480),(4932,4481),(4933,4483),(4934,4484),(4935,4485),(4936,4486),(4937,4487),(4939,4489),(4940,4491),(4941,4493),(4942,4495),(4945,4498),(4947,4499),(4948,4500),(4949,4501),(4950,4502),(4951,4503),(4953,4504),(4955,4505),(4956,4507),(4957,4508),(4958,4509),(4959,4510),(4960,4511),(4961,4512),(4962,4513),(4963,4515),(4964,4516),(4965,4517),(4970,4518),(4972,4519),(4973,4520),(4974,4522),(4975,4523),(4976,4524),(4977,4525),(4978,4526),(4979,4527),(4980,4528),(4981,4529),(4982,4530),(4983,4531),(4985,4532),(4986,4533),(4991,4534),(4992,4535),(4993,4536),(4994,4537),(4995,4538),(4996,4539),(4997,4540),(4998,4542),(5001,4543),(5002,4546),(5003,4549),(5004,4550),(5005,4551),(5006,4552),(5007,4553),(5008,4554),(5009,4555),(5010,4556),(5011,4557),(5012,4558),(5013,4559),(5014,4560),(5015,4561),(5018,4562),(5020,4564),(5021,4566),(5022,4567),(5023,4568),(5024,4569),(5025,4572),(5026,4573),(5027,4574),(5029,4575),(5031,4576),(5032,4577),(5033,4578),(5036,4579),(5039,4580),(5040,4581),(5041,4582),(5042,4583),(5045,4584),(5048,4585),(5049,4586),(5050,4587),(5051,4588),(5052,4589),(5053,4590),(5055,4592),(5058,4594),(5059,4595),(5060,4596),(5061,4597),(5062,4598),(5063,4599),(5064,4600),(5065,4601),(5067,4602),(5068,4603),(5069,4604),(5070,4605),(5071,4607),(5073,4608),(5074,4609),(5075,4610),(5076,4611),(5077,4612),(5078,4613),(5080,4614),(5081,4615),(5083,4616),(5084,4618),(5085,4619),(5086,4620),(5087,4621),(5088,4622),(5089,4623),(5090,4624),(5091,4625),(5092,4626),(5093,4627),(5094,4628),(5095,4629),(5096,4630),(5097,4631),(5100,4633),(5102,4636),(5103,4639),(5104,4640),(5105,4641),(5106,4642),(5107,4643),(5108,4644),(5109,4645),(5112,4646),(5115,4648),(5116,4649),(5117,4650),(5118,4651),(5120,4652),(5121,4653),(5122,4654),(5124,4655),(5125,4657),(5126,4658),(5127,4659),(5129,4660),(5131,4663),(5132,4664),(5133,4665),(5134,4666),(5135,4667),(5136,4668),(5137,4670),(5138,4671),(5139,4672),(5140,4673),(5141,4674),(5142,4676),(5143,4677),(5144,4678),(5145,4679),(5146,4680),(5147,4681),(5148,4682),(5149,4683),(5150,4684),(5151,4685),(5154,4686),(5155,4687),(5156,4688),(5157,4689),(5158,4690),(5159,4691),(5160,4692),(5161,4693),(5162,4694),(5163,4695),(5164,4696),(5165,4697),(5167,4699),(5168,4700),(5169,4701),(5170,4702),(5171,4703),(5172,4704),(5173,4705),(5174,4706),(5175,4707),(5176,4708),(5177,4709),(5180,4710),(5181,4711),(5184,4713),(5188,4721),(5189,4722),(5190,4723),(5191,4724),(5192,4725),(5193,4726),(5194,4727),(5195,4728),(5196,4729),(5197,4730),(5198,4731),(5199,4732),(5200,4733),(5201,4734),(5202,4735),(5203,4737),(5204,4738),(5205,4740),(5206,4741),(5207,4743),(5208,4744),(5209,4745),(5211,4747),(5212,4750),(5213,4751),(5214,4752),(5215,4753),(5216,4754),(5217,4755),(5218,4756),(5219,4757),(5220,4758),(5221,4759),(5222,4760),(5223,4761),(5224,4762),(5225,4763),(5226,4764),(5227,4765),(5228,4767),(5229,4768),(5230,4769),(5231,4770),(5232,4772),(5233,4773),(5234,4774),(5235,4775),(5237,4777),(5238,4778),(5239,4779),(5240,4780),(5241,4783),(5242,4784),(5243,4785),(5244,4786),(5245,4788),(5246,4789),(5247,4790),(5248,4791),(5249,4792),(5250,4793),(5251,4794),(5252,4795),(5253,4796),(5254,4797),(5255,4798),(5256,4799),(5257,4800),(5258,4802),(5259,4804),(5260,4805),(5261,4806),(5262,4807),(5263,4808),(5264,4809),(5265,4810),(5266,4811),(5267,4812),(5268,4814),(5269,4815),(5270,4817),(5271,4818),(5272,4820),(5273,4821),(5274,4822),(5275,4823),(5276,4825),(5277,4826),(5278,4827),(5279,4828),(5280,4829),(5281,4830),(5282,4831),(5283,4832),(5284,4833),(5285,4835),(5286,4836),(5287,4837),(5288,4838),(5289,4840),(5290,4841),(5291,4842),(5292,4843),(5293,4844),(5294,4846),(5295,4847),(5296,4848),(5297,4849),(5298,4850),(5299,4852),(5300,4853),(5301,4854),(5302,4855),(5303,4857),(5304,4858),(5305,4860),(5306,4861),(5307,4862),(5308,4863),(5309,4865),(5310,4866),(5311,4867),(5312,4869),(5313,4870),(5314,4872),(5315,4873),(5316,4874),(5317,4875),(5318,4877),(5319,4878),(5320,4879),(5321,4880),(5322,4881),(5323,4882),(5324,4883),(5325,4885),(5326,4886),(5327,4888),(5328,4889),(5329,4890),(5330,4891),(5331,4892),(5332,4893),(5333,4894),(5334,4895),(5335,4896),(5336,4897),(5337,4898),(5338,4899),(5339,4900),(5340,4901),(5341,4902),(5342,4903),(5343,4904),(5344,4905),(5345,4906),(5346,4907),(5347,4909),(5348,4910),(5349,4911),(5350,4912),(5351,4913),(5352,4914),(5353,4915),(5354,4916),(5355,4917),(5357,4919),(5358,4920),(5359,4922),(5360,4923),(5361,4925),(5362,4926),(5363,4929),(5364,4930),(5365,4931),(5366,4932),(5367,4933),(5368,4934),(5369,4935),(5370,4936),(5371,4937),(5372,4938),(5373,4940),(5374,4941),(5375,4942),(5376,4943),(5377,4944),(5378,4945),(5379,4946),(5380,4947),(5381,4949),(5382,4950),(5383,4951),(5384,4952),(5385,4953),(5386,4954),(5387,4955),(5388,4956),(5389,4958),(5390,4959),(5391,4960),(5392,4961),(5393,4962),(5394,4963),(5395,4965),(5396,4966),(5397,4967),(5398,4968),(5399,4969),(5400,4970),(5401,4971),(5402,4972),(5403,4973),(5404,4974),(5405,4975),(5406,4976),(5407,4977),(5408,4978),(5409,4980),(5410,4981),(5411,4982),(5412,4983),(5413,4984),(5414,4985),(5415,4986),(5416,4987),(5417,4988),(5418,4989),(5419,4990),(5420,4992),(5421,4993),(5422,4994),(5423,4995),(5424,4996),(5425,4997),(5426,4998),(5427,4999),(5428,5000),(5429,5001),(5430,5003),(5431,5004),(5432,5005),(5433,5007),(5434,5008),(5435,5010),(5436,5011),(5437,5012),(5438,5014),(5439,5015),(5440,5016),(5441,5017),(5442,5018),(5443,5019),(5444,5020),(5445,5021),(5446,5022),(5447,5023),(5448,5024),(5449,5025),(5450,5026),(5451,5027),(5452,5028),(5453,5029),(5454,5031),(5455,5032),(5456,5033),(5457,5034),(5458,5035),(5459,5036),(5460,5038),(5461,5039),(5462,5040),(5463,5041),(5464,5042),(5465,5043),(5466,5044),(5467,5045),(5468,5046),(5469,5048),(5470,5049),(5471,5050),(5472,5051),(5473,5052),(5474,5053),(5475,5054),(5476,5055),(5477,5056),(5478,5057),(5479,5058),(5480,5059),(5481,5060),(5482,5061),(5483,5062),(5484,5063),(5485,5064),(5486,5065),(5487,5066),(5488,5067),(5489,5068),(5490,5069),(5491,5070),(5492,5071),(5493,5072),(5494,5073),(5495,5074),(5496,5075),(5497,5076),(5498,5077),(5499,5078),(5500,5079),(5501,5080),(5502,5081),(5503,5082),(5504,5083),(5505,5084),(5506,5085),(5507,5086),(5508,5087),(5509,5088),(5510,5089),(5511,5091),(5512,5092),(5513,5093),(5514,5094),(5515,5095),(5516,5096),(5517,5098),(5518,5099),(5519,5100),(5520,5101),(5521,5102),(5522,5103),(5523,5104),(5524,5105),(5525,5106),(5526,5107),(5527,5109),(5528,5110),(5529,5111),(5530,5112),(5531,5113),(5532,5115),(5533,5117),(5534,5118),(5535,5119),(5536,5120),(5537,5121),(5538,5122),(5539,5124),(5540,5125),(5541,5126),(5542,5127),(5543,5128),(5544,5129),(5545,5130),(5546,5131),(5547,5132),(5548,5133),(5549,5134),(5550,5135),(5551,5136),(5552,5137),(5553,5138),(5554,5139),(5555,5140),(5556,5141),(5557,5142),(5558,5143),(5559,5144),(5560,5145),(5561,5146),(5562,5147),(5563,5148),(5564,5149),(5565,5150),(5566,5151),(5567,5152),(5568,5153),(5569,5154),(5570,5155),(5571,5156),(5572,5157),(5573,5158),(5574,5159),(5575,5160),(5576,5161),(5577,5162),(5578,5163),(5579,5164),(5580,5165),(5581,5166),(5582,5167),(5583,5168),(5584,5169),(5585,5170),(5586,5171),(5587,5172),(5588,5173),(5589,5174),(5590,5175),(5591,5176),(5592,5177),(5594,5179),(5595,5180),(5597,5185),(5598,5186),(5599,5187),(5600,5188),(5601,5189),(5603,5191),(5604,5193),(5606,5196),(5607,5197),(5608,5198),(5610,5199),(5611,5200),(5612,5201),(5613,5202),(5616,5203),(5617,5204),(5618,5205),(5620,5206),(5622,5207),(5623,5208),(5624,5209),(5625,5210),(5628,5211),(5629,5213),(5631,5216),(5632,5218),(5634,5221),(5635,5222),(5636,5223),(5637,5224),(5638,5225),(5641,5226),(5642,5227),(5644,5231),(5645,5232),(5646,5233),(5649,5234),(5650,5235),(5651,5236),(5652,5237),(5655,5239),(5657,5241),(5658,5243),(5659,5244),(5660,5245),(5661,5246),(5662,5247),(5663,5248),(5664,5249),(5665,5250),(5666,5251),(5667,5252),(5668,5254),(5670,5259),(5671,5260),(5672,5261),(5673,5262),(5674,5263),(5675,5264),(5676,5265),(5677,5266),(5678,5267),(5679,5268),(5680,5269),(5681,5270),(5682,5271),(5683,5272),(5684,5273),(5685,5274),(5686,5275),(5687,5276),(5688,5277),(5689,5278),(5690,5279),(5691,5280),(5692,5281),(5693,5282),(5694,5283),(5695,5284),(5696,5285),(5697,5286),(5698,5287),(5699,5288),(5700,5289),(5701,5291),(5702,5292),(5703,5293),(5704,5294),(5705,5295),(5706,5296),(5707,5297),(5708,5299),(5710,5300),(5712,5301),(5715,5302),(5718,5303),(5722,5304),(5724,5305),(5726,5306),(5728,5308),(5729,5309),(5732,5310),(5733,5311),(5734,5312),(5735,5313),(5736,5314),(5737,5316),(5739,5317),(5741,5318),(5743,5319),(5745,5320),(5747,5321),(5749,5322),(5751,5323),(5753,5324),(5754,5325),(5755,5326),(5756,5328),(5757,5329),(5758,5331),(5759,5332),(5760,5334),(5762,5335),(5764,5336),(5766,5337),(5768,5338),(5770,5339),(5772,5340),(5774,5341),(5776,5342),(5778,5343),(5780,5344),(5782,5345),(5783,5346),(5784,5348),(5786,5349),(5788,5350),(5790,5351),(5791,5352),(5792,5354),(5793,5355),(5794,5356),(5796,5357),(5797,5359),(5799,5360),(5801,5361),(5803,5362),(5805,5363),(5807,5364),(5809,5365),(5810,5366),(5811,5368),(5813,5369),(5815,5370),(5817,5371),(5819,5374),(5821,5375),(5822,5376),(5823,5377),(5824,5378),(5825,5379),(5826,5380),(5827,5381),(5828,5382),(5829,5383),(5830,5384),(5831,5385),(5832,5386),(5833,5387),(5834,5389),(5835,5390),(5836,5391),(5837,5392),(5838,5393),(5839,5394),(5840,5395),(5841,5396),(5842,5397),(5843,5398),(5845,5399),(5846,5401),(5847,5402),(5848,5405),(5849,5406),(5850,5407),(5851,5408),(5852,5409),(5853,5410),(5854,5411),(5855,5412),(5856,5413),(5857,5414),(5858,5415),(5859,5416),(5860,5417),(5861,5418),(5862,5419),(5863,5420),(5864,5421),(5865,5422),(5866,5423),(5867,5424),(5868,5425),(5869,5426),(5870,5427),(5871,5428),(5872,5429),(5873,5430),(5874,5431),(5875,5432),(5876,5433),(5877,5434),(5878,5435),(5879,5436),(5880,5437),(5881,5438),(5882,5439),(5883,5440),(5884,5441),(5885,5442),(5886,5443),(5887,5444),(5888,5445),(5889,5446),(5890,5447),(5891,5448),(5892,5449),(5893,5450),(5894,5451),(5895,5452),(5896,5453),(5897,5454),(5898,5455),(5899,5456),(5900,5457),(5901,5458),(5902,5459),(5903,5460),(5904,5461),(5905,5462),(5906,5463),(5907,5464),(5908,5465),(5909,5466),(5910,5467),(5911,5468),(5912,5469),(5913,5470),(5914,5471),(5915,5472),(5916,5473),(5917,5474),(5918,5475),(5919,5476),(5920,5477),(5921,5480),(5922,5481),(5923,5482),(5924,5484),(5925,5485),(5926,5486),(5927,5487),(5928,5488),(5929,5489),(5930,5490),(5931,5491),(5932,5492),(5935,5493),(5936,5494),(5937,5495),(5938,5496),(5941,5497),(5942,5498),(5943,5499),(5944,5500),(5945,5501),(5946,5502),(5947,5503),(5948,5504),(5949,5505),(5950,5506),(5951,5507),(5952,5508),(5953,5509),(5954,5510),(5955,5511),(5956,5512),(5957,5513),(5958,5514),(5959,5515),(5960,5516),(5961,5518),(5962,5519),(5963,5520),(5964,5522),(5965,5523),(5966,5524),(5967,5526),(5969,5528),(5970,5529),(5971,5531),(5972,5532),(5973,5533),(5974,5534),(5975,5535),(5976,5536),(5977,5537),(5978,5538),(5979,5539),(5980,5541),(5981,5542),(5982,5543),(5983,5545),(5984,5546),(5985,5547),(5986,5548),(5988,5549),(5989,5550),(5990,5552),(5991,5553),(5992,5554),(5994,5555),(5995,5556),(5997,5558),(5998,5559),(5999,5560),(6000,5561),(6001,5562),(6002,5563),(6004,5564),(6006,5565),(6007,5566),(6008,5567),(6009,5569),(6010,5570),(6011,5571),(6012,5572),(6013,5574),(6014,5575),(6015,5576),(6016,5577),(6017,5578),(6018,5579),(6019,5580),(6020,5581),(6022,5584),(6023,5585),(6024,5587),(6025,5588),(6027,5591),(6028,5592),(6030,5595),(6031,5597),(6032,5600),(6033,5601),(6034,5602),(6035,5603),(6036,5604),(6037,5606),(6038,5610),(6039,5611),(6040,5612),(6041,5613),(6043,5614),(6044,5615),(6045,5616),(6046,5617),(6048,5618),(6049,5619),(6050,5620),(6051,5621),(6053,5622),(6057,5624),(6060,5625),(6063,5626),(6065,5631),(6066,5632),(6067,5633),(6068,5634),(6069,5635),(6070,5636),(6071,5638),(6072,5639),(6073,5640),(6075,5641),(6076,5643),(6078,5645),(6079,5646),(6080,5647),(6082,5648),(6083,5651),(6084,5652),(6085,5653),(6086,5654),(6087,5657),(6088,5658),(6089,5659),(6090,5660),(6091,5661),(6092,5662),(6093,5663),(6094,5664),(6095,5665),(6096,5666),(6097,5667),(6098,5668),(6099,5669),(6105,5671),(6106,5672),(6108,5674),(6109,5675),(6110,5676),(6111,5677),(6112,5678),(6113,5680),(6114,5681),(6115,5682),(6116,5683),(6117,5685),(6118,5686),(6119,5688),(6120,5689),(6121,5692),(6122,5693),(6123,5694),(6124,5695),(6125,5696),(6126,5697),(6127,5698),(6128,5699),(6129,5701),(6130,5704),(6131,5705),(6132,5706),(6133,5707),(6134,5708),(6135,5709),(6137,5711),(6138,5712),(6139,5714),(6140,5715),(6141,5716),(6142,5717),(6143,5718),(6144,5719),(6145,5720),(6146,5721),(6147,5722),(6148,5723),(6150,5724),(6153,5725),(6154,5727),(6155,5729),(6156,5730),(6157,5731),(6158,5732),(6160,5733),(6163,5734),(6164,5736),(6165,5738),(6166,5739),(6168,5741),(6169,5742),(6170,5743),(6172,5744),(6174,5746),(6175,5747),(6178,5748),(6179,5750),(6180,5751),(6183,5752),(6184,5753),(6187,5754),(6188,5755),(6190,5759),(6191,5760),(6192,5761),(6193,5762),(6194,5763),(6196,5764),(6197,5765),(6198,5767),(6199,5770),(6200,5771),(6201,5772),(6202,5773),(6203,5774),(6204,5775),(6205,5776),(6207,5777),(6210,5778),(6211,5780),(6212,5782),(6213,5783),(6214,5784),(6215,5785),(6217,5786),(6220,5787),(6221,5789),(6222,5791),(6223,5794),(6224,5795),(6225,5796),(6227,5797),(6228,5801),(6235,5802),(6239,5803),(6244,5804),(6252,5805),(6258,5806),(6263,5807),(6268,5808),(6270,5809),(6274,5810),(6281,5811),(6286,5812),(6292,5813),(6294,5814)]
 if __name__ == '__main__':
     _run_main(main, 2)
