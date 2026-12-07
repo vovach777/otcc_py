@@ -503,7 +503,7 @@ def s6():
 
 def s7():
     """diagnostics & dialect rules"""
-    return " | ".join(test_script(n) for n in ("test_diag.py", "test_link_static.py", "test_argv_utf8.py"))
+    return " | ".join(test_script(n) for n in ("test_diag.py", "test_link_static.py", "test_argv_utf8.py", "test_linebuf.py"))
 
 
 def s8():

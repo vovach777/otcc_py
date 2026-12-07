@@ -83,6 +83,7 @@ echo "== 7. diagnostics & dialect rules (tests/diag/*)"
 python3 tests/test_diag.py
 python3 tests/test_link_static.py
 python3 tests/test_argv_utf8.py
+python3 tests/test_linebuf.py
 
 echo "== 8. palic89 (codec-Argon unmodified palic89_codec.c vs gcc)"
 gcc -O2 -w examples/palic89/palic89_codec.c -o "$T/palic89_codec"

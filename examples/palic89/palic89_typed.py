@@ -11,6 +11,7 @@ _IN = None
 _INLEN = 0
 _IPOS = 0
 _OUT = bytearray()
+_LINEBUF = 0
 _ARGV = [memoryview(bytearray(os.fsencode(a) + b'\x00')).cast('b') for a in sys.argv]
 
 def _str(b):
@@ -239,8 +240,20 @@ def ___fgetc(f):
 def ___fclose(f):
     f.close()
 
+def _linebuf_on():
+    global _LINEBUF
+    _LINEBUF = 1
+
+def _flush_out():
+    if _OUT:
+        sys.stdout.buffer.write(_OUT)
+        sys.stdout.buffer.flush()
+        del _OUT[:]
+
 def _putchar(c):
     _OUT.append(c & 255)
+    if _LINEBUF and ((c & 255) == 10 or len(_OUT) >= 65536):
+        _flush_out()
     return c & 255
 
 def _cstr(x):
@@ -299,6 +312,8 @@ def _fmt_c(fmt, args):
 def _printf(fmt, *args):
     data = _fmt_c(fmt, args)
     _OUT.extend(data)
+    if _LINEBUF and (10 in data or len(_OUT) >= 65536):
+        _flush_out()
     return len(data)
 
 def _fprintf(stream, fmt, *args):
@@ -308,6 +323,8 @@ def _fprintf(stream, fmt, *args):
         sys.stderr.buffer.flush()
     else:
         _OUT.extend(data)
+        if _LINEBUF and (10 in data or len(_OUT) >= 65536):
+            _flush_out()
     return len(data)
 
 def _exit(code):
@@ -329,6 +346,10 @@ def _run_main(fn, nparams):
     except BaseException as e:
         if isinstance(e, SystemExit):
             raise
+        if isinstance(e, KeyboardInterrupt):
+            if _LINEBUF:
+                _flush_out()
+            sys.exit(130)
         tb = e.__traceback__
         frames = []
         while tb is not None:
@@ -369,7 +390,7 @@ def _run_main(fn, nparams):
         sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = sys._getframe().f_lineno

@@ -20,6 +20,7 @@ python3 otcc_py.py --src prog.c < prog.c > prog.py     # attach C filename for d
 python3 otcc_py.py --trap --src prog.c < prog.c > prog.py  # trap signed int32 & shift UB (-ftrapv)
 python3 otcc_py.py -DN=1023 -I incdir --pedantic --Werror prog.c > prog.py  # -D/-U/-I, --pedantic, --Werror
 python3 otcc_py.py --strip prog.c > prog.py            # omit _LMAP for cleaner standalone output
+python3 otcc_py.py --line-buffered prog.c > prog.py    # stdout flushed at each newline (animations, endless main)
 python3 otcc_py.py prog.c > prog.py                    # compile directly from file
 python3 prog.py < input > output                      # run (binary stdin/stdout)
 ```

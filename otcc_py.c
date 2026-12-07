@@ -139,6 +139,7 @@ int expr_sz;
 int expr_prec;
 int in_sizeof;
 int opt_trap;
+int opt_linebuf;
 int opt_strip;
 
 /* Forward declarations */
@@ -3735,6 +3736,7 @@ void emit_runtime() {
     printf("_INLEN = 0\n");
     printf("_IPOS = 0\n");
     printf("_OUT = bytearray()\n");
+    printf("_LINEBUF = 0\n");
     printf("_ARGV = [memoryview(bytearray(os.fsencode(a) + b'\\x00')).cast('b') for a in sys.argv]\n\n");
 
     printf("def _str(b):\n");
@@ -3963,8 +3965,20 @@ void emit_runtime() {
     printf("def ___fclose(f):\n");
     printf("    f.close()\n\n");
 
+    printf("def _linebuf_on():\n");
+    printf("    global _LINEBUF\n");
+    printf("    _LINEBUF = 1\n\n");
+
+    printf("def _flush_out():\n");
+    printf("    if _OUT:\n");
+    printf("        sys.stdout.buffer.write(_OUT)\n");
+    printf("        sys.stdout.buffer.flush()\n");
+    printf("        del _OUT[:]\n\n");
+
     printf("def _putchar(c):\n");
     printf("    _OUT.append(c & 255)\n");
+    printf("    if _LINEBUF and ((c & 255) == 10 or len(_OUT) >= 65536):\n");
+    printf("        _flush_out()\n");
     printf("    return c & 255\n\n");
 
     printf("def _cstr(x):\n");
@@ -4023,6 +4037,8 @@ void emit_runtime() {
     printf("def _printf(fmt, *args):\n");
     printf("    data = _fmt_c(fmt, args)\n");
     printf("    _OUT.extend(data)\n");
+    printf("    if _LINEBUF and (10 in data or len(_OUT) >= 65536):\n");
+    printf("        _flush_out()\n");
     printf("    return len(data)\n\n");
 
     printf("def _fprintf(stream, fmt, *args):\n");
@@ -4032,6 +4048,8 @@ void emit_runtime() {
     printf("        sys.stderr.buffer.flush()\n");
     printf("    else:\n");
     printf("        _OUT.extend(data)\n");
+    printf("        if _LINEBUF and (10 in data or len(_OUT) >= 65536):\n");
+    printf("            _flush_out()\n");
     printf("    return len(data)\n\n");
 
     printf("def _exit(code):\n");
@@ -4053,6 +4071,10 @@ void emit_runtime() {
     printf("    except BaseException as e:\n");
     printf("        if isinstance(e, SystemExit):\n");
     printf("            raise\n");
+    printf("        if isinstance(e, KeyboardInterrupt):\n");
+    printf("            if _LINEBUF:\n");
+    printf("                _flush_out()\n");
+    printf("            sys.exit(130)\n");
     printf("        tb = e.__traceback__\n");
     printf("        frames = []\n");
     printf("        while tb is not None:\n");
@@ -4092,7 +4114,7 @@ void emit_runtime() {
     printf("    if isinstance(rc, int) and rc != 0:\n");
     printf("        sys.exit(rc)\n");
     printf("    _check_leaks()\n\n");
-    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+    printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_LIVE','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
 }
 
 int main(int argc, char **argv) {
@@ -4103,6 +4125,7 @@ int main(int argc, char **argv) {
     err_count = 0;
     in_sizeof = 0;
     opt_trap = 0;
+    opt_linebuf = 0;
     opt_strip = 0;
     loop_depth = 0;
     outer_loop_start = 0;
@@ -4205,6 +4228,8 @@ int main(int argc, char **argv) {
                 opt_werror = 1;
             } else if (argv[ai][2] == 'p') {
                 opt_pedantic = 1;
+            } else if (argv[ai][2] == 'l') {
+                opt_linebuf = 1;   /* --line-buffered: stdout flushed at each newline */
             } else {
                 fprintf(stderr, "error: unknown option '%s'\n", argv[ai]);
                 return 1;
@@ -4386,6 +4411,7 @@ int main(int argc, char **argv) {
             printf("])\n");
         } else {
             printf("if __name__ == '__main__':\n");
+            if (opt_linebuf) printf("    _linebuf_on()\n");
             printf("    _run_main(main, %d)\n", main_nparams);
         }
     }
