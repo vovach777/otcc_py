@@ -3,7 +3,7 @@ import bisect, os, sys
 sys.setrecursionlimit(20000)
 _I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'
 _U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'
-_FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4}
+_FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4, 'q': 8, 'Q': 8}
 stdout = 1
 stderr = 2
 
@@ -101,6 +101,37 @@ def _shl32(a, b):
 
 def _shr32(a, b):
     if b < 0 or b >= 32:
+        raise OverflowError('shift exponent out of range')
+    return a >> b
+
+def _chks(x, n):
+    m = 1 << (n - 1)
+    if x < -m or x >= m:
+        raise OverflowError('signed integer overflow')
+    return x
+
+def _shls(a, b, n):
+    if b < 0 or b >= n:
+        raise OverflowError('shift exponent out of range')
+    if a < 0:
+        raise OverflowError('left shift of negative value')
+    r = a << b
+    if r >= (1 << (n - 1)):
+        raise OverflowError('signed integer overflow')
+    return r
+
+def _shrs(a, b, n):
+    if b < 0 or b >= n:
+        raise OverflowError('shift exponent out of range')
+    return a >> b
+
+def _shlu(a, b, n):
+    if b < 0 or b >= n:
+        raise OverflowError('shift exponent out of range')
+    return (a << b) & ((1 << n) - 1)
+
+def _shru(a, b, n):
+    if b < 0 or b >= n:
         raise OverflowError('shift exponent out of range')
     return a >> b
 
@@ -424,7 +455,7 @@ def _run_main(fn, nparams):
         sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = sys._getframe().f_lineno
@@ -451,7 +482,7 @@ def bw_init():
     while v < 8192:
         if v == 1 << n:
             n = n + 1
-        BWT[v] = n
+        BWT[v] = n & 255
         v = v + 1
 
 def bit_width(v):
@@ -470,7 +501,7 @@ def min_int(a, b):
 def enc_emit(b):
     global opos
     opos = opos - 1
-    obuf[opos if opos >= 0 else _neg(obuf, opos)] = b
+    obuf[opos if opos >= 0 else _neg(obuf, opos)] = b & 255
 
 def enc_raw(v, n):
     global rs
@@ -572,18 +603,18 @@ def encode_plane(zz, n, split):
             else:
                 val[i] = 0
                 spl[i] = 0
-            sym[i] = bit_width(val[i])
+            sym[i] = bit_width(val[i]) & 255
             i = i + 1
         _memset(freq, 0, 16 * 2)
         _memset(start, 0, 16 * 2)
         i = 0
         while i < W:
-            freq[sym[i]] = freq[sym[i]] + 1
+            freq[sym[i]] = freq[sym[i]] + 1 & 65535
             i = i + 1
         c = 0
         s = 0
         while s < NSYM:
-            start[s] = c
+            start[s] = c & 65535
             c = c + freq[s]
             s = s + 1
         j = W - 1
@@ -637,18 +668,18 @@ def dec_histogram(freq, start):
     cum = 0
     i = 0
     while i < NSYM - 1:
-        start[i] = cum
+        start[i] = cum & 65535
         f = 0
         if left:
             if dec_raw(1) == 0:
                 f = dec_raw(bit_width(left))
-        freq[i] = f
+        freq[i] = f & 65535
         cum = cum + f
         left = left - f
         i = i + 1
-    start[_i0 if (_i0 := NSYM - 1) >= 0 else _neg(start, _i0)] = cum
-    freq[_i0 if (_i0 := NSYM - 1) >= 0 else _neg(freq, _i0)] = left
-    start[NSYM if NSYM >= 0 else _neg(start, NSYM)] = W
+    start[_i0 if (_i0 := NSYM - 1) >= 0 else _neg(start, _i0)] = cum & 65535
+    freq[_i0 if (_i0 := NSYM - 1) >= 0 else _neg(freq, _i0)] = left & 65535
+    start[NSYM if NSYM >= 0 else _neg(start, NSYM)] = W & 65535
 
 def dec_value(freq, start, dst, sp, di):
     global rs
@@ -674,7 +705,7 @@ def dec_value(freq, start, dst, sp, di):
     z = s
     if s > 1:
         z = (1 << s - 1) + dec_raw(s - 1)
-    dst[di if di >= 0 else _neg(dst, di)] = z
+    dst[di if di >= 0 else _neg(dst, di)] = z & 65535
     if sp:
         m = z + 1
         kk = bit_width(m) - 1
@@ -686,9 +717,9 @@ def dec_value(freq, start, dst, sp, di):
             is_long = 1
         t = prefix << 1 | x >> kk & 1
         if is_long:
-            sp[di if di >= 0 else _neg(sp, di)] = t - u
+            sp[di if di >= 0 else _neg(sp, di)] = t - u & 65535
         else:
-            sp[di if di >= 0 else _neg(sp, di)] = prefix
+            sp[di if di >= 0 else _neg(sp, di)] = prefix & 65535
         x = x >> kk + is_long
         while x < RANS_L:
             x = x << 8 | rd()
@@ -785,7 +816,7 @@ def read_all():
             _free(inb, 442)
             inb = nb
             cap = cap * 2
-        inb[inlen if inlen >= 0 else _neg(inb, inlen)] = c
+        inb[inlen if inlen >= 0 else _neg(inb, inlen)] = c & 255
         inlen = inlen + 1
         c = _getchar()
 
@@ -904,29 +935,29 @@ def compress():
             B = inb[_i0 if (_i0 := i + 2) >= 0 else _neg(inb, _i0)]
             U = R - G
             V = B - G
-            cu[x] = U
-            cv[x] = V - asr2(U)
-            cy[x] = G + asr2(U + V + 2)
+            cu[x] = (U & 65535 ^ 32768) - 32768
+            cv[x] = (V - asr2(U) & 65535 ^ 32768) - 32768
+            cy[x] = G + asr2(U + V + 2) & 255
             x = x + 1
         if y == 0:
-            zu[0] = zz9(cu[0])
-            zv[0] = zz9(cv[0])
-            zl[0] = zz8(cy[0])
+            zu[0] = zz9(cu[0]) & 65535
+            zv[0] = zz9(cv[0]) & 65535
+            zl[0] = zz8(cy[0]) & 255
             x = 1
             while x < width:
-                zu[x] = zz9(cu[x] - cu[_i0 if (_i0 := x - 1) >= 0 else _neg(cu, _i0)])
-                zv[x] = zz9(cv[x] - cv[_i0 if (_i0 := x - 1) >= 0 else _neg(cv, _i0)])
-                zl[x] = zz8(cy[x] - cy[_i0 if (_i0 := x - 1) >= 0 else _neg(cy, _i0)])
+                zu[x] = zz9(cu[x] - cu[_i0 if (_i0 := x - 1) >= 0 else _neg(cu, _i0)]) & 65535
+                zv[x] = zz9(cv[x] - cv[_i0 if (_i0 := x - 1) >= 0 else _neg(cv, _i0)]) & 65535
+                zl[x] = zz8(cy[x] - cy[_i0 if (_i0 := x - 1) >= 0 else _neg(cy, _i0)]) & 255
                 x = x + 1
         else:
-            zu[0] = zz9(cu[0] - pu[0])
-            zv[0] = zz9(cv[0] - pv[0])
-            zl[0] = zz8(cy[0] - py[0])
+            zu[0] = zz9(cu[0] - pu[0]) & 65535
+            zv[0] = zz9(cv[0] - pv[0]) & 65535
+            zl[0] = zz8(cy[0] - py[0]) & 255
             x = 1
             while x < width:
-                zu[x] = zz9(cu[x] - med(cu[_i0 if (_i0 := x - 1) >= 0 else _neg(cu, _i0)], pu[x], pu[_i0 if (_i0 := x - 1) >= 0 else _neg(pu, _i0)]))
-                zv[x] = zz9(cv[x] - med(cv[_i0 if (_i0 := x - 1) >= 0 else _neg(cv, _i0)], pv[x], pv[_i0 if (_i0 := x - 1) >= 0 else _neg(pv, _i0)]))
-                zl[x] = zz8(cy[x] - med(cy[_i0 if (_i0 := x - 1) >= 0 else _neg(cy, _i0)], py[x], py[_i0 if (_i0 := x - 1) >= 0 else _neg(py, _i0)]))
+                zu[x] = zz9(cu[x] - med(cu[_i0 if (_i0 := x - 1) >= 0 else _neg(cu, _i0)], pu[x], pu[_i0 if (_i0 := x - 1) >= 0 else _neg(pu, _i0)])) & 65535
+                zv[x] = zz9(cv[x] - med(cv[_i0 if (_i0 := x - 1) >= 0 else _neg(cv, _i0)], pv[x], pv[_i0 if (_i0 := x - 1) >= 0 else _neg(pv, _i0)])) & 65535
+                zl[x] = zz8(cy[x] - med(cy[_i0 if (_i0 := x - 1) >= 0 else _neg(cy, _i0)], py[x], py[_i0 if (_i0 := x - 1) >= 0 else _neg(py, _i0)])) & 255
                 x = x + 1
         x0 = 0
         while x0 < width:
@@ -934,7 +965,7 @@ def compress():
             pos = seg_pos(y, x0, width, height)
             i = 0
             while i < len:
-                S[_i0 if (_i0 := pos + i) >= 0 else _neg(S, _i0)] = zu[_i0 if (_i0 := x0 + i) >= 0 else _neg(zu, _i0)] + zv[_i0 if (_i0 := x0 + i) >= 0 else _neg(zv, _i0)]
+                S[_i0 if (_i0 := pos + i) >= 0 else _neg(S, _i0)] = zu[_i0 if (_i0 := x0 + i) >= 0 else _neg(zu, _i0)] + zv[_i0 if (_i0 := x0 + i) >= 0 else _neg(zv, _i0)] & 65535
                 ZU[_i0 if (_i0 := pos + i) >= 0 else _neg(ZU, _i0)] = zu[_i0 if (_i0 := x0 + i) >= 0 else _neg(zu, _i0)]
                 ZY[_i0 if (_i0 := pos + i) >= 0 else _neg(ZY, _i0)] = zl[_i0 if (_i0 := x0 + i) >= 0 else _neg(zl, _i0)]
                 i = i + 1
@@ -1062,8 +1093,8 @@ def decompress():
                     u = med(cu[_i0 if (_i0 := x - 1) >= 0 else _neg(cu, _i0)], pu[x if x >= 0 else _neg(pu, x)], pu[_i0 if (_i0 := x - 1) >= 0 else _neg(pu, _i0)]) + eu
                     v = med(cv[_i0 if (_i0 := x - 1) >= 0 else _neg(cv, _i0)], pv[x if x >= 0 else _neg(pv, x)], pv[_i0 if (_i0 := x - 1) >= 0 else _neg(pv, _i0)]) + ev
                     l = med(cy[_i0 if (_i0 := x - 1) >= 0 else _neg(cy, _i0)], py[x if x >= 0 else _neg(py, x)], py[_i0 if (_i0 := x - 1) >= 0 else _neg(py, _i0)]) + el
-                cu[x if x >= 0 else _neg(cu, x)] = (u + 1280 & 511) - 256
-                cv[x if x >= 0 else _neg(cv, x)] = (v + 1280 & 511) - 256
+                cu[x if x >= 0 else _neg(cu, x)] = ((u + 1280 & 511) - 256 & 65535 ^ 32768) - 32768
+                cv[x if x >= 0 else _neg(cv, x)] = ((v + 1280 & 511) - 256 & 65535 ^ 32768) - 32768
                 cy[x if x >= 0 else _neg(cy, x)] = l + 512 & 255
                 i = i + 1
             x0 = x0 + TILE

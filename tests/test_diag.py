@@ -13,6 +13,7 @@ GCC_MATCH_TESTS = [
     "sizeof_expr.c",
     "sizeof_unary.c",
     "unsigned_mem_wrap.c",
+    "unsigned_mem_trap.c",
     "u32_arith.c",
 ]
 
@@ -20,13 +21,12 @@ COMPILE_ERR_TESTS = [
     ("unsigned_locals.c", ["unsigned_locals.c:3: error: unsigned scalar 'a'"]),
     ("mixed_compare.c", [
         "mixed_compare.c:3: error: unsigned scalar 'b'",
-        "mixed_compare.c:5: error: mixed signed/unsigned comparison",
+        "mixed_compare.c:5: warning: comparison of integers of different signs",
     ]),
 ]
 
 RUNTIME_ERR_TESTS = [
     ("stack_uar.c", "stack_uar.c:10: in main(): runtime error: use-after-free"),
-    ("unsigned_mem_trap.c", "unsigned_mem_trap.c:5: in main(): runtime error: value out of range for typed memory"),
 ]
 
 TRAP_ERR_TESTS = [

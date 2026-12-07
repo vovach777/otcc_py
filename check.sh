@@ -163,5 +163,6 @@ python3 tests/test_asan_neg_idx.py
 python3 tests/test_compact_pack.py
 python3 tests/test_macros.py
 python3 tests/test_dynamic_buffers.py
+python3 tests/test_bitint.py
 
 echo "ALL OK"

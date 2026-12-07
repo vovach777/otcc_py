@@ -49,28 +49,40 @@ cmp s1.py s2.py                          # identical, and equal to otcc_py.py
 
 Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89 (typed + unmodified), modular build, pyr53 (`-a 12/-a 14`), diagnostics, `--trap`: `sh check.sh`.
 
-## The dialect (v8.11)
+## The dialect (v8.12)
 
 - **Data model (LLP64, signed `char`):** `char` = 1 (signed `int8`, `-128..127`, matching x86-64 `gcc` across locals, `char *`, string literals, and `argv`), `short` = 2, `int` = 4, `long` = 4, pointer (`T *`) = 8. `long long` is rejected with a compile error. `argv` and file paths use `os.fsencode()` / raw bytes (UTF-8, Cyrillic, and non-UTF-8 byte filenames work as in C).
 - **Types & `unsigned` rule:** `int`, `long`, `short`, `char`, `signed char`, `void`, and pointers/arrays of them (including `unsigned char *`, `unsigned short *`, `unsigned int *`, and fixed-size local/global arrays `T a[N]`). **Scalar `unsigned` variables/parameters are rejected at compile time** (`unsigned` is memory-only plus explicit casts `(unsigned int)x`, `(unsigned short)x`, `(unsigned char)x` and `u`/`U` integer literals).
 - **32-bit unsigned expressions (`u32`):** values from `(unsigned int)x`, `*p`/`p[i]` on `unsigned int *`, and `u`/`U` literals propagate `u32` semantics: `+`, `-`, `*`, `<<`, `~`, unary `-` wrap mod $2^{32}$; `>>`, `&`, `|`, `^`, `/`, `%` preserve `u32`; assigning `u32` to `int` narrows via `_i32()`; **mixed signed/unsigned comparisons (`-1 < 1u`) are rejected at compile time**.
 - **Statements and expressions:** `if/else`, `while`, `for` (including `continue`), `break`, `return`, `?:`, short-circuit `&&`/`||`, all arithmetic/bitwise/shift operators (including `<<=`/`>>=`), `*p = rhs`, `&local` and `&a[i]` (via escape analysis — non-escaped locals remain plain Python variables), C89 `sizeof(type)` and `sizeof unary-expression` (with or without parentheses), `static`, `const`, `extern` globals across modules.
 - **Library:** `getchar`, `putchar`, `printf`, `fprintf(stderr, ...)` (`%d %i %u %x %s %c %%`), `EOF`, `atoi`, `malloc`, `calloc`, `free`, `memcpy`, `memmove`, `memset`, `exit`.
-- **Preprocessor:** Bellard/OTCC-style on-the-fly object-like text macros (`#define NAME body`, CLI `-DNAME[=body]`, arbitrary token text including `0xFFFFFFFFu`, `putchar`, `"str"`, `2+3`, nested macros, C89 self-recursion guard without infinite loops; function-like `#define F(x)` is a compile error), `#undef`, `#ifdef`, `#ifndef`, `#if`/`#elif` (macro-expanded + full C89 constant-expression evaluator with `defined(X)`/`defined X` and 32-bit unsigned literals), `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 892`, `EOF = -1`.
+- **Preprocessor:** Bellard/OTCC-style on-the-fly object-like text macros (`#define NAME body`, CLI `-DNAME[=body]`, arbitrary token text including `0xFFFFFFFFu`, `putchar`, `"str"`, `2+3`, nested macros, C89 self-recursion guard without infinite loops; function-like `#define F(x)` is a compile error), `#undef`, `#ifdef`, `#ifndef`, `#if`/`#elif` (macro-expanded + full C89 constant-expression evaluator with `defined(X)`/`defined X` and 32-bit unsigned literals), `#else`, `#endif`, `#include "file.h"`. Predefined `__OTCC_PY__ = 8`, `__OTCC_PY_VERSION__ = 893`, `BITINT_MAXWIDTH = 64`, `EOF = -1`.
 - **Intrinsic:** `__bitwidth(x)` = `x ? 32 - __builtin_clz((unsigned)x) : 0`.
 
 Not supported: `struct`, `union`, `enum`, `long long`, `float`/`double`, `switch`, `goto`, general pointers to pointers (beyond `char **argv`), variadic functions other than `printf`/`fprintf`, function-like macros.
+
+
+## Целые типы: модель (знак, N)
+
+Все целые типы в `otcc_py` (стандартные и C23 `_BitInt(N)`) описаны единой парой `(знак, N)` с `BITINT_MAXWIDTH = 64`:
+
+- **Поддерживаемые типы:** стандартные `char` (`s, 8`), `short` (`s, 16`), `int`/`long` (`s, 32`), память/указатели/касты `unsigned char` (`u, 8`), `unsigned short` (`u, 16`), `unsigned int` (`u, 32`), а также C23 `_BitInt(N)` / `signed _BitInt(N)` (`N = 2..64`) и `unsigned _BitInt(N)` (`N = 1..64`) — в скалярах, локалах, глобалах, параметрах, возврате, массивах и указателях (включая макросы/константные выражения в `N` и суффиксы `wb`/`uwb`). Стандартные скалярные `unsigned int`/`short`/`char` пока отклоняются на этапе компиляции (Stage B).
+- **Беззнаковые `(u, N)`:** всегда лежат в `[0, 2^N)`. Маска `& ((1 << N) - 1)` вставляется только там, где операция может выйти за диапазон (`+`, `-`, `*`, `<<`, `~`, унарный `-`, `++`/`--`) или при смене типа; для `&`, `>>`, `/`, `%`, сравнений и безопасных кастов лишняя маска не генерируется. В CPython `unsigned _BitInt(30)` укладывается в одну 30-битную цифру `PyLong` и работает на ~20% быстрее `unsigned _BitInt(32)`.
+- **Знаковые `(s, N)`:** в арифметике остаются обычным Python `int` без масок (переполнение = UB). Под `--trap` проверяется диапазон `[-2^(N-1), 2^(N-1))` и сдвиги `< 0` или `>= N` (беззнаковый wrap под `--trap` не падает). При сужении (присваивание, каст, передача параметра, `return`, запись в память из более широкого типа) выполняется маскирование и знаковое расширение.
+- **Память и `sizeof` (x86-64 psABI):** округление вверх к контейнеру `memoryview`: `<= 8` → `'b'/'B'` (1 Б), `<= 16` → `'h'/'H'` (2 Б), `<= 32` → `_I32/_U32` (4 Б), `<= 64` → `'q'/'Q'` (8 Б). Например, `sizeof(_BitInt(30)) == 4`, `sizeof(_BitInt(33)) == 8`.
+- **Правила преобразований (C23 6.3.1.1 / 6.3.1.8):** на `_BitInt(N)` integer promotions не действуют (`unsigned _BitInt(8) 200 + 100 == 44`, тогда как `unsigned char` продвигается к `int` → `300`). В смешанных операциях побеждает большая ширина `N`; при равной ширине побеждает беззнаковый; при равной ширине стандартный тип имеет более высокий ранг, чем `_BitInt` (`unsigned _BitInt(32) + int` → `unsigned int`, `_BitInt(40) + unsigned int` → `_BitInt(40)`).
 
 ## Semantics and error checking
 
 | C behaviour | otcc_py v8 |
 |---|---|
-| syntax / dialect / link error (`unsigned` scalar, `long long`, mixed compare, redefinition, undefined reference, `static` non-export) | `file.c:line: error: ...` on stderr, exit code 1 |
+| syntax / dialect / link error (standard `unsigned` scalar, `long long`, invalid `_BitInt(N)`, redefinition, undefined reference, `static` non-export) | `file.c:line: error: ...` on stderr, exit code 1 |
 | unsequenced variable mod/access (`a[i] = i++`, `i = i++ + 1`) | `file.c:line: warning: unsequenced modification and access` on stderr by default (`--Werror` turns into error) |
 | same function called twice in one expression (`in_u8() | (in_u8() << 8)`) | under `--pedantic` only (`file.c:line: warning: ... called twice`; `--pedantic --Werror` turns into error) |
 | `/`, `%` | truncate toward zero, as in C; division by zero → C runtime error on stderr, exit 1 |
 | `int` in local variables | Python integer, unbounded by default; with `--trap`, signed `+`, `-`, `*`, `/`, unary `-`, `++`, `--`, `+=`, `-=`, `*=`, `/=` check `[-2^31, 2^31-1]` (`signed integer overflow`), and signed `<<`, `>>`, `<<=`, `>>=` also check `x < 0` on left shift (`left shift of negative value`) and shift exponent `< 0` or `>= 32` (`shift exponent out of range`), exit 1 |
-| store out of element type's range (incl. unsigned memory) | trap: `file.c:line: in func(): runtime error: value out of range for typed memory`, exit 1 (use explicit `(unsigned ...)(...)` for intentional wrap) |
+| store out of element type's range (narrow/unsigned memory) | wraps to the element's `(sign, N)` range per C semantics (masks/sign-extends when RHS can exceed range) |
+| mixed signed/unsigned comparison (`-1 < 1u`) | C semantics (usual arithmetic conversions) + `warning: comparison of integers of different signs` (suppressed for proven `>= 0` / non-negative constants; `--Werror` turns into error) |
 | out-of-bounds read/write (past end of buffer) | always caught (`memoryview` `IndexError`), even with `--no-asan` |
 | negative index on bare pointer/array (`p[-1]`, `a[i]` with `i < 0`) or `_Ptr` | caught by default (`[ASan] negative out-of-bounds ...`, exit 1); disabled by `--no-asan` (valid interior `p = buf + 4; p[-1]` still works) |
 | use after `free` or stack-use-after-return (`&a[0]` of local array) | caught by default (`use-after-free`, exit 1); disabled by `--no-asan` |
@@ -91,6 +103,7 @@ palic89 on CPython 3.11: about 170–260 thousand pixels per second for photos, 
 | `tests/test_semantics.c`, `tests/test_types.c`, `tests/test_pp_intrinsics.c` | output is compared with gcc |
 | `tests/test_asan.py` | use-after-free, double/interior free, negative pointers, leaks |
 | `tests/test_modules.py` | split `otcc_rt.py`, `#include`, `extern` globals, `argc/argv`, cross-module UAF |
+| `tests/test_bitint.py` | unified `(sign, N)` model, C23 `_BitInt(N)` vs clang/gcc/ASan+UBSan, 1 MB FNV-1a/CRC32 |
 | `tests/test_diag.py`, `tests/diag/`, `tests/data/` | v7/v8.1 dialect, `sizeof` unary, `--trap`, real PPM crops, and diagnostics suite |
 | `tests/test_expr_fuzz.py`, `tests/test_v85_codegen.py` | 3050-expression precedence fuzzer vs gcc UBSan, scoped `global`, ASCII `printf`, safe `for`/`range`, `--strip` |
 | `examples/palic89/palic89_typed.c` / `.py` | PALIC-1 typed codec and its compiled Python |
