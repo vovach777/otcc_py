@@ -1,5 +1,13 @@
 # Changelog
 
+## v8.20 — 2026-12-09
+- **Implemented C `static` local variables** (fixing silent loss of `static` inside functions):
+  - `parse_base_type()` records `static` (`last_decl_stat`); in `parse_local_decl()`, `static` locals (scalars, pointers, arrays, escaped `&x` slots, and block-scoped same-name statics) receive unique compiler-namespace module globals `_S<uid>_<name>` via `make_static_ident()` and emit `global _S<uid>_<name>` inside the function.
+  - Module-level one-time initializers (`_S... = <val>`, `_arr(...)`, or `_slot(...)`, defaulting to `0`) are buffered in `sl_buf` and emitted immediately after the function definition (before `fn_out_e[this_fi]`, so `--compact` tree-shaking preserves statics of live functions and drops those of dead functions).
+  - Enforced C constant-initializer rule for `static` locals: non-constant initializers (`static int n = f();`, `static int n = x;`) fail at compile time with `initializer element for static local '...' is not constant`.
+  - Functions containing `static` locals are excluded from call-site `inline` expansion (so `static inline` functions with `static` locals always share one module global), and `scan_fn_body()` / `scan_fn_nonneg_ssa()` skip `static` locals for `_stk`, `nonneg`, and `ssa`.
+- Bumped `__OTCC_PY_VERSION__` to `901` (`__OTCC_PY__ = 8`). Added `tests/sl1.c` and `tests/test_static_local.py` (default/`--no-inline`/`--trap`/`--compact` vs `gcc`, block-scoped statics, `&static` lifetime across `return`, non-const initializer errors, `--compact` tree-shaking, `stage0` ASan+UBSan) to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.19 — 2026-12-08
 - **Combined function scouts, lexer fast-paths, O(1) macro lookup, and zero-malloc call-arg stack** (guided by v8.18 py-spy & cProfile profiles):
   - Merged `scan_fn_nonneg` and `scan_fn_ssa` into a single pass `scan_fn_nonneg_ssa()` after `scan_fn_body()`, using a reusable 256-bucket candidate hash (`scan_hhead`) with touched-only reset and `O(1)` statement IDs (`wstmt[ci] == stmt_id`) instead of quadratic token rescans.
