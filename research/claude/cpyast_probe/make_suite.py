@@ -111,6 +111,18 @@ run_case('for_canonical_perf', file=P('loops/for_canonical_perf.c'))
 cases[-1]['py_min'] = {'in range(': 3}
 cases[-1]['py_max'] = {'_rt.neg': 0}
 
+# --- v7 hardening: overflow elision must stay sound; range edge cases ---------
+for n in ['alias', 'viafunc', 'viamemcpy', 'viainput', 'globalarr']:
+    diag_case('elide_' + n, 'does not fit', file=P('loops2/' + n + '.c'), args=['a'])
+for n in ['loopvar_after', 'callmod', 'ptrbound', 'unsigned_down', 'neg2']:
+    run_case('for_' + n, file=P('loops2/' + n + '.c'))
+
+# --- goto (last milestone) ------------------------------------------------------
+for n in ['g_fwd_nested', 'g_cleanup', 'g_backward', 'g_into_loop', 'g_duff', 'g_recursive',
+          'g_with_for', 'g_switch_goto']:
+    run_case('goto_' + n[2:], file=P('goto/' + n + '.c'))
+diag_case('goto_undef_label', 'nowhere', file=P('goto/g_undef_label.c'))
+
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')
 os.makedirs(img, exist_ok=True)
