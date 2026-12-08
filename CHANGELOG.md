@@ -1,5 +1,9 @@
 # Changelog
 
+## v8.16 — 2026-12-08
+- Isolated the Python runtime (`emit_runtime`, `emit_compact_runtime`, modular `--emit-rt`/`--use-rt`/`--mod`, and `main()` prolog/epilog) from user globals and functions that shadow Python builtins or stdlib modules (`sum`, `len`, `sys`, `os`, `bisect`, `memoryview`, `bytearray`, `bytes`, `str`, `int`, `isinstance`, `hasattr`, `getattr`, `id`, `list`, `chr`, `format`, `open`, `reversed`, `frozenset`, and all exception classes): imports use `as _sys`/`_os`/`_bisect` and builtins/exceptions are bound to private `_*` aliases at the top of the runtime before any user definitions.
+- Bumped `__OTCC_PY_VERSION__` to `897` (`__OTCC_PY__ = 8`). Added `tests/test_builtins.py` (testing `sum()` + LSan leak, all 158 valid C identifiers from `dir(builtins) + ['sys', 'os', 'bisect']` as both global `int` and user functions across default/`--no-inline`/`--trap`/`--compact` + `stage0` ASan+UBSan, plus an AST audit regression lock verifying 0 bare builtins/modules in runtime & epilog) to `check.sh`; updated `examples/palic89/palic89_typed.py`, `README.md`, and `sandbox/golden.json`.
+
 ## v8.15 — 2026-12-08
 - Made user and compiler/runtime Python identifier namespaces **disjoint by construction** (closing silent collisions with renamed locals `x__1`, compiler temps `_i0`/`_ia0`, and runtime helpers `_neg`/`_rd`/`_printf`/`_stk`/`_OUT`):
   - Unified injective escaping in `is_py_kw()`: any user identifier starting with `_` or `v_`, or matching Python 3 keywords / codegen builtins (`range`, `globals`, `as`, `try`, `with`, `class`, ...), is prefixed with `v_` (so no user identifier in emitted Python ever starts with `_`, and `v_in` → `v_v_in` never collides with `in` → `v_in`).

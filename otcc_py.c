@@ -6432,22 +6432,28 @@ void parse_program() {
 
 void emit_runtime() {
     printf("#!/usr/bin/env python3\n");
-    printf("import bisect, os, sys\n");
-    printf("sys.setrecursionlimit(20000)\n");
-    printf("_I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'\n");
-    printf("_U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'\n");
+    printf("import bisect as _bisect, os as _os, sys as _sys\n");
+    printf("_len,_int,_str_t,_bytes,_bytearray,_mv = len,int,str,bytes,bytearray,memoryview\n");
+    printf("_isinstance,_hasattr,_getattr,_id,_list,_sum = isinstance,hasattr,getattr,id,list,sum\n");
+    printf("_chr,_format,_open,_reversed,_frozenset = chr,format,open,reversed,frozenset\n");
+    printf("_BaseException,_SystemExit,_KeyboardInterrupt = BaseException,SystemExit,KeyboardInterrupt\n");
+    printf("_IndexError,_OverflowError,_RuntimeError,_OSError = IndexError,OverflowError,RuntimeError,OSError\n");
+    printf("_ZeroDivisionError,_ValueError,_BrokenPipeError,_Exception = ZeroDivisionError,ValueError,BrokenPipeError,Exception\n");
+    printf("_sys.setrecursionlimit(20000)\n");
+    printf("_I32 = 'i' if _mv(_bytearray(4)).cast('i').itemsize == 4 else 'l'\n");
+    printf("_U32 = 'I' if _mv(_bytearray(4)).cast('I').itemsize == 4 else 'L'\n");
     printf("_FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4, 'q': 8, 'Q': 8}\n");
     printf("stdout = 1\n");
     printf("stderr = 2\n\n");
     printf("_IN = b''\n");
     printf("_INLEN = 0\n");
     printf("_IPOS = 0\n");
-    printf("_OUT = bytearray()\n");
+    printf("_OUT = _bytearray()\n");
     printf("_LINEBUF = -1\n");
-    printf("_ARGV = [memoryview(bytearray(os.fsencode(a) + b'\\x00')).cast('b') for a in sys.argv]\n\n");
+    printf("_ARGV = [_mv(_bytearray(_os.fsencode(a) + b'\\x00')).cast('b') for a in _sys.argv]\n\n");
 
     printf("def _str(b):\n");
-    printf("    return memoryview(b + b'\\x00').cast('b')\n\n");
+    printf("    return _mv(b + b'\\x00').cast('b')\n\n");
 
     printf("def _i8(v):\n");
     printf("    return ((v & 255) ^ 128) - 128\n\n");
@@ -6468,22 +6474,22 @@ void emit_runtime() {
         printf("    def __getitem__(self, i):\n");
         printf("        idx = self.o + i\n");
         printf("        if idx < 0:\n");
-        printf("            raise IndexError('[ASan] negative out-of-bounds pointer read')\n");
+        printf("            raise _IndexError('[ASan] negative out-of-bounds pointer read')\n");
         printf("        return self.b[idx]\n");
         printf("    def __setitem__(self, i, v):\n");
         printf("        idx = self.o + i\n");
         printf("        if idx < 0:\n");
-        printf("            raise IndexError('[ASan] negative out-of-bounds pointer write')\n");
+        printf("            raise _IndexError('[ASan] negative out-of-bounds pointer write')\n");
         printf("        self.b[idx] = v\n\n");
 
         printf("def _neg(p, i):\n");
-        printf("    if isinstance(p, _Ptr):\n");
+        printf("    if _isinstance(p, _Ptr):\n");
         printf("        return i\n");
-        printf("    raise IndexError('[ASan] negative out-of-bounds memory access')\n\n");
+        printf("    raise _IndexError('[ASan] negative out-of-bounds memory access')\n\n");
 
         printf("def _rd(p, i):\n");
-        printf("    if i < 0 and not isinstance(p, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer read')\n");
+        printf("    if i < 0 and not _isinstance(p, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer read')\n");
         printf("    return p[i]\n\n");
     } else {
         printf("    def __getitem__(self, i):\n");
@@ -6493,7 +6499,7 @@ void emit_runtime() {
     }
 
     printf("def _padd(p, k):\n");
-    printf("    if isinstance(p, _Ptr):\n");
+    printf("    if _isinstance(p, _Ptr):\n");
     printf("        return _Ptr(p.b, p.o + k)\n");
     printf("    return _Ptr(p, k)\n\n");
 
@@ -6507,19 +6513,19 @@ void emit_runtime() {
     printf("        nmv = tmp.cast(fmt)\n");
     printf("        tmp.release()\n");
     if (!opt_no_asan) {
-        printf("    ent = _LIVE.get(id(mv.obj))\n");
+        printf("    ent = _LIVE.get(_id(mv.obj))\n");
         printf("    if ent is not None:\n");
         printf("        ent[1].append(nmv)\n");
     }
     printf("    return nmv\n\n");
 
     printf("def _cast(p, fmt):\n");
-    printf("    if isinstance(p, _Ptr):\n");
+    printf("    if _isinstance(p, _Ptr):\n");
     printf("        mv = p.b\n");
     printf("        bo = p.o * mv.itemsize\n");
     printf("        nmv = _mv_cast(mv, fmt)\n");
     printf("        return _Ptr(nmv, bo // nmv.itemsize)\n");
-    printf("    if isinstance(p, memoryview):\n");
+    printf("    if _isinstance(p, _mv):\n");
     printf("        return _mv_cast(p, fmt)\n");
     printf("    return p\n\n");
 
@@ -6531,48 +6537,48 @@ void emit_runtime() {
 
     printf("def _chk32(v):\n");
     printf("    if v < -2147483648 or v > 2147483647:\n");
-    printf("        raise OverflowError('signed integer overflow')\n");
+    printf("        raise _OverflowError('signed integer overflow')\n");
     printf("    return v\n\n");
 
     printf("def _shl32(a, b):\n");
     printf("    if b < 0 or b >= 32:\n");
-    printf("        raise OverflowError('shift exponent out of range')\n");
+    printf("        raise _OverflowError('shift exponent out of range')\n");
     printf("    if a < 0:\n");
-    printf("        raise OverflowError('left shift of negative value')\n");
+    printf("        raise _OverflowError('left shift of negative value')\n");
     printf("    v = a << b\n");
     printf("    if v < -2147483648 or v > 2147483647:\n");
-    printf("        raise OverflowError('signed integer overflow')\n");
+    printf("        raise _OverflowError('signed integer overflow')\n");
     printf("    return v\n\n");
 
     printf("def _shr32(a, b):\n");
     printf("    if b < 0 or b >= 32:\n");
-    printf("        raise OverflowError('shift exponent out of range')\n");
+    printf("        raise _OverflowError('shift exponent out of range')\n");
     printf("    return a >> b\n\n");
     printf("def _chks(x, n):\n");
     printf("    m = 1 << (n - 1)\n");
     printf("    if x < -m or x >= m:\n");
-    printf("        raise OverflowError('signed integer overflow')\n");
+    printf("        raise _OverflowError('signed integer overflow')\n");
     printf("    return x\n\n");
     printf("def _shls(a, b, n):\n");
     printf("    if b < 0 or b >= n:\n");
-    printf("        raise OverflowError('shift exponent out of range')\n");
+    printf("        raise _OverflowError('shift exponent out of range')\n");
     printf("    if a < 0:\n");
-    printf("        raise OverflowError('left shift of negative value')\n");
+    printf("        raise _OverflowError('left shift of negative value')\n");
     printf("    r = a << b\n");
     printf("    if r >= (1 << (n - 1)):\n");
-    printf("        raise OverflowError('signed integer overflow')\n");
+    printf("        raise _OverflowError('signed integer overflow')\n");
     printf("    return r\n\n");
     printf("def _shrs(a, b, n):\n");
     printf("    if b < 0 or b >= n:\n");
-    printf("        raise OverflowError('shift exponent out of range')\n");
+    printf("        raise _OverflowError('shift exponent out of range')\n");
     printf("    return a >> b\n\n");
     printf("def _shlu(a, b, n):\n");
     printf("    if b < 0 or b >= n:\n");
-    printf("        raise OverflowError('shift exponent out of range')\n");
+    printf("        raise _OverflowError('shift exponent out of range')\n");
     printf("    return (a << b) & ((1 << n) - 1)\n\n");
     printf("def _shru(a, b, n):\n");
     printf("    if b < 0 or b >= n:\n");
-    printf("        raise OverflowError('shift exponent out of range')\n");
+    printf("        raise _OverflowError('shift exponent out of range')\n");
     printf("    return a >> b\n\n");
 
     printf("def _cdiv(a, b):\n");
@@ -6589,16 +6595,16 @@ void emit_runtime() {
 
     printf("def _aset(a, i, v):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer write')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer write')\n");
     }
     printf("    a[i] = v\n");
     printf("    return v\n\n");
 
     printf("def _wr(a, i, v):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer write')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer write')\n");
     }
     printf("    a[i] = v\n\n");
 
@@ -6610,8 +6616,8 @@ void emit_runtime() {
 
     printf("def _ainc(a, i, d):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    old = a[i]\n");
     printf("    a[i] = old + d\n");
@@ -6619,8 +6625,8 @@ void emit_runtime() {
 
     printf("def _ainc_u(a, i, d, m):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    old = a[i]\n");
     printf("    a[i] = (old + d) & m\n");
@@ -6628,8 +6634,8 @@ void emit_runtime() {
 
     printf("def _ainc_s(a, i, d, m, sb):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    old = a[i]\n");
     printf("    a[i] = ((old + d) & m ^ sb) - sb\n");
@@ -6637,8 +6643,8 @@ void emit_runtime() {
 
     printf("def _ainc_t(a, i, d, n):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    old = a[i]\n");
     printf("    a[i] = _chks(old + d, n)\n");
@@ -6646,8 +6652,8 @@ void emit_runtime() {
 
     printf("def _apre(a, i, d):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    nv = a[i] + d\n");
     printf("    a[i] = nv\n");
@@ -6655,8 +6661,8 @@ void emit_runtime() {
 
     printf("def _apre_u(a, i, d, m):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    nv = (a[i] + d) & m\n");
     printf("    a[i] = nv\n");
@@ -6664,8 +6670,8 @@ void emit_runtime() {
 
     printf("def _apre_s(a, i, d, m, sb):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    nv = ((a[i] + d) & m ^ sb) - sb\n");
     printf("    a[i] = nv\n");
@@ -6673,15 +6679,15 @@ void emit_runtime() {
 
     printf("def _apre_t(a, i, d, n):\n");
     if (!opt_no_asan) {
-        printf("    if i < 0 and not isinstance(a, _Ptr):\n");
-        printf("        raise IndexError('[ASan] negative out-of-bounds pointer access')\n");
+        printf("    if i < 0 and not _isinstance(a, _Ptr):\n");
+        printf("        raise _IndexError('[ASan] negative out-of-bounds pointer access')\n");
     }
     printf("    nv = _chks(a[i] + d, n)\n");
     printf("    a[i] = nv\n");
     printf("    return nv\n\n");
 
     printf("def _arr(n, fmt):\n");
-    printf("    return memoryview(bytearray(n * _FMTSZ[fmt])).cast(fmt)\n\n");
+    printf("    return _mv(_bytearray(n * _FMTSZ[fmt])).cast(fmt)\n\n");
 
     printf("def _slot(fmt, v=0):\n");
     printf("    mv = _arr(1, fmt)\n");
@@ -6691,9 +6697,9 @@ void emit_runtime() {
     if (!opt_no_asan) {
         printf("def _malloc(n, _ln=0):\n");
         printf("    sz = (n + 3) & ~3 if n > 0 else 0\n");
-        printf("    buf = bytearray(sz)\n");
-        printf("    mv = memoryview(buf).cast(_I32)\n");
-        printf("    _LIVE[id(buf)] = [buf, [mv], n if n > 0 else 0, _ln]\n");
+        printf("    buf = _bytearray(sz)\n");
+        printf("    mv = _mv(buf).cast(_I32)\n");
+        printf("    _LIVE[_id(buf)] = [buf, [mv], n if n > 0 else 0, _ln]\n");
         printf("    return mv\n\n");
 
         printf("def _calloc(n, sz, _ln=0):\n");
@@ -6702,36 +6708,36 @@ void emit_runtime() {
         printf("def _free(p, _ln=0):\n");
         printf("    if p == 0 or p is None:\n");
         printf("        return\n");
-        printf("    if isinstance(p, _Ptr):\n");
+        printf("    if _isinstance(p, _Ptr):\n");
         printf("        if p.o != 0:\n");
-        printf("            raise RuntimeError(f'[ASan] invalid free of interior pointer (offset {p.o}) at C line {_ln}')\n");
+        printf("            raise _RuntimeError(f'[ASan] invalid free of interior pointer (offset {p.o}) at C line {_ln}')\n");
         printf("        mv = p.b\n");
-        printf("    elif isinstance(p, memoryview):\n");
+        printf("    elif _isinstance(p, _mv):\n");
         printf("        mv = p\n");
         printf("    else:\n");
-        printf("        raise RuntimeError(f'[ASan] invalid free of non-pointer at C line {_ln}')\n");
+        printf("        raise _RuntimeError(f'[ASan] invalid free of non-pointer at C line {_ln}')\n");
         printf("    try:\n");
-        printf("        bid = id(mv.obj)\n");
-        printf("    except ValueError:\n");
-        printf("        raise RuntimeError(f'[ASan] double free detected at C line {_ln}')\n");
+        printf("        bid = _id(mv.obj)\n");
+        printf("    except _ValueError:\n");
+        printf("        raise _RuntimeError(f'[ASan] double free detected at C line {_ln}')\n");
         printf("    ent = _LIVE.pop(bid, None)\n");
         printf("    if ent is None:\n");
-        printf("        raise RuntimeError(f'[ASan] double or invalid free detected at C line {_ln}')\n");
+        printf("        raise _RuntimeError(f'[ASan] double or invalid free detected at C line {_ln}')\n");
         printf("    for v in ent[1]:\n");
         printf("        v.release()\n\n");
 
         printf("def _check_leaks():\n");
-        printf("    if not _LIVE or os.environ.get('OTCC_LSAN') == '0':\n");
+        printf("    if not _LIVE or _os.environ.get('OTCC_LSAN') == '0':\n");
         printf("        return\n");
-        printf("    items = list(_LIVE.values())\n");
-        printf("    tot = sum(e[2] for e in items)\n");
+        printf("    items = _list(_LIVE.values())\n");
+        printf("    tot = _sum(e[2] for e in items)\n");
         printf("    parts = [f'line {e[3]} ({e[2]} B)' for e in items[:16]]\n");
-        printf("    if len(items) > 16:\n");
-        printf("        parts.append(f'... +{len(items) - 16} more')\n");
-        printf("    sys.stderr.write(f'[ASan/LSan] leaked {len(items)} block(s), {tot} byte(s): ' + ', '.join(parts) + '\\n')\n\n");
+        printf("    if _len(items) > 16:\n");
+        printf("        parts.append(f'... +{_len(items) - 16} more')\n");
+        printf("    _sys.stderr.write(f'[ASan/LSan] leaked {_len(items)} block(s), {tot} byte(s): ' + ', '.join(parts) + '\\n')\n\n");
     } else {
         printf("def _malloc(n, _ln=0):\n");
-        printf("    return memoryview(bytearray((n + 3) & ~3 if n > 0 else 0)).cast(_I32)\n\n");
+        printf("    return _mv(_bytearray((n + 3) & ~3 if n > 0 else 0)).cast(_I32)\n\n");
 
         printf("def _calloc(n, sz, _ln=0):\n");
         printf("    return _malloc(n * sz)\n\n");
@@ -6741,7 +6747,7 @@ void emit_runtime() {
     }
 
     printf("def _bview(p):\n");
-    printf("    if isinstance(p, _Ptr):\n");
+    printf("    if _isinstance(p, _Ptr):\n");
     printf("        mv = p.b\n");
     printf("        bo = p.o * mv.itemsize\n");
     printf("        if mv.format == 'B':\n");
@@ -6764,7 +6770,7 @@ void emit_runtime() {
     printf("    if n > 0:\n");
     printf("        db, do, dr = _bview(dst)\n");
     printf("        sb, so, sr = _bview(src)\n");
-    printf("        db[do:do + n] = bytes(sb[so:so + n])\n");
+    printf("        db[do:do + n] = _bytes(sb[so:so + n])\n");
     printf("        if dr: db.release()\n");
     printf("        if sr: sb.release()\n");
     printf("    return dst\n\n");
@@ -6772,7 +6778,7 @@ void emit_runtime() {
     printf("def _memset(dst, c, n):\n");
     printf("    if n > 0:\n");
     printf("        db, do, dr = _bview(dst)\n");
-    printf("        db[do:do + n] = bytes([c & 255]) * n\n");
+    printf("        db[do:do + n] = _bytes([c & 255]) * n\n");
     printf("        if dr: db.release()\n");
     printf("    return dst\n\n");
 
@@ -6781,9 +6787,9 @@ void emit_runtime() {
     printf("    if _IPOS >= _INLEN:\n");
     printf("        if _LINEBUF == 1 and _OUT:\n");
     printf("            _flush_out()\n");
-    printf("        b = sys.stdin.buffer\n");
-    printf("        _IN = b.read1(65536) if hasattr(b, 'read1') else b.read(65536)\n");
-    printf("        _INLEN = len(_IN)\n");
+    printf("        b = _sys.stdin.buffer\n");
+    printf("        _IN = b.read1(65536) if _hasattr(b, 'read1') else b.read(65536)\n");
+    printf("        _INLEN = _len(_IN)\n");
     printf("        _IPOS = 0\n");
     printf("        if _INLEN == 0:\n");
     printf("            return -1\n");
@@ -6804,14 +6810,14 @@ void emit_runtime() {
     printf("    return s * v\n\n");
 
     printf("def ___fopen_r(p):\n");
-    printf("    bs = bytearray()\n");
+    printf("    bs = _bytearray()\n");
     printf("    i = 0\n");
     printf("    while p[i] != 0:\n");
     printf("        bs.append(p[i] & 255)\n");
     printf("        i += 1\n");
     printf("    try:\n");
-    printf("        return open(bytes(bs), 'rb')\n");
-    printf("    except OSError:\n");
+    printf("        return _open(_bytes(bs), 'rb')\n");
+    printf("    except _OSError:\n");
     printf("        return 0\n\n");
 
     printf("def ___fgetc(f):\n");
@@ -6828,31 +6834,31 @@ void emit_runtime() {
     printf("def _flush_out():\n");
     printf("    if _OUT:\n");
     printf("        try:\n");
-    printf("            sys.stdout.buffer.write(_OUT)\n");
-    printf("            sys.stdout.buffer.flush()\n");
-    printf("        except BrokenPipeError:\n");
+    printf("            _sys.stdout.buffer.write(_OUT)\n");
+    printf("            _sys.stdout.buffer.flush()\n");
+    printf("        except _BrokenPipeError:\n");
     printf("            del _OUT[:]\n");
     printf("            try:\n");
-    printf("                fd = sys.stdout.fileno()\n");
-    printf("                dn = os.open(os.devnull, os.O_WRONLY)\n");
-    printf("                os.dup2(dn, fd)\n");
-    printf("                os.close(dn)\n");
-    printf("            except Exception:\n");
+    printf("                fd = _sys.stdout.fileno()\n");
+    printf("                dn = _os.open(_os.devnull, _os.O_WRONLY)\n");
+    printf("                _os.dup2(dn, fd)\n");
+    printf("                _os.close(dn)\n");
+    printf("            except _Exception:\n");
     printf("                pass\n");
-    printf("            sys.exit(141)\n");
+    printf("            _sys.exit(141)\n");
     printf("        del _OUT[:]\n\n");
 
     printf("def _putchar(c):\n");
     printf("    b = c & 255\n");
     printf("    _OUT.append(b)\n");
-    printf("    if (_LINEBUF == 1 and b == 10) or len(_OUT) >= 65536:\n");
+    printf("    if (_LINEBUF == 1 and b == 10) or _len(_OUT) >= 65536:\n");
     printf("        _flush_out()\n");
     printf("    return b\n\n");
 
     printf("def _cstr(x):\n");
-    printf("    if isinstance(x, str):\n");
+    printf("    if _isinstance(x, _str_t):\n");
     printf("        return x\n");
-    printf("    bs = bytearray()\n");
+    printf("    bs = _bytearray()\n");
     printf("    i = 0\n");
     printf("    while x[i] != 0:\n");
     printf("        bs.append(x[i] & 255)\n");
@@ -6860,11 +6866,11 @@ void emit_runtime() {
     printf("    return bs.decode('latin1')\n\n");
 
     printf("def _fmt_c(fmt, args):\n");
-    printf("    if not isinstance(fmt, str):\n");
+    printf("    if not _isinstance(fmt, _str_t):\n");
     printf("        fmt = _cstr(fmt)\n");
     printf("    ai = 0\n");
     printf("    i = 0\n");
-    printf("    n = len(fmt)\n");
+    printf("    n = _len(fmt)\n");
     printf("    out = []\n");
     printf("    while i < n:\n");
     printf("        if fmt[i] == '%%' and i + 1 < n:\n");
@@ -6874,17 +6880,17 @@ void emit_runtime() {
     printf("                i += 2\n");
     printf("                continue\n");
     printf("            if c == 'd' or c == 'i':\n");
-    printf("                out.append(str(int(args[ai])))\n");
+    printf("                out.append(_str_t(_int(args[ai])))\n");
     printf("                ai += 1\n");
     printf("                i += 2\n");
     printf("                continue\n");
     printf("            if c == 'u':\n");
-    printf("                out.append(str(int(args[ai]) & 4294967295))\n");
+    printf("                out.append(_str_t(_int(args[ai]) & 4294967295))\n");
     printf("                ai += 1\n");
     printf("                i += 2\n");
     printf("                continue\n");
     printf("            if c == 'x':\n");
-    printf("                out.append(format(int(args[ai]) & 4294967295, 'x'))\n");
+    printf("                out.append(_format(_int(args[ai]) & 4294967295, 'x'))\n");
     printf("                ai += 1\n");
     printf("                i += 2\n");
     printf("                continue\n");
@@ -6894,7 +6900,7 @@ void emit_runtime() {
     printf("                i += 2\n");
     printf("                continue\n");
     printf("            if c == 'c':\n");
-    printf("                out.append(chr(int(args[ai]) & 255))\n");
+    printf("                out.append(_chr(_int(args[ai]) & 255))\n");
     printf("                ai += 1\n");
     printf("                i += 2\n");
     printf("                continue\n");
@@ -6905,49 +6911,49 @@ void emit_runtime() {
     printf("def _printf(fmt, *args):\n");
     printf("    data = _fmt_c(fmt, args)\n");
     printf("    _OUT.extend(data)\n");
-    printf("    if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:\n");
+    printf("    if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:\n");
     printf("        _flush_out()\n");
-    printf("    return len(data)\n\n");
+    printf("    return _len(data)\n\n");
 
     printf("def _fprintf(stream, fmt, *args):\n");
     printf("    data = _fmt_c(fmt, args)\n");
     printf("    if stream == 2:\n");
-    printf("        sys.stderr.buffer.write(data)\n");
-    printf("        sys.stderr.buffer.flush()\n");
+    printf("        _sys.stderr.buffer.write(data)\n");
+    printf("        _sys.stderr.buffer.flush()\n");
     printf("    else:\n");
     printf("        _OUT.extend(data)\n");
-    printf("        if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:\n");
+    printf("        if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:\n");
     printf("            _flush_out()\n");
-    printf("    return len(data)\n\n");
+    printf("    return _len(data)\n\n");
 
     printf("def _exit(code):\n");
     printf("    _flush_out()\n");
     if (!opt_no_asan) {
-        printf("    if int(code) == 0:\n");
+        printf("    if _int(code) == 0:\n");
         printf("        _check_leaks()\n");
     }
-    printf("    sys.exit(int(code))\n\n");
+    printf("    _sys.exit(_int(code))\n\n");
 
     printf("def _link(mod, name, cfile, cline):\n");
-    printf("    ex = getattr(mod, '_EXPORTS', None)\n");
-    printf("    if (ex is not None and name not in ex) or not hasattr(mod, name):\n");
-    printf("        sys.stderr.write(f\"{cfile}:{cline}: link error: undefined reference to '{name}'\\n\")\n");
-    printf("        sys.exit(1)\n");
-    printf("    return getattr(mod, name)\n\n");
+    printf("    ex = _getattr(mod, '_EXPORTS', None)\n");
+    printf("    if (ex is not None and name not in ex) or not _hasattr(mod, name):\n");
+    printf("        _sys.stderr.write(f\"{cfile}:{cline}: link error: undefined reference to '{name}'\\n\")\n");
+    printf("        _sys.exit(1)\n");
+    printf("    return _getattr(mod, name)\n\n");
 
     printf("def _run_main(fn, nparams):\n");
     printf("    global _LINEBUF\n");
     printf("    if _LINEBUF < 0:\n");
-    printf("        _LINEBUF = 1 if (hasattr(sys.stdout, 'isatty') and sys.stdout.isatty()) else 0\n");
+    printf("        _LINEBUF = 1 if (_hasattr(_sys.stdout, 'isatty') and _sys.stdout.isatty()) else 0\n");
     printf("    try:\n");
-    printf("        rc = fn(len(_ARGV), _ARGV) if nparams == 2 else fn()\n");
-    printf("    except BaseException as e:\n");
-    printf("        if isinstance(e, SystemExit):\n");
+    printf("        rc = fn(_len(_ARGV), _ARGV) if nparams == 2 else fn()\n");
+    printf("    except _BaseException as e:\n");
+    printf("        if _isinstance(e, _SystemExit):\n");
     printf("            raise\n");
-    printf("        if isinstance(e, KeyboardInterrupt):\n");
+    printf("        if _isinstance(e, _KeyboardInterrupt):\n");
     printf("            if _LINEBUF == 1:\n");
     printf("                _flush_out()\n");
-    printf("            sys.exit(130)\n");
+    printf("            _sys.exit(130)\n");
     printf("        tb = e.__traceback__\n");
     printf("        frames = []\n");
     printf("        while tb is not None:\n");
@@ -6956,7 +6962,7 @@ void emit_runtime() {
     printf("        cfile = '<unknown>'\n");
     printf("        cline = 0\n");
     printf("        cfunc = '<module>'\n");
-    printf("        for fr, ln in reversed(frames):\n");
+    printf("        for fr, ln in _reversed(frames):\n");
     printf("            g = fr.f_globals\n");
     printf("            if '_CFILE' in g and '_LMAP' in g and '_LBASE' in g and ln > g['_LBASE']:\n");
     printf("                cfile = g['_CFILE']\n");
@@ -6964,34 +6970,34 @@ void emit_runtime() {
     printf("                lmap = g['_LMAP']\n");
     printf("                rel = ln - g['_LBASE']\n");
     printf("                if lmap:\n");
-    printf("                    idx = bisect.bisect_right(lmap, (rel, 1000000000)) - 1\n");
+    printf("                    idx = _bisect.bisect_right(lmap, (rel, 1000000000)) - 1\n");
     printf("                    if idx >= 0:\n");
     printf("                        cline = lmap[idx][1]\n");
     printf("                break\n");
-    printf("        if isinstance(e, IndexError):\n");
-    printf("            msg = str(e) if '[ASan]' in str(e) else f'out-of-bounds memory access ({e})'\n");
-    printf("        elif isinstance(e, ValueError):\n");
-    printf("            if 'released' in str(e).lower():\n");
+    printf("        if _isinstance(e, _IndexError):\n");
+    printf("            msg = _str_t(e) if '[ASan]' in _str_t(e) else f'out-of-bounds memory access ({e})'\n");
+    printf("        elif _isinstance(e, _ValueError):\n");
+    printf("            if 'released' in _str_t(e).lower():\n");
     printf("                msg = f'use-after-free ({e})'\n");
     printf("            else:\n");
     printf("                msg = f'value out of range for typed memory ({e})'\n");
-    printf("        elif isinstance(e, ZeroDivisionError):\n");
+    printf("        elif _isinstance(e, _ZeroDivisionError):\n");
     printf("            msg = 'integer division by zero'\n");
-    printf("        elif isinstance(e, OverflowError):\n");
-    printf("            msg = str(e)\n");
+    printf("        elif _isinstance(e, _OverflowError):\n");
+    printf("            msg = _str_t(e)\n");
     printf("        else:\n");
-    printf("            msg = str(e)\n");
-    printf("        sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n");
-    printf("        sys.exit(1)\n");
+    printf("            msg = _str_t(e)\n");
+    printf("        _sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n");
+    printf("        _sys.exit(1)\n");
     printf("    _flush_out()\n");
-    printf("    if isinstance(rc, int) and rc != 0:\n");
-    printf("        sys.exit(rc)\n");
+    printf("    if _isinstance(rc, _int) and rc != 0:\n");
+    printf("        _sys.exit(rc)\n");
     if (!opt_no_asan) {
         printf("    _check_leaks()\n\n");
-        printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_sys','_len','_int','_isinstance','_hasattr','_frozenset','_RuntimeError','_KeyboardInterrupt','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_sys','_len','_int','_isinstance','_hasattr','_frozenset','_RuntimeError','_KeyboardInterrupt','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_Ptr','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -7128,30 +7134,31 @@ int emit_compact_runtime() {
     if (u_fmtsz || u_malloc || obuf_has_live("_I32") || obuf_has_live("_U32")) u_i32f = 1;
 
     printf("#!/usr/bin/env python3\n");
-    if (u_out || u_argv) printf("import os,sys\n");
-    else printf("import sys\n");
-    printf("sys.setrecursionlimit(20000)\n");
+    if (u_out || u_argv) printf("import os as _os,sys as _sys\n");
+    else printf("import sys as _sys\n");
+    printf("_len,_int,_str_t,_bytes,_bytearray,_mv,_isinstance,_hasattr,_chr,_format,_open,_frozenset,_OSError,_BrokenPipeError,_KeyboardInterrupt,_Exception=len,int,str,bytes,bytearray,memoryview,isinstance,hasattr,chr,format,open,frozenset,OSError,BrokenPipeError,KeyboardInterrupt,Exception\n");
+    printf("_sys.setrecursionlimit(20000)\n");
     if (u_i32f) {
-        printf("_I32='i' if memoryview(bytearray(4)).cast('i').itemsize==4 else 'l'\n");
-        printf("_U32='I' if memoryview(bytearray(4)).cast('I').itemsize==4 else 'L'\n");
+        printf("_I32='i' if _mv(_bytearray(4)).cast('i').itemsize==4 else 'l'\n");
+        printf("_U32='I' if _mv(_bytearray(4)).cast('I').itemsize==4 else 'L'\n");
     }
     if (u_fmtsz) printf("_FMTSZ={'b':1,'B':1,'h':2,'H':2,_I32:4,_U32:4,'q':8,'Q':8}\n");
     if (u_stdout) printf("stdout=1\n");
     if (u_stderr) printf("stderr=2\n");
     if (u_getchar) printf("_IN=b''\n_INLEN=0\n_IPOS=0\n");
-    if (u_out) printf("_OUT=bytearray()\n_LINEBUF=-1\n");
-    if (u_argv) printf("_ARGV=[memoryview(bytearray(os.fsencode(a)+b'\\x00')).cast('b') for a in sys.argv]\n");
-    if (u_str) printf("def _str(b):return memoryview(b+b'\\x00').cast('b')\n");
+    if (u_out) printf("_OUT=_bytearray()\n_LINEBUF=-1\n");
+    if (u_argv) printf("_ARGV=[_mv(_bytearray(_os.fsencode(a)+b'\\x00')).cast('b') for a in _sys.argv]\n");
+    if (u_str) printf("def _str(b):return _mv(b+b'\\x00').cast('b')\n");
     if (u_i8) printf("def _i8(v):return((v&255)^128)-128\n");
     if (u_ptr) {
         printf("class _Ptr:\n __slots__=('b','o')\n def __init__(s,b,o):s.b=b;s.o=o\n def __getitem__(s,i):return s.b[s.o+i]\n def __setitem__(s,i,v):s.b[s.o+i]=v\n");
-        printf("def _padd(p,k):return _Ptr(p.b,p.o+k) if isinstance(p,_Ptr) else _Ptr(p,k)\n");
+        printf("def _padd(p,k):return _Ptr(p.b,p.o+k) if _isinstance(p,_Ptr) else _Ptr(p,k)\n");
     }
     if (u_mv_cast) {
         printf("def _mv_cast(m,f):\n if m.format==f:return m\n if m.format=='B' or f=='B':return m.cast(f)\n t=m.cast('B');r=t.cast(f);t.release();return r\n");
     }
     if (u_cast) {
-        printf("def _cast(p,f):\n if isinstance(p,_Ptr):m=p.b;n=_mv_cast(m,f);return _Ptr(n,p.o*m.itemsize//n.itemsize)\n return _mv_cast(p,f) if isinstance(p,memoryview) else p\n");
+        printf("def _cast(p,f):\n if _isinstance(p,_Ptr):m=p.b;n=_mv_cast(m,f);return _Ptr(n,p.o*m.itemsize//n.itemsize)\n return _mv_cast(p,f) if _isinstance(p,_mv) else p\n");
     }
     if (u_u32) printf("def _u32(v):return v&4294967295\n");
     if (u_i32) printf("def _i32(v):return((v&4294967295)^2147483648)-2147483648\n");
@@ -7167,37 +7174,37 @@ int emit_compact_runtime() {
     if (u_apre) printf("def _apre(a,i,d):v=a[i]+d;a[i]=v;return v\n");
     if (u_apre_u) printf("def _apre_u(a,i,d,m):v=(a[i]+d)&m;a[i]=v;return v\n");
     if (u_apre_s) printf("def _apre_s(a,i,d,m,s):v=((a[i]+d)&m^s)-s;a[i]=v;return v\n");
-    if (u_arr) printf("def _arr(n,f):return memoryview(bytearray(n*_FMTSZ[f])).cast(f)\n");
+    if (u_arr) printf("def _arr(n,f):return _mv(_bytearray(n*_FMTSZ[f])).cast(f)\n");
     if (u_slot) printf("def _slot(f,v=0):m=_arr(1,f);m[0]=v;return m\n");
-    if (u_malloc) printf("def _malloc(n):return memoryview(bytearray((n+3)&~3 if n>0 else 0)).cast(_I32)\n");
+    if (u_malloc) printf("def _malloc(n):return _mv(_bytearray((n+3)&~3 if n>0 else 0)).cast(_I32)\n");
     if (u_calloc) printf("def _calloc(n,s):return _malloc(n*s)\n");
     if (u_free) printf("def _free(p):pass\n");
     if (u_bview) {
-        printf("def _bview(p):\n if isinstance(p,_Ptr):m=p.b;o=p.o*m.itemsize;return(m,o,0) if m.format=='B' else(m.cast('B'),o,1)\n return(p,0,0) if p.format=='B' else(p.cast('B'),0,1)\n");
+        printf("def _bview(p):\n if _isinstance(p,_Ptr):m=p.b;o=p.o*m.itemsize;return(m,o,0) if m.format=='B' else(m.cast('B'),o,1)\n return(p,0,0) if p.format=='B' else(p.cast('B'),0,1)\n");
     }
     if (u_memcpy) printf("def _memcpy(d,s,n):\n if n>0:\n  db,do,dr=_bview(d);sb,so,sr=_bview(s);db[do:do+n]=sb[so:so+n]\n  if dr:db.release()\n  if sr:sb.release()\n return d\n");
-    if (u_memmove) printf("def _memmove(d,s,n):\n if n>0:\n  db,do,dr=_bview(d);sb,so,sr=_bview(s);db[do:do+n]=bytes(sb[so:so+n])\n  if dr:db.release()\n  if sr:sb.release()\n return d\n");
-    if (u_memset) printf("def _memset(d,c,n):\n if n>0:\n  db,do,dr=_bview(d);db[do:do+n]=bytes([c&255])*n\n  if dr:db.release()\n return d\n");
+    if (u_memmove) printf("def _memmove(d,s,n):\n if n>0:\n  db,do,dr=_bview(d);sb,so,sr=_bview(s);db[do:do+n]=_bytes(sb[so:so+n])\n  if dr:db.release()\n  if sr:sb.release()\n return d\n");
+    if (u_memset) printf("def _memset(d,c,n):\n if n>0:\n  db,do,dr=_bview(d);db[do:do+n]=_bytes([c&255])*n\n  if dr:db.release()\n return d\n");
     if (u_out) {
-        printf("def _flush_out():\n if _OUT:\n  try:sys.stdout.buffer.write(_OUT);sys.stdout.buffer.flush()\n  except BrokenPipeError:\n   del _OUT[:]\n   try:fd=sys.stdout.fileno();dn=os.open(os.devnull,os.O_WRONLY);os.dup2(dn,fd);os.close(dn)\n   except Exception:pass\n   sys.exit(141)\n  del _OUT[:]\n");
+        printf("def _flush_out():\n if _OUT:\n  try:_sys.stdout.buffer.write(_OUT);_sys.stdout.buffer.flush()\n  except _BrokenPipeError:\n   del _OUT[:]\n   try:fd=_sys.stdout.fileno();dn=_os.open(_os.devnull,_os.O_WRONLY);_os.dup2(dn,fd);_os.close(dn)\n   except _Exception:pass\n   _sys.exit(141)\n  del _OUT[:]\n");
     }
     if (u_getchar) {
         printf("def _getchar():\n global _IN,_INLEN,_IPOS\n if _IPOS>=_INLEN:\n");
         if (u_out) printf("  if _LINEBUF==1 and _OUT:_flush_out()\n");
-        printf("  b=sys.stdin.buffer;_IN=b.read1(65536) if hasattr(b,'read1') else b.read(65536);_INLEN=len(_IN);_IPOS=0\n  if _INLEN==0:return -1\n c=_IN[_IPOS];_IPOS+=1;return c\n");
+        printf("  b=_sys.stdin.buffer;_IN=b.read1(65536) if _hasattr(b,'read1') else b.read(65536);_INLEN=_len(_IN);_IPOS=0\n  if _INLEN==0:return -1\n c=_IN[_IPOS];_IPOS+=1;return c\n");
     }
     if (u_atoi) printf("def _atoi(p):\n i=0\n while p[i] in(32,9,10,13):i+=1\n s=1\n if p[i]==45:s=-1;i+=1\n elif p[i]==43:i+=1\n v=0\n while 48<=p[i]<=57:v=v*10+p[i]-48;i+=1\n return s*v\n");
-    if (u_fopen) printf("def ___fopen_r(p):\n b=bytearray();i=0\n while p[i]:b.append(p[i]&255);i+=1\n try:return open(bytes(b),'rb')\n except OSError:return 0\n");
+    if (u_fopen) printf("def ___fopen_r(p):\n b=_bytearray();i=0\n while p[i]:b.append(p[i]&255);i+=1\n try:return _open(_bytes(b),'rb')\n except _OSError:return 0\n");
     if (u_fgetc) printf("def ___fgetc(f):b=f.read(1);return b[0] if b else -1\n");
     if (u_fclose) printf("def ___fclose(f):f.close()\n");
-    if (u_putchar) printf("def _putchar(c):\n b=c&255;_OUT.append(b)\n if(_LINEBUF==1 and b==10)or len(_OUT)>=65536:_flush_out()\n return b\n");
-    if (u_cstr) printf("def _cstr(x):\n if isinstance(x,str):return x\n b=bytearray();i=0\n while x[i]:b.append(x[i]&255);i+=1\n return b.decode('latin1')\n");
+    if (u_putchar) printf("def _putchar(c):\n b=c&255;_OUT.append(b)\n if(_LINEBUF==1 and b==10)or _len(_OUT)>=65536:_flush_out()\n return b\n");
+    if (u_cstr) printf("def _cstr(x):\n if _isinstance(x,_str_t):return x\n b=_bytearray();i=0\n while x[i]:b.append(x[i]&255);i+=1\n return b.decode('latin1')\n");
     if (u_fmt_c) {
-        printf("def _fmt_c(f,a):\n if not isinstance(f,str):f=_cstr(f)\n ai=0;i=0;n=len(f);o=[]\n while i<n:\n  if f[i]=='%%' and i+1<n:\n   c=f[i+1]\n   if c=='%%':o.append('%%');i+=2;continue\n   if c in('d','i'):o.append(str(int(a[ai])));ai+=1;i+=2;continue\n   if c=='u':o.append(str(int(a[ai])&4294967295));ai+=1;i+=2;continue\n   if c=='x':o.append(format(int(a[ai])&4294967295,'x'));ai+=1;i+=2;continue\n   if c=='s':o.append(_cstr(a[ai]));ai+=1;i+=2;continue\n   if c=='c':o.append(chr(int(a[ai])&255));ai+=1;i+=2;continue\n  o.append(f[i]);i+=1\n return''.join(o).encode('latin1')\n");
+        printf("def _fmt_c(f,a):\n if not _isinstance(f,_str_t):f=_cstr(f)\n ai=0;i=0;n=_len(f);o=[]\n while i<n:\n  if f[i]=='%%' and i+1<n:\n   c=f[i+1]\n   if c=='%%':o.append('%%');i+=2;continue\n   if c in('d','i'):o.append(_str_t(_int(a[ai])));ai+=1;i+=2;continue\n   if c=='u':o.append(_str_t(_int(a[ai])&4294967295));ai+=1;i+=2;continue\n   if c=='x':o.append(_format(_int(a[ai])&4294967295,'x'));ai+=1;i+=2;continue\n   if c=='s':o.append(_cstr(a[ai]));ai+=1;i+=2;continue\n   if c=='c':o.append(_chr(_int(a[ai])&255));ai+=1;i+=2;continue\n  o.append(f[i]);i+=1\n return''.join(o).encode('latin1')\n");
     }
-    if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or len(_OUT)>=65536:_flush_out()\n return len(d)\n");
-    if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:sys.stderr.buffer.write(d);sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or len(_OUT)>=65536:_flush_out()\n return len(d)\n");
-    if (u_exit) printf("def _exit(c):_flush_out();sys.exit(int(c))\n");
+    if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
+    if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:_sys.stderr.buffer.write(d);_sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
+    if (u_exit) printf("def _exit(c):_flush_out();_sys.exit(_int(c))\n");
     return u_out;
 }
 
@@ -7369,7 +7376,7 @@ int main(int argc, char **argv) {
 
     /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 892, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "896");
+    def_mac_cstr("__OTCC_PY_VERSION__", "897");
     def_mac_cstr("EOF", "-1");
     def_mac_cstr("BITINT_MAXWIDTH", "64");
 
@@ -7572,15 +7579,15 @@ int main(int argc, char **argv) {
             emit_runtime();
         } else {
             printf("#!/usr/bin/env python3\n");
-            printf("import sys\n");
+            printf("import sys as _sys\n");
             printf("from otcc_rt import *\n");
             printf("if _ASAN != %d:\n", opt_no_asan ? 0 : 1);
-            printf("    raise RuntimeError('otcc_rt.py ASan mode mismatch; rebuild otcc_rt.py with matching --no-asan')\n\n");
+            printf("    raise _RuntimeError('otcc_rt.py ASan mode mismatch; rebuild otcc_rt.py with matching --no-asan')\n\n");
         }
         printf("_CFILE = '");
         print_pool(cur_file);
         printf("'\n");
-        printf("_LBASE = sys._getframe().f_lineno\n");
+        printf("_LBASE = _sys._getframe().f_lineno\n");
     }
     out_line = 0;
     n_lmap = 0;
@@ -7608,14 +7615,14 @@ int main(int argc, char **argv) {
             if (out_mode == 0) {
                 c_uout = emit_compact_runtime();
             } else {
-                printf("#!/usr/bin/env python3\nimport sys\nfrom otcc_rt import *\n");
+                printf("#!/usr/bin/env python3\nimport sys as _sys\nfrom otcc_rt import *\n");
                 c_uout = 1;
             }
             dump_live_obuf();
             if (out_mode == 1) {
                 int saved_c = opt_compact;
                 opt_compact = 0;
-                printf("_EXPORTS=frozenset([");
+                printf("_EXPORTS=_frozenset([");
                 int first_ex = 1;
                 fi = 0;
                 while (fi < n_fn) {
@@ -7645,14 +7652,14 @@ int main(int argc, char **argv) {
                 } else {
                     if (c_uout) {
                         if (opt_linebuf) printf(" _LINEBUF=1\n");
-                        else printf(" _LINEBUF=1 if hasattr(sys.stdout,'isatty') and sys.stdout.isatty() else 0\n");
+                        else printf(" _LINEBUF=1 if _hasattr(_sys.stdout,'isatty') and _sys.stdout.isatty() else 0\n");
                     }
                     printf(" try:\n");
-                    if (main_nparams == 2) printf("  _r=main(len(_ARGV),_ARGV)\n");
+                    if (main_nparams == 2) printf("  _r=main(_len(_ARGV),_ARGV)\n");
                     else printf("  _r=main()\n");
-                    if (c_uout) printf(" except KeyboardInterrupt:\n  if _LINEBUF==1:_flush_out()\n  sys.exit(130)\n _flush_out()\n");
-                    else printf(" except KeyboardInterrupt:sys.exit(130)\n");
-                    printf(" if isinstance(_r,int) and _r:sys.exit(_r)\n");
+                    if (c_uout) printf(" except _KeyboardInterrupt:\n  if _LINEBUF==1:_flush_out()\n  _sys.exit(130)\n _flush_out()\n");
+                    else printf(" except _KeyboardInterrupt:_sys.exit(130)\n");
+                    printf(" if _isinstance(_r,_int) and _r:_sys.exit(_r)\n");
                 }
             }
         } else {
@@ -7668,7 +7675,7 @@ int main(int argc, char **argv) {
             }
 
             if (out_mode == 1) {
-                printf("_EXPORTS = frozenset([");
+                printf("_EXPORTS = _frozenset([");
                 int first_ex = 1;
                 fi = 0;
                 while (fi < n_fn) {

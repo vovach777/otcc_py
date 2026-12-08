@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-import bisect, os, sys
-sys.setrecursionlimit(20000)
-_I32 = 'i' if memoryview(bytearray(4)).cast('i').itemsize == 4 else 'l'
-_U32 = 'I' if memoryview(bytearray(4)).cast('I').itemsize == 4 else 'L'
+import bisect as _bisect, os as _os, sys as _sys
+_len,_int,_str_t,_bytes,_bytearray,_mv = len,int,str,bytes,bytearray,memoryview
+_isinstance,_hasattr,_getattr,_id,_list,_sum = isinstance,hasattr,getattr,id,list,sum
+_chr,_format,_open,_reversed,_frozenset = chr,format,open,reversed,frozenset
+_BaseException,_SystemExit,_KeyboardInterrupt = BaseException,SystemExit,KeyboardInterrupt
+_IndexError,_OverflowError,_RuntimeError,_OSError = IndexError,OverflowError,RuntimeError,OSError
+_ZeroDivisionError,_ValueError,_BrokenPipeError,_Exception = ZeroDivisionError,ValueError,BrokenPipeError,Exception
+_sys.setrecursionlimit(20000)
+_I32 = 'i' if _mv(_bytearray(4)).cast('i').itemsize == 4 else 'l'
+_U32 = 'I' if _mv(_bytearray(4)).cast('I').itemsize == 4 else 'L'
 _FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4, 'q': 8, 'Q': 8}
 stdout = 1
 stderr = 2
@@ -10,12 +16,12 @@ stderr = 2
 _IN = b''
 _INLEN = 0
 _IPOS = 0
-_OUT = bytearray()
+_OUT = _bytearray()
 _LINEBUF = -1
-_ARGV = [memoryview(bytearray(os.fsencode(a) + b'\x00')).cast('b') for a in sys.argv]
+_ARGV = [_mv(_bytearray(_os.fsencode(a) + b'\x00')).cast('b') for a in _sys.argv]
 
 def _str(b):
-    return memoryview(b + b'\x00').cast('b')
+    return _mv(b + b'\x00').cast('b')
 
 def _i8(v):
     return ((v & 255) ^ 128) - 128
@@ -31,26 +37,26 @@ class _Ptr:
     def __getitem__(self, i):
         idx = self.o + i
         if idx < 0:
-            raise IndexError('[ASan] negative out-of-bounds pointer read')
+            raise _IndexError('[ASan] negative out-of-bounds pointer read')
         return self.b[idx]
     def __setitem__(self, i, v):
         idx = self.o + i
         if idx < 0:
-            raise IndexError('[ASan] negative out-of-bounds pointer write')
+            raise _IndexError('[ASan] negative out-of-bounds pointer write')
         self.b[idx] = v
 
 def _neg(p, i):
-    if isinstance(p, _Ptr):
+    if _isinstance(p, _Ptr):
         return i
-    raise IndexError('[ASan] negative out-of-bounds memory access')
+    raise _IndexError('[ASan] negative out-of-bounds memory access')
 
 def _rd(p, i):
-    if i < 0 and not isinstance(p, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer read')
+    if i < 0 and not _isinstance(p, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer read')
     return p[i]
 
 def _padd(p, k):
-    if isinstance(p, _Ptr):
+    if _isinstance(p, _Ptr):
         return _Ptr(p.b, p.o + k)
     return _Ptr(p, k)
 
@@ -63,18 +69,18 @@ def _mv_cast(mv, fmt):
         tmp = mv.cast('B')
         nmv = tmp.cast(fmt)
         tmp.release()
-    ent = _LIVE.get(id(mv.obj))
+    ent = _LIVE.get(_id(mv.obj))
     if ent is not None:
         ent[1].append(nmv)
     return nmv
 
 def _cast(p, fmt):
-    if isinstance(p, _Ptr):
+    if _isinstance(p, _Ptr):
         mv = p.b
         bo = p.o * mv.itemsize
         nmv = _mv_cast(mv, fmt)
         return _Ptr(nmv, bo // nmv.itemsize)
-    if isinstance(p, memoryview):
+    if _isinstance(p, _mv):
         return _mv_cast(p, fmt)
     return p
 
@@ -86,53 +92,53 @@ def _i32(v):
 
 def _chk32(v):
     if v < -2147483648 or v > 2147483647:
-        raise OverflowError('signed integer overflow')
+        raise _OverflowError('signed integer overflow')
     return v
 
 def _shl32(a, b):
     if b < 0 or b >= 32:
-        raise OverflowError('shift exponent out of range')
+        raise _OverflowError('shift exponent out of range')
     if a < 0:
-        raise OverflowError('left shift of negative value')
+        raise _OverflowError('left shift of negative value')
     v = a << b
     if v < -2147483648 or v > 2147483647:
-        raise OverflowError('signed integer overflow')
+        raise _OverflowError('signed integer overflow')
     return v
 
 def _shr32(a, b):
     if b < 0 or b >= 32:
-        raise OverflowError('shift exponent out of range')
+        raise _OverflowError('shift exponent out of range')
     return a >> b
 
 def _chks(x, n):
     m = 1 << (n - 1)
     if x < -m or x >= m:
-        raise OverflowError('signed integer overflow')
+        raise _OverflowError('signed integer overflow')
     return x
 
 def _shls(a, b, n):
     if b < 0 or b >= n:
-        raise OverflowError('shift exponent out of range')
+        raise _OverflowError('shift exponent out of range')
     if a < 0:
-        raise OverflowError('left shift of negative value')
+        raise _OverflowError('left shift of negative value')
     r = a << b
     if r >= (1 << (n - 1)):
-        raise OverflowError('signed integer overflow')
+        raise _OverflowError('signed integer overflow')
     return r
 
 def _shrs(a, b, n):
     if b < 0 or b >= n:
-        raise OverflowError('shift exponent out of range')
+        raise _OverflowError('shift exponent out of range')
     return a >> b
 
 def _shlu(a, b, n):
     if b < 0 or b >= n:
-        raise OverflowError('shift exponent out of range')
+        raise _OverflowError('shift exponent out of range')
     return (a << b) & ((1 << n) - 1)
 
 def _shru(a, b, n):
     if b < 0 or b >= n:
-        raise OverflowError('shift exponent out of range')
+        raise _OverflowError('shift exponent out of range')
     return a >> b
 
 def _cdiv(a, b):
@@ -148,14 +154,14 @@ def _cmod(a, b):
     return r - b if r and ((a < 0) != (b < 0)) else r
 
 def _aset(a, i, v):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer write')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer write')
     a[i] = v
     return v
 
 def _wr(a, i, v):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer write')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer write')
     a[i] = v
 
 def _wu(v, m):
@@ -165,63 +171,63 @@ def _ws(v, m, sb):
     return ((v & m) ^ sb) - sb
 
 def _ainc(a, i, d):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     old = a[i]
     a[i] = old + d
     return old
 
 def _ainc_u(a, i, d, m):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     old = a[i]
     a[i] = (old + d) & m
     return old
 
 def _ainc_s(a, i, d, m, sb):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     old = a[i]
     a[i] = ((old + d) & m ^ sb) - sb
     return old
 
 def _ainc_t(a, i, d, n):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     old = a[i]
     a[i] = _chks(old + d, n)
     return old
 
 def _apre(a, i, d):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     nv = a[i] + d
     a[i] = nv
     return nv
 
 def _apre_u(a, i, d, m):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     nv = (a[i] + d) & m
     a[i] = nv
     return nv
 
 def _apre_s(a, i, d, m, sb):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     nv = ((a[i] + d) & m ^ sb) - sb
     a[i] = nv
     return nv
 
 def _apre_t(a, i, d, n):
-    if i < 0 and not isinstance(a, _Ptr):
-        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    if i < 0 and not _isinstance(a, _Ptr):
+        raise _IndexError('[ASan] negative out-of-bounds pointer access')
     nv = _chks(a[i] + d, n)
     a[i] = nv
     return nv
 
 def _arr(n, fmt):
-    return memoryview(bytearray(n * _FMTSZ[fmt])).cast(fmt)
+    return _mv(_bytearray(n * _FMTSZ[fmt])).cast(fmt)
 
 def _slot(fmt, v=0):
     mv = _arr(1, fmt)
@@ -230,9 +236,9 @@ def _slot(fmt, v=0):
 
 def _malloc(n, _ln=0):
     sz = (n + 3) & ~3 if n > 0 else 0
-    buf = bytearray(sz)
-    mv = memoryview(buf).cast(_I32)
-    _LIVE[id(buf)] = [buf, [mv], n if n > 0 else 0, _ln]
+    buf = _bytearray(sz)
+    mv = _mv(buf).cast(_I32)
+    _LIVE[_id(buf)] = [buf, [mv], n if n > 0 else 0, _ln]
     return mv
 
 def _calloc(n, sz, _ln=0):
@@ -241,36 +247,36 @@ def _calloc(n, sz, _ln=0):
 def _free(p, _ln=0):
     if p == 0 or p is None:
         return
-    if isinstance(p, _Ptr):
+    if _isinstance(p, _Ptr):
         if p.o != 0:
-            raise RuntimeError(f'[ASan] invalid free of interior pointer (offset {p.o}) at C line {_ln}')
+            raise _RuntimeError(f'[ASan] invalid free of interior pointer (offset {p.o}) at C line {_ln}')
         mv = p.b
-    elif isinstance(p, memoryview):
+    elif _isinstance(p, _mv):
         mv = p
     else:
-        raise RuntimeError(f'[ASan] invalid free of non-pointer at C line {_ln}')
+        raise _RuntimeError(f'[ASan] invalid free of non-pointer at C line {_ln}')
     try:
-        bid = id(mv.obj)
-    except ValueError:
-        raise RuntimeError(f'[ASan] double free detected at C line {_ln}')
+        bid = _id(mv.obj)
+    except _ValueError:
+        raise _RuntimeError(f'[ASan] double free detected at C line {_ln}')
     ent = _LIVE.pop(bid, None)
     if ent is None:
-        raise RuntimeError(f'[ASan] double or invalid free detected at C line {_ln}')
+        raise _RuntimeError(f'[ASan] double or invalid free detected at C line {_ln}')
     for v in ent[1]:
         v.release()
 
 def _check_leaks():
-    if not _LIVE or os.environ.get('OTCC_LSAN') == '0':
+    if not _LIVE or _os.environ.get('OTCC_LSAN') == '0':
         return
-    items = list(_LIVE.values())
-    tot = sum(e[2] for e in items)
+    items = _list(_LIVE.values())
+    tot = _sum(e[2] for e in items)
     parts = [f'line {e[3]} ({e[2]} B)' for e in items[:16]]
-    if len(items) > 16:
-        parts.append(f'... +{len(items) - 16} more')
-    sys.stderr.write(f'[ASan/LSan] leaked {len(items)} block(s), {tot} byte(s): ' + ', '.join(parts) + '\n')
+    if _len(items) > 16:
+        parts.append(f'... +{_len(items) - 16} more')
+    _sys.stderr.write(f'[ASan/LSan] leaked {_len(items)} block(s), {tot} byte(s): ' + ', '.join(parts) + '\n')
 
 def _bview(p):
-    if isinstance(p, _Ptr):
+    if _isinstance(p, _Ptr):
         mv = p.b
         bo = p.o * mv.itemsize
         if mv.format == 'B':
@@ -293,7 +299,7 @@ def _memmove(dst, src, n):
     if n > 0:
         db, do, dr = _bview(dst)
         sb, so, sr = _bview(src)
-        db[do:do + n] = bytes(sb[so:so + n])
+        db[do:do + n] = _bytes(sb[so:so + n])
         if dr: db.release()
         if sr: sb.release()
     return dst
@@ -301,7 +307,7 @@ def _memmove(dst, src, n):
 def _memset(dst, c, n):
     if n > 0:
         db, do, dr = _bview(dst)
-        db[do:do + n] = bytes([c & 255]) * n
+        db[do:do + n] = _bytes([c & 255]) * n
         if dr: db.release()
     return dst
 
@@ -310,9 +316,9 @@ def _getchar():
     if _IPOS >= _INLEN:
         if _LINEBUF == 1 and _OUT:
             _flush_out()
-        b = sys.stdin.buffer
-        _IN = b.read1(65536) if hasattr(b, 'read1') else b.read(65536)
-        _INLEN = len(_IN)
+        b = _sys.stdin.buffer
+        _IN = b.read1(65536) if _hasattr(b, 'read1') else b.read(65536)
+        _INLEN = _len(_IN)
         _IPOS = 0
         if _INLEN == 0:
             return -1
@@ -333,14 +339,14 @@ def _atoi(p):
     return s * v
 
 def ___fopen_r(p):
-    bs = bytearray()
+    bs = _bytearray()
     i = 0
     while p[i] != 0:
         bs.append(p[i] & 255)
         i += 1
     try:
-        return open(bytes(bs), 'rb')
-    except OSError:
+        return _open(_bytes(bs), 'rb')
+    except _OSError:
         return 0
 
 def ___fgetc(f):
@@ -357,31 +363,31 @@ def _linebuf_on():
 def _flush_out():
     if _OUT:
         try:
-            sys.stdout.buffer.write(_OUT)
-            sys.stdout.buffer.flush()
-        except BrokenPipeError:
+            _sys.stdout.buffer.write(_OUT)
+            _sys.stdout.buffer.flush()
+        except _BrokenPipeError:
             del _OUT[:]
             try:
-                fd = sys.stdout.fileno()
-                dn = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(dn, fd)
-                os.close(dn)
-            except Exception:
+                fd = _sys.stdout.fileno()
+                dn = _os.open(_os.devnull, _os.O_WRONLY)
+                _os.dup2(dn, fd)
+                _os.close(dn)
+            except _Exception:
                 pass
-            sys.exit(141)
+            _sys.exit(141)
         del _OUT[:]
 
 def _putchar(c):
     b = c & 255
     _OUT.append(b)
-    if (_LINEBUF == 1 and b == 10) or len(_OUT) >= 65536:
+    if (_LINEBUF == 1 and b == 10) or _len(_OUT) >= 65536:
         _flush_out()
     return b
 
 def _cstr(x):
-    if isinstance(x, str):
+    if _isinstance(x, _str_t):
         return x
-    bs = bytearray()
+    bs = _bytearray()
     i = 0
     while x[i] != 0:
         bs.append(x[i] & 255)
@@ -389,11 +395,11 @@ def _cstr(x):
     return bs.decode('latin1')
 
 def _fmt_c(fmt, args):
-    if not isinstance(fmt, str):
+    if not _isinstance(fmt, _str_t):
         fmt = _cstr(fmt)
     ai = 0
     i = 0
-    n = len(fmt)
+    n = _len(fmt)
     out = []
     while i < n:
         if fmt[i] == '%' and i + 1 < n:
@@ -403,17 +409,17 @@ def _fmt_c(fmt, args):
                 i += 2
                 continue
             if c == 'd' or c == 'i':
-                out.append(str(int(args[ai])))
+                out.append(_str_t(_int(args[ai])))
                 ai += 1
                 i += 2
                 continue
             if c == 'u':
-                out.append(str(int(args[ai]) & 4294967295))
+                out.append(_str_t(_int(args[ai]) & 4294967295))
                 ai += 1
                 i += 2
                 continue
             if c == 'x':
-                out.append(format(int(args[ai]) & 4294967295, 'x'))
+                out.append(_format(_int(args[ai]) & 4294967295, 'x'))
                 ai += 1
                 i += 2
                 continue
@@ -423,7 +429,7 @@ def _fmt_c(fmt, args):
                 i += 2
                 continue
             if c == 'c':
-                out.append(chr(int(args[ai]) & 255))
+                out.append(_chr(_int(args[ai]) & 255))
                 ai += 1
                 i += 2
                 continue
@@ -434,47 +440,47 @@ def _fmt_c(fmt, args):
 def _printf(fmt, *args):
     data = _fmt_c(fmt, args)
     _OUT.extend(data)
-    if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:
+    if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:
         _flush_out()
-    return len(data)
+    return _len(data)
 
 def _fprintf(stream, fmt, *args):
     data = _fmt_c(fmt, args)
     if stream == 2:
-        sys.stderr.buffer.write(data)
-        sys.stderr.buffer.flush()
+        _sys.stderr.buffer.write(data)
+        _sys.stderr.buffer.flush()
     else:
         _OUT.extend(data)
-        if (_LINEBUF == 1 and 10 in data) or len(_OUT) >= 65536:
+        if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:
             _flush_out()
-    return len(data)
+    return _len(data)
 
 def _exit(code):
     _flush_out()
-    if int(code) == 0:
+    if _int(code) == 0:
         _check_leaks()
-    sys.exit(int(code))
+    _sys.exit(_int(code))
 
 def _link(mod, name, cfile, cline):
-    ex = getattr(mod, '_EXPORTS', None)
-    if (ex is not None and name not in ex) or not hasattr(mod, name):
-        sys.stderr.write(f"{cfile}:{cline}: link error: undefined reference to '{name}'\n")
-        sys.exit(1)
-    return getattr(mod, name)
+    ex = _getattr(mod, '_EXPORTS', None)
+    if (ex is not None and name not in ex) or not _hasattr(mod, name):
+        _sys.stderr.write(f"{cfile}:{cline}: link error: undefined reference to '{name}'\n")
+        _sys.exit(1)
+    return _getattr(mod, name)
 
 def _run_main(fn, nparams):
     global _LINEBUF
     if _LINEBUF < 0:
-        _LINEBUF = 1 if (hasattr(sys.stdout, 'isatty') and sys.stdout.isatty()) else 0
+        _LINEBUF = 1 if (_hasattr(_sys.stdout, 'isatty') and _sys.stdout.isatty()) else 0
     try:
-        rc = fn(len(_ARGV), _ARGV) if nparams == 2 else fn()
-    except BaseException as e:
-        if isinstance(e, SystemExit):
+        rc = fn(_len(_ARGV), _ARGV) if nparams == 2 else fn()
+    except _BaseException as e:
+        if _isinstance(e, _SystemExit):
             raise
-        if isinstance(e, KeyboardInterrupt):
+        if _isinstance(e, _KeyboardInterrupt):
             if _LINEBUF == 1:
                 _flush_out()
-            sys.exit(130)
+            _sys.exit(130)
         tb = e.__traceback__
         frames = []
         while tb is not None:
@@ -483,7 +489,7 @@ def _run_main(fn, nparams):
         cfile = '<unknown>'
         cline = 0
         cfunc = '<module>'
-        for fr, ln in reversed(frames):
+        for fr, ln in _reversed(frames):
             g = fr.f_globals
             if '_CFILE' in g and '_LMAP' in g and '_LBASE' in g and ln > g['_LBASE']:
                 cfile = g['_CFILE']
@@ -491,34 +497,34 @@ def _run_main(fn, nparams):
                 lmap = g['_LMAP']
                 rel = ln - g['_LBASE']
                 if lmap:
-                    idx = bisect.bisect_right(lmap, (rel, 1000000000)) - 1
+                    idx = _bisect.bisect_right(lmap, (rel, 1000000000)) - 1
                     if idx >= 0:
                         cline = lmap[idx][1]
                 break
-        if isinstance(e, IndexError):
-            msg = str(e) if '[ASan]' in str(e) else f'out-of-bounds memory access ({e})'
-        elif isinstance(e, ValueError):
-            if 'released' in str(e).lower():
+        if _isinstance(e, _IndexError):
+            msg = _str_t(e) if '[ASan]' in _str_t(e) else f'out-of-bounds memory access ({e})'
+        elif _isinstance(e, _ValueError):
+            if 'released' in _str_t(e).lower():
                 msg = f'use-after-free ({e})'
             else:
                 msg = f'value out of range for typed memory ({e})'
-        elif isinstance(e, ZeroDivisionError):
+        elif _isinstance(e, _ZeroDivisionError):
             msg = 'integer division by zero'
-        elif isinstance(e, OverflowError):
-            msg = str(e)
+        elif _isinstance(e, _OverflowError):
+            msg = _str_t(e)
         else:
-            msg = str(e)
-        sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
-        sys.exit(1)
+            msg = _str_t(e)
+        _sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
+        _sys.exit(1)
     _flush_out()
-    if isinstance(rc, int) and rc != 0:
-        sys.exit(rc)
+    if _isinstance(rc, _int) and rc != 0:
+        _sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_sys','_len','_int','_isinstance','_hasattr','_frozenset','_RuntimeError','_KeyboardInterrupt','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
-_LBASE = sys._getframe().f_lineno
+_LBASE = _sys._getframe().f_lineno
 TILE = 64
 WLOG = 12
 W = 4096
