@@ -2,6 +2,7 @@
 
 ## Unreleased (Claude) — 2026-12-08
 - Compiler speed: `find_glb` / `find_fn` use a 4096-bucket chained hash over pool strings (`name_hash`, `glb_hhead`/`glb_hnext`, `fn_hhead`/`fn_hnext`) instead of linear scans with `pool_eq` (47% of self-compile time); `get_fn_ret` / `get_fn_ret_bt` go through `find_fn`; `find_loc` checks the first character before `pool_eq`. Same lookup semantics (newest global, oldest function). Self-compile on CPython 3.13: ~3.0 s -> ~1.5 s (default), ~2.5 s -> ~1.15 s (`--compact`). Output of all programs unchanged (fixpoint, palic89, palic23, pyr53 byte-identical).
+- `is_py_kw`: dispatch on the first character (most identifiers return after one comparison) and drop 4 duplicated checks (`as`, `with`, `try`, `class`; found by Argon's review); same escaped set, output byte-identical; self-compile CPU time median -3.4% (9 runs).
 - `--compact` speed: tree-shaking checked every output byte against every function (`is_pos_dead`: O(out_len × n_fn) per runtime symbol, ~40 symbols); now a `dead_to[]` table is built once per liveness result (`build_dead_to`). Compiling `otcc_py.c --compact`: ~57–75 s -> ~3.7 s; output byte-identical (found by py-spy profile from the Grok bot).
 - `examples/palic23`: palic89_typed on the C23 subset (`unsigned _BitInt(9)/(8)` zigzag as single-return `static inline`), same stream as palic89; `check.sh` section 4b.
 - `research/claude/fuzz_alu.py`: differential fuzzer of the `(sign, N)` ALU / interval analysis / lazy masks vs clang (UB lines skipped via `-fsanitize-trap`).

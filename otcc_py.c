@@ -494,35 +494,28 @@ void print_pool(int off) {
 }
 
 int is_py_kw(int off) {
-    if (pool[off] == '_') return 1;
-    if (pool[off] == 'v' && pool[off + 1] == '_') return 1;
-    if (pool_eq_lit(off, 'i', 'n', 0, 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'a', 's', 0, 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 't', 'r', 'y', 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'w', 'i', 't', 'h', 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'c', 'l', 'a', 's', 's', 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'r', 'a', 'n', 'g', 'e', 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 's', 0)) return 1;
-    if (pool_eq_lit(off, 'i', 's', 0, 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'o', 'r', 0, 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'a', 'n', 'd', 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'n', 'o', 't', 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'd', 'e', 'f', 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'd', 'e', 'l', 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'p', 'a', 's', 's', 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'f', 'r', 'o', 'm', 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'l', 'a', 'm', 'b', 'd', 'a', 0, 0)) return 1;
-    if (pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 0, 0)) return 1;
-    if (pool_eq_lit(off, 'i', 'm', 'p', 'o', 'r', 't', 0, 0)) return 1;
-    if (pool_eq_lit(off, 'a', 's', 0, 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'w', 'i', 't', 'h', 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 't', 'r', 'y', 0, 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'c', 'l', 'a', 's', 's', 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'y', 'i', 'e', 'l', 'd', 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'r', 'a', 'i', 's', 'e', 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'N', 'o', 'n', 'e', 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'T', 'r', 'u', 'e', 0, 0, 0, 0)) return 1;
-    if (pool_eq_lit(off, 'F', 'a', 'l', 's', 'e', 0, 0, 0)) return 1;
+    int c = pool[off];
+    /* Python keywords / names the generated code relies on; dispatch on the first
+       character so most identifiers return after one comparison. */
+    if (c == '_') return 1;
+    if (c == 'v') return pool[off + 1] == '_';
+    if (c == 'F') return (pool_eq_lit(off, 'F', 'a', 'l', 's', 'e', 0, 0, 0)) ? 1 : 0;
+    if (c == 'N') return (pool_eq_lit(off, 'N', 'o', 'n', 'e', 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'T') return (pool_eq_lit(off, 'T', 'r', 'u', 'e', 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'a') return (pool_eq_lit(off, 'a', 's', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'a', 'n', 'd', 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'c') return (pool_eq_lit(off, 'c', 'l', 'a', 's', 's', 0, 0, 0)) ? 1 : 0;
+    if (c == 'd') return (pool_eq_lit(off, 'd', 'e', 'f', 0, 0, 0, 0, 0) || pool_eq_lit(off, 'd', 'e', 'l', 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'f') return (pool_eq_lit(off, 'f', 'r', 'o', 'm', 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'g') return (pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 's', 0) || pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 0, 0)) ? 1 : 0;
+    if (c == 'i') return (pool_eq_lit(off, 'i', 'n', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'i', 's', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'i', 'm', 'p', 'o', 'r', 't', 0, 0)) ? 1 : 0;
+    if (c == 'l') return (pool_eq_lit(off, 'l', 'a', 'm', 'b', 'd', 'a', 0, 0)) ? 1 : 0;
+    if (c == 'n') return (pool_eq_lit(off, 'n', 'o', 't', 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'o') return (pool_eq_lit(off, 'o', 'r', 0, 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'p') return (pool_eq_lit(off, 'p', 'a', 's', 's', 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'r') return (pool_eq_lit(off, 'r', 'a', 'n', 'g', 'e', 0, 0, 0) || pool_eq_lit(off, 'r', 'a', 'i', 's', 'e', 0, 0, 0)) ? 1 : 0;
+    if (c == 't') return (pool_eq_lit(off, 't', 'r', 'y', 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'w') return (pool_eq_lit(off, 'w', 'i', 't', 'h', 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'y') return (pool_eq_lit(off, 'y', 'i', 'e', 'l', 'd', 0, 0, 0)) ? 1 : 0;
     return 0;
 }
 
