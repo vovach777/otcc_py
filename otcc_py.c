@@ -276,6 +276,8 @@ int cur_fn_idx;
 int *fn_out_s;
 int *fn_out_e;
 int *fn_live;
+int *dead_to;
+int dead_ready;
 int *cg_from;
 int *cg_to;
 int n_cg;
@@ -7712,15 +7714,28 @@ void emit_runtime() {
 }
 
 
-int is_pos_dead(int pos) {
-    int i = 0;
-    while (i < n_fn) {
+/* dead_to[p] = end of the dead function body covering output byte p, or -1.
+   Built once per liveness result: O(out_len + n_fn) instead of O(n_fn) per byte. */
+void build_dead_to() {
+    if (dead_ready) free(dead_to);
+    dead_to = malloc((out_len + 1) * sizeof(int));
+    int p = 0;
+    while (p <= out_len) { dead_to[p] = -1; p++; }
+    int i = n_fn - 1;
+    while (i >= 0) {
         if (fn_out_s[i] >= 0 && !fn_live[i]) {
-            if (pos >= fn_out_s[i] && pos < fn_out_e[i]) return fn_out_e[i];
+            p = fn_out_s[i];
+            while (p < fn_out_e[i] && p < out_len) { dead_to[p] = fn_out_e[i]; p++; }
         }
-        i++;
+        i--;
     }
-    return -1;
+    dead_ready = 1;
+}
+
+int is_pos_dead(int pos) {
+    if (!dead_ready) build_dead_to();
+    if (pos < 0 || pos > out_len) return -1;
+    return dead_to[pos];
 }
 
 int obuf_has_live(char *sym) {
@@ -7784,6 +7799,7 @@ void compute_fn_live() {
             e++;
         }
     }
+    if (dead_ready) { free(dead_to); dead_ready = 0; }
 }
 
 int emit_compact_runtime() {
@@ -8431,6 +8447,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+    if (dead_ready) { free(dead_to); dead_ready = 0; }
     if (opt_compact) { free(out_buf); free(fn_out_s); free(fn_out_e); free(fn_live); free(cg_from); free(cg_to); }
     free(src); free(pool); free(ebuf); free(str_buf);
     free(loc_name); free(loc_ptr); free(loc_bt); free(loc_arr); free(loc_esc); free(loc_py);
