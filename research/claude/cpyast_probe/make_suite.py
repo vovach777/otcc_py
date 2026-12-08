@@ -105,6 +105,12 @@ diag_case('m3_struct_asan', 'after the block', code='#include <stdlib.h>\nstruct
 for n in ['lib_offsetof', 'lib_qsort']:
     run_case(n, file=P('m3/' + n + '.c'))
 
+# --- loops: C for -> Python for/range (semantics first, then codegen shape) ----
+run_case('for_semantics', file=P('loops/for_semantics.c'))
+run_case('for_canonical_perf', file=P('loops/for_canonical_perf.c'))
+cases[-1]['py_min'] = {'in range(': 3}
+cases[-1]['py_max'] = {'_rt.neg': 0}
+
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')
 os.makedirs(img, exist_ok=True)
