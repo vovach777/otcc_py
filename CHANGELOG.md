@@ -1,5 +1,18 @@
 # Changelog
 
+## v8.21 — 2026-12-09
+- **Fixed 3 bugs (from IOCCC survey)**:
+  - **Bug 1 (OOB in `ft_load` / `ft_restore` on `U"..."` / wide string literals)**: added bounds checks to `ft_load(idx)` and `ft_restore(pos)`, guarded `parse_assign()` lookahead outside `ft_mode`/`inl_sp`, and added an explicit compile error on wide/UTF string literal prefixes (`U"..."`, `u"..."`, `u8"..."`, `L"..."`) in `next_tok()` (`stage0` ASan+UBSan: 0 errors/leaks).
+  - **Bug 2 (`_stk` undefined on multi-declarator local arrays after initialized declarators)**: rewrote `scan_fn_body()` declaration tracking with `in_decl_stmt`, `in_decl_init`, and `paren_d` so local arrays like `char *poo = "poot", *Poo = "pootpoot", O[9];` always set `fn_has_stack = 1` without false positives on `[` inside `=` initializers.
+  - **Bug 3 (missing `main()` silently passed compilation)**: emit `error: undefined reference to 'main'` at compile time in standalone (`out_mode == 0`) and `--use-rt` (`out_mode == 2`) modes when no `main` definition is present (`--mod` and `--emit-rt` unaffected).
+- **`--compact`: elide statement-level calls to empty functions**:
+  - Track empty function bodies (`void f(...) {}` / `;`-only) in `fn_is_empty[]`, and in `--compact` elide expression-statement calls to `free(...)` and empty user functions (evaluating only side-effecting arguments in C order when present, and emitting `pass` when a single-statement branch or block becomes empty). Empty functions and `def _free(p):pass` are then dropped by tree-shaking (`palic89_typed --compact`: 15203 → 15081 B, 0 `_free` calls).
+- **Basic C89 support**:
+  - **Multiple declarators** in global and local declarations with independent pointer depth (`*`), arrays (`[N]`/`[]`), and brace (`{...}`) or string (`"..."`) array initializers.
+  - **`typedef`** (`td_name`/`td_bt`/`td_ptr`, token `141`) at file and block scope, in casts and `sizeof(T)`, inheriting pointer depth across declarators (`typedef char **C; C a, b;`).
+  - **Implicit `int` & K&R function definitions**: top-level functions and globals without an explicit type default to `int`; K&R parameter type declarations between `)` and `{` (including multi-declarators and `typedef` types) and `T param[]` array-parameter decay in ANSI and K&R headers.
+- Bumped `__OTCC_PY_VERSION__` to `902` (`__OTCC_PY__ = 8`). Added `tests/test_c89_bugs.py` to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.20 — 2026-12-09
 - **Implemented C `static` local variables** (fixing silent loss of `static` inside functions):
   - `parse_base_type()` records `static` (`last_decl_stat`); in `parse_local_decl()`, `static` locals (scalars, pointers, arrays, escaped `&x` slots, and block-scoped same-name statics) receive unique compiler-namespace module globals `_S<uid>_<name>` via `make_static_ident()` and emit `global _S<uid>_<name>` inside the function.

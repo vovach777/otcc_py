@@ -139,6 +139,14 @@ int *fn_inl_busy;
 int *fn_has_rng;
 int *fn_rlo;
 int *fn_rhi;
+int *fn_is_empty;
+int *td_name;
+int *td_bt;
+int *td_ptr;
+int n_td;
+int td_cap;
+int last_td_ptr;
+int stmt_elided;
 int n_fn;
 int fn_cap;
 int cur_fn_ret_seen;
@@ -438,6 +446,7 @@ int c_kw_tok(int start) {
     if (c == 'b') { if (pool_eq_lit(start, 'b', 'r', 'e', 'a', 'k', 0, 0, 0)) return 17; return 3; }
     if (c == 'u') { if (pool_eq_lit(start, 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd')) return 132; return 3; }
     if (c == 'l') { if (pool_eq_lit(start, 'l', 'o', 'n', 'g', 0, 0, 0, 0)) return 138; return 3; }
+    if (c == 't') { if (pool_eq_lit(start, 't', 'y', 'p', 'e', 'd', 'e', 'f', 0)) return 141; return 3; }
     if (c == '_') { if (pool_eq_lit(start, '_', 'B', 'i', 't', 'I', 'n', 't', 0)) return 139; return 3; }
     return 3;
 }
@@ -1997,6 +2006,10 @@ int is_bitwidth(int a) {
 }
 
 void ft_load(int idx) {
+    if (idx < 0 || idx >= n_ft) {
+        tok = 0; tok_num = 0; tok_id = 0; tok_is_uns = 0; tok_num_str = -1;
+        return;
+    }
     tok = ft_tok[idx];
     src_line = ft_line[idx];
     if (tok == 2) {
@@ -2031,7 +2044,8 @@ void inl_load(int idx) {
 
 void ft_restore(int pos) {
     ft_pos = pos;
-    ft_load(pos - 1);
+    if (pos > 0 && pos <= n_ft) ft_load(pos - 1);
+    else { tok = 0; tok_num = 0; tok_id = 0; tok_is_uns = 0; tok_num_str = -1; }
 }
 
 int cur_tok_pos() {
@@ -2256,6 +2270,23 @@ void next_tok() {
                 src_pos++;
             }
             int ilen = pool_len - start;
+            if (src_pos < src_len && in_ch(src_pos) == '"') {
+                if ((ilen == 1 && (c == 'U' || c == 'u' || c == 'L')) || (ilen == 2 && c == 'u' && pool[start + 1] == '8')) {
+                    pool_len = start;
+                    err_loc();
+                    fprintf(stderr, "wide/UTF string literal prefix is not supported\n");
+                    err_count++;
+                    src_pos++;
+                    while (src_pos < src_len && in_ch(src_pos) != '"') {
+                        if (in_ch(src_pos) == '\\' && src_pos + 1 < src_len) src_pos += 2;
+                        else { if (in_ch(src_pos) == 10 && in_sp == 0) src_line++; src_pos++; }
+                    }
+                    if (src_pos < src_len) src_pos++;
+                    str_len = 0;
+                    tok = 2;
+                    return;
+                }
+            }
             if (pool_len >= pool_cap) { pool_cap = pool_cap * 2; pool = grow_i32(pool, pool_len, pool_cap); }
             pool[pool_len++] = 0;
             int id = intern_id(start, h, ilen);
@@ -2337,10 +2368,44 @@ void expect(int ch) {
 /* --- Type Helpers: Unified (sign, N) Integer Model --- */
 /* Standard type codes: 1=int, 2=char, 3=unsigned char, 4=short, 5=unsigned short, 6=unsigned int, 7=void
    C23 _BitInt(N): 1000+N = signed _BitInt(N) (N=2..64), 2000+N = unsigned _BitInt(N) (N=1..64) */
+int find_td(int name_off) {
+    int i = n_td - 1;
+    while (i >= 0) {
+        if (td_name[i] == name_off) return i;
+        i--;
+    }
+    return -1;
+}
+
+void add_td(int name_off, int bt, int ptr) {
+    int i = find_td(name_off);
+    if (i >= 0) {
+        td_bt[i] = bt;
+        td_ptr[i] = ptr;
+        return;
+    }
+    if (n_td >= td_cap) {
+        td_cap = td_cap * 2;
+        td_name = grow_i32(td_name, n_td, td_cap);
+        td_bt = grow_i32(td_bt, n_td, td_cap);
+        td_ptr = grow_i32(td_ptr, n_td, td_cap);
+    }
+    td_name[n_td] = name_off;
+    td_bt[n_td] = bt;
+    td_ptr[n_td] = ptr;
+    n_td++;
+}
+
 int is_type_tok(int t) {
     if (t == 10 || t == 11) return 1;
     if (t >= 130 && t <= 133) return 1;
     if (t == 136 || t == 137 || t == 138 || t == 139) return 1;
+    return 0;
+}
+
+int is_type_start() {
+    if (is_type_tok(tok)) return 1;
+    if (tok == 3 && find_td(tok_id) >= 0) return 1;
     return 0;
 }
 
@@ -2959,11 +3024,21 @@ int e_mem_aug(int arr_off, int arr_var, int idx_off, int idx_var, int idx_nn, in
 
 int parse_base_type() {
     last_decl_stat = 0;
+    last_td_ptr = 0;
     int is_uns = 0;
-    int kind = 0; /* 0=int, 1=char, 2=short, 3=void, 4=_BitInt */
+    int kind = 0; /* 0=int, 1=char, 2=short, 3=void, 4=_BitInt, 5=typedef */
     int l_cnt = 0;
     int bi_w = 0;
-    while (is_type_tok(tok)) {
+    int td_res_bt = 1;
+    while (is_type_tok(tok) || (kind == 0 && !is_uns && l_cnt == 0 && tok == 3 && find_td(tok_id) >= 0)) {
+        if (tok == 3) {
+            int tdi = find_td(tok_id);
+            td_res_bt = td_bt[tdi];
+            last_td_ptr = td_ptr[tdi];
+            kind = 5;
+            next_tok();
+            continue;
+        }
         if (tok == 132) is_uns = 1;
         else if (tok == 136) last_decl_stat = 1;
         else if (tok == 130) kind = 1;
@@ -2980,6 +3055,7 @@ int parse_base_type() {
         }
         next_tok();
     }
+    if (kind == 5) return td_res_bt;
     if (l_cnt >= 2) {
         err_loc();
         fprintf(stderr, "long long is not supported (long is 4 bytes)\n");
@@ -3296,26 +3372,53 @@ void scan_fn_body() {
     int k = 1;
     int k_end = fn_end_pos;
     int prev_t = '{';
-    int after_type = 0;
+    int in_decl_stmt = 0;
+    int in_decl_init = 0;
+    int paren_d = 0;
     int saw_static = 0;
     while (k < k_end) {
         int t = ft_tok[k];
-        if (t == '{' || t == '}' || t == ';' || t == '(' || t == ')' || t == '=') {
-            after_type = 0;
-            if (t == '{' || t == '}' || t == ';') saw_static = 0;
+        if (t == '{' || t == '}' || t == ';') {
+            in_decl_stmt = 0;
+            in_decl_init = 0;
+            saw_static = 0;
+            prev_t = t;
+            k++;
+            continue;
+        }
+        if (t == '(') {
+            paren_d++;
+            prev_t = t;
+            k++;
+            continue;
+        }
+        if (t == ')') {
+            if (paren_d > 0) paren_d--;
+            prev_t = t;
+            k++;
+            continue;
+        }
+        if (t == '=') {
+            if (in_decl_stmt && paren_d == 0) in_decl_init = 1;
+            prev_t = t;
+            k++;
+            continue;
+        }
+        if (t == ',') {
+            if (in_decl_stmt && paren_d == 0) in_decl_init = 0;
             prev_t = t;
             k++;
             continue;
         }
         if (t == '[') {
-            if (after_type && !saw_static) fn_has_stack = 1;
+            if (in_decl_stmt && !in_decl_init && !saw_static && paren_d == 0) fn_has_stack = 1;
             prev_t = t;
             k++;
             continue;
         }
-        if (t == 10 || t == 130 || t == 131 || t == 132 || t == 133 || t == 136 || t == 137 || t == 138 || t == 139) {
+        if (t == 10 || t == 130 || t == 131 || t == 132 || t == 133 || t == 136 || t == 137 || t == 138 || t == 139 || t == 141) {
             if (t == 136) saw_static = 1;
-            after_type = 1;
+            if (paren_d == 0 && t != 141) { in_decl_stmt = 1; in_decl_init = 0; }
             prev_t = t;
             k++;
             if (t == 139 && k < k_end && ft_tok[k] == '(') {
@@ -3352,7 +3455,14 @@ void scan_fn_body() {
         }
         if (t == 3) {
             int id_s = ft_id[k];
-            if (after_type) {
+            if (!in_decl_stmt && paren_d == 0 && (prev_t == '{' || prev_t == ';' || prev_t == '}') && find_td(id_s) >= 0) {
+                in_decl_stmt = 1;
+                in_decl_init = 0;
+                prev_t = 3;
+                k++;
+                continue;
+            }
+            if (in_decl_stmt && !in_decl_init && paren_d == 0) {
                 if (k + 1 >= k_end || ft_tok[k + 1] != ')') {
                     if (n_floc >= floc_cap) {
                         floc_cap = floc_cap * 2;
@@ -3713,6 +3823,7 @@ int reg_fn(int name_off, int ret_kind, int ret_bt, int def_kind, int is_stat, in
         fn_has_rng = grow_i32(fn_has_rng, n_fn, fn_cap);
         fn_rlo = grow_i32(fn_rlo, n_fn, fn_cap);
         fn_rhi = grow_i32(fn_rhi, n_fn, fn_cap);
+        fn_is_empty = grow_i32(fn_is_empty, n_fn, fn_cap);
         if (opt_compact) {
             fn_out_s = grow_i32(fn_out_s, old_cap, fn_cap);
             fn_out_e = grow_i32(fn_out_e, old_cap, fn_cap);
@@ -3741,6 +3852,7 @@ int reg_fn(int name_off, int ret_kind, int ret_bt, int def_kind, int is_stat, in
     fn_has_rng[n_fn] = 0;
     fn_rlo[n_fn] = 0;
     fn_rhi[n_fn] = 0;
+    fn_is_empty[n_fn] = 0;
     n_fn++;
     return n_fn - 1;
 }
@@ -4481,16 +4593,19 @@ int parse_unary() {
         int sz = 4;
         if (tok == '(') {
             int saved_ft = cur_tok_pos();
+            int sv_sp = src_pos; int sv_sl = src_line; int sv_tk = tok;
+            int sv_tn = tok_num; int sv_ti = tok_id; int sv_tu = tok_is_uns; int sv_tns = tok_num_str;
             next_tok();
-            if (is_type_tok(tok)) {
+            if (is_type_start()) {
                 int bt = parse_base_type();
-                int is_p = 0;
+                int is_p = (last_td_ptr != 0) ? 1 : 0;
                 while (tok == '*') { is_p = 1; next_tok(); if (tok == 137) next_tok(); }
                 expect(')');
                 if (is_p) sz = 8;
                 else sz = bt_size(bt);
             } else {
-                tok_restore(saved_ft);
+                if (inl_sp > 0 || ft_mode) tok_restore(saved_ft);
+                else { src_pos = sv_sp; src_line = sv_sl; tok = sv_tk; tok_num = sv_tn; tok_id = sv_ti; tok_is_uns = sv_tu; tok_num_str = sv_tns; }
                 int saved_epos = epos;
                 in_sizeof++;
                 parse_unary();
@@ -4523,9 +4638,9 @@ int parse_unary() {
     if (tok == '(') {
         int saved_ft = cur_tok_pos();
         next_tok();
-        if (is_type_tok(tok)) {
+        if (is_type_start()) {
             int bt = parse_base_type();
-            int is_p = 0;
+            int is_p = (last_td_ptr != 0) ? 1 : 0;
             while (tok == '*') { is_p = 1; next_tok(); if (tok == 137) next_tok(); }
             expect(')');
             int a = parse_unary();
@@ -5746,7 +5861,7 @@ int parse_ternary() {
 }
 
 int parse_assign() {
-    if (tok == '*') {
+    if (tok == '*' && (ft_mode || inl_sp > 0)) {
         int saved_ft = cur_tok_pos();
         int saved_epos = epos;
         next_tok();
@@ -5786,7 +5901,7 @@ int parse_assign() {
         tok_restore(saved_ft);
         epos = saved_epos;
     }
-    if (tok == 3) {
+    if (tok == 3 && (ft_mode || inl_sp > 0)) {
         int saved_ft = cur_tok_pos();
         int name = tok_id;
         next_tok();
@@ -6030,6 +6145,56 @@ void emit_expr_stmt_body() {
         int saved_ft = ft_pos;
         int name = tok_id;
         next_tok();
+
+        /* --compact: elide statement-level calls to empty functions (free & user empty bodies) */
+        if (opt_compact && tok == '(') {
+            int is_emp_call = 0;
+            if (pool_eq_lit(name, 'f', 'r', 'e', 'e', 0, 0, 0, 0)) is_emp_call = 1;
+            else {
+                int efi = find_fn(name);
+                if (efi >= 0 && fn_def[efi] == 1 && fn_is_empty[efi]) is_emp_call = 1;
+            }
+            if (is_emp_call) {
+                /* Check that call ends the statement (next token after matching ')' is ';' or ')') */
+                int p_scan = ft_pos;
+                int pd = 1;
+                while (p_scan < n_ft && pd > 0) {
+                    if (ft_tok[p_scan] == '(') pd++;
+                    else if (ft_tok[p_scan] == ')') pd--;
+                    p_scan++;
+                }
+                if (p_scan < n_ft && (ft_tok[p_scan] == ';' || ft_tok[p_scan] == ')')) {
+                    next_tok(); /* consume '(' */
+                    int emitted_any = 0;
+                    if (tok != ')') {
+                        while (1) {
+                            int a_s = ft_pos - 1;
+                            int a_e = parse_assign();
+                            int a_end = ft_pos - 1;
+                            int has_se = 0;
+                            int qi = a_s;
+                            while (qi < a_end) {
+                                int qt = ft_tok[qi];
+                                if (qt == '=' || qt == 28 || qt == 29 || (qt >= 30 && qt <= 36) || (qt >= 141 && qt <= 143)) { has_se = 1; break; }
+                                if (qt == 3 && qi + 1 < a_end && ft_tok[qi + 1] == '(') { has_se = 1; break; }
+                                qi++;
+                            }
+                            if (has_se) {
+                                if (emitted_any) o_str("; ");
+                                a_e = e_mat_cur(a_e);
+                                print_ebuf(a_e);
+                                emitted_any = 1;
+                            }
+                            if (tok == ',') { next_tok(); continue; }
+                            break;
+                        }
+                    }
+                    expect(')');
+                    if (!emitted_any) stmt_elided = 1;
+                    return;
+                }
+            }
+        }
 
         /* Standalone x++ / x-- */
         if (tok == 28 || tok == 29) {
@@ -6307,20 +6472,46 @@ int pc_bor() {
 }
 
 /* --- Statements --- */
+void parse_typedef_decl() {
+    next_tok(); /* consume 'typedef' */
+    int bt = parse_base_type();
+    int base_ptr = last_td_ptr;
+    while (1) {
+        int pk = base_ptr;
+        while (tok == '*') { pk = bt; next_tok(); if (tok == 137) next_tok(); }
+        if (tok != 3) expect(3);
+        int name = tok_id;
+        next_tok();
+        if (tok == '[') {
+            next_tok();
+            if (tok != ']') pc_bor();
+            expect(']');
+            pk = bt;
+        }
+        add_td(name, bt, pk);
+        if (tok == ',') { next_tok(); continue; }
+        break;
+    }
+    expect(';');
+}
+
 void parse_local_decl() {
     int decl_line = src_line;
     int bt = parse_base_type();
     int is_stat = last_decl_stat;
+    int base_ptr = last_td_ptr;
     while (1) {
-        int pk = 0;
+        int pk = base_ptr;
         while (tok == '*') { pk = bt; next_tok(); if (tok == 137) next_tok(); }
         if (tok != 3) expect(3);
         int name = tok_id;
         next_tok();
         int arr_n = 0;
+        int unsized_arr = 0;
         if (tok == '[') {
             next_tok();
-            arr_n = pc_bor();
+            if (tok == ']') { unsized_arr = 1; }
+            else { arr_n = pc_bor(); }
             expect(']');
             pk = bt;
         }
@@ -6336,10 +6527,50 @@ void parse_local_decl() {
             print_pool(py_off);
             nl();
             sl_pool(py_off);
-            if (arr_n > 0) {
-                sl_str(" = _arr("); sl_int(arr_n); sl_str(", ");
-                sl_fmt_tok(bt);
-                sl_str(")\n");
+            if (arr_n > 0 || unsized_arr) {
+                if (tok == '=' ) {
+                    next_tok();
+                    if (tok == 2) {
+                        int nlen = str_len + 1;
+                        if (unsized_arr || arr_n < nlen) arr_n = nlen;
+                        sl_str(" = _arr("); sl_int(arr_n); sl_str(", "); sl_fmt_tok(bt); sl_str(")\n");
+                        int si = 0;
+                        while (si < str_len) {
+                            sl_pool(py_off); sl_ch('['); sl_int(si); sl_str("] = ");
+                            int cv = str_buf[si] & 255;
+                            if (!bt_is_uns(bt) && bt_bits(bt) == 8 && cv >= 128) cv = cv - 256;
+                            sl_int(cv); sl_ch(10);
+                            si++;
+                        }
+                        next_tok();
+                    } else if (tok == '{') {
+                        next_tok();
+                        int *iv_e = malloc(256 * 4); int iv_cap = 256; int niv = 0;
+                        while (tok != '}' && tok != 0) {
+                            int ae = parse_assign();
+                            ae = e_conv_to(ae, expr_prec, expr_bt, expr_dirty, expr_has_rng, expr_lo, expr_hi, bt);
+                            if (niv >= iv_cap) { iv_cap = iv_cap * 2; iv_e = grow_i32(iv_e, niv, iv_cap); }
+                            iv_e[niv++] = ae;
+                            if (tok == ',') { next_tok(); if (tok == '}') break; continue; }
+                            break;
+                        }
+                        expect('}');
+                        if (unsized_arr) arr_n = (niv > 0) ? niv : 1;
+                        sl_str(" = _arr("); sl_int(arr_n); sl_str(", "); sl_fmt_tok(bt); sl_str(")\n");
+                        int si = 0;
+                        while (si < niv && si < arr_n) {
+                            sl_pool(py_off); sl_ch('['); sl_int(si); sl_str("] = ");
+                            sl_ebuf(iv_e[si]); sl_ch(10);
+                            si++;
+                        }
+                        free(iv_e);
+                    }
+                } else {
+                    if (arr_n <= 0) arr_n = 1;
+                    sl_str(" = _arr("); sl_int(arr_n); sl_str(", ");
+                    sl_fmt_tok(bt);
+                    sl_str(")\n");
+                }
             } else {
                 int init_e = -1;
                 int init_is_cast_ptr = 0;
@@ -6399,17 +6630,63 @@ void parse_local_decl() {
         rec_line(decl_line);
         emit_indent();
         print_py_ident(name);
-        if (arr_n > 0) {
-            o_str(" = _arr("); o_int(arr_n); o_str(", ");
-            print_fmt_tok(bt);
-            if (!opt_no_asan) {
-                o_str("); _stk.append(");
-                print_py_ident(name);
-                o_ch(')');
+        if (arr_n > 0 || unsized_arr) {
+            if (tok == '=') {
+                next_tok();
+                if (tok == 2) {
+                    int nlen = str_len + 1;
+                    if (unsized_arr || arr_n < nlen) arr_n = nlen;
+                    o_str(" = _arr("); o_int(arr_n); o_str(", "); print_fmt_tok(bt);
+                    if (!opt_no_asan) { o_str("); _stk.append("); print_py_ident(name); o_ch(')'); }
+                    else o_ch(')');
+                    nl();
+                    int si = 0;
+                    while (si < str_len) {
+                        emit_indent(); print_py_ident(name); o_ch('['); o_int(si); o_str("] = ");
+                        int cv = str_buf[si] & 255;
+                        if (!bt_is_uns(bt) && bt_bits(bt) == 8 && cv >= 128) cv = cv - 256;
+                        o_int(cv); nl();
+                        si++;
+                    }
+                    next_tok();
+                } else if (tok == '{') {
+                    next_tok();
+                    int *iv_e = malloc(256 * 4); int iv_cap = 256; int niv = 0;
+                    while (tok != '}' && tok != 0) {
+                        int ae = parse_assign();
+                        ae = e_conv_to(ae, expr_prec, expr_bt, expr_dirty, expr_has_rng, expr_lo, expr_hi, bt);
+                        if (niv >= iv_cap) { iv_cap = iv_cap * 2; iv_e = grow_i32(iv_e, niv, iv_cap); }
+                        iv_e[niv++] = ae;
+                        if (tok == ',') { next_tok(); if (tok == '}') break; continue; }
+                        break;
+                    }
+                    expect('}');
+                    if (unsized_arr) arr_n = (niv > 0) ? niv : 1;
+                    o_str(" = _arr("); o_int(arr_n); o_str(", "); print_fmt_tok(bt);
+                    if (!opt_no_asan) { o_str("); _stk.append("); print_py_ident(name); o_ch(')'); }
+                    else o_ch(')');
+                    nl();
+                    int si = 0;
+                    while (si < niv && si < arr_n) {
+                        emit_indent(); print_py_ident(name); o_ch('['); o_int(si); o_str("] = ");
+                        print_ebuf(iv_e[si]); nl();
+                        si++;
+                    }
+                    free(iv_e);
+                }
             } else {
-                o_ch(')');
+                if (arr_n <= 0) arr_n = 1;
+                o_str(" = _arr("); o_int(arr_n); o_str(", ");
+                print_fmt_tok(bt);
+                if (!opt_no_asan) {
+                    o_str("); _stk.append(");
+                    print_py_ident(name);
+                    o_ch(')');
+                } else {
+                    o_ch(')');
+                }
+                nl();
             }
-            nl();
         } else if (is_esc) {
             if (tok == '=') {
                 next_tok();
@@ -6492,9 +6769,11 @@ void parse_block() {
     int count = 0;
     while (tok != '}' && tok != 0) {
         if (tok == ';') { next_tok(); continue; }
-        if (is_type_tok(tok)) parse_local_decl();
+        stmt_elided = 0;
+        if (tok == 141) { parse_typedef_decl(); stmt_elided = 1; }
+        else if (is_type_start()) parse_local_decl();
         else parse_stmt();
-        count++;
+        if (!stmt_elided) count++;
     }
     if (count == 0) {
         emit_indent();
@@ -6636,10 +6915,15 @@ void parse_stmt_or_block() {
     } else if (tok == ';') {
         next_tok();
         emit_indent();
-        o_str("pass");
-        nl();
+        o_str("pass"); nl();
     } else {
+        stmt_elided = 0;
         parse_stmt();
+        if (stmt_elided) {
+            emit_indent();
+            o_str("pass"); nl();
+            stmt_elided = 0;
+        }
     }
 }
 
@@ -6817,13 +7101,17 @@ void parse_stmt() {
             }
             ft_restore(sp_ft);
         }
-        if (is_type_tok(tok)) {
+        if (is_type_start()) {
             parse_local_decl();
         } else if (tok != ';') {
             rec_line(src_line);
+            int saved_ol = out_len;
+            stmt_elided = 0;
             emit_indent();
             emit_expr_stmt_body();
-            nl();
+            if (stmt_elided) out_len = saved_ol;
+            else nl();
+            stmt_elided = 0;
             epos = 0;
             expect(';');
         } else {
@@ -6889,8 +7177,11 @@ void parse_stmt() {
             ft_restore(step_ft);
             rec_line(step_line);
             eu_reset();
+            stmt_elided = 0;
             emit_indent();
             emit_expr_stmt_body();
+            if (stmt_elided) o_str("pass");
+            stmt_elided = 0;
             nl();
             epos = 0;
             ft_restore(after_ft);
@@ -6933,9 +7224,13 @@ void parse_stmt() {
             ft_restore(step_ft);
             rec_line(step_line);
             eu_reset();
+            int saved_ol = out_len;
+            stmt_elided = 0;
             emit_indent();
             emit_expr_stmt_body();
-            nl();
+            if (stmt_elided) out_len = saved_ol;
+            else nl();
+            stmt_elided = 0;
             epos = 0;
             ft_restore(after_ft);
             indent--;
@@ -7022,10 +7317,16 @@ void parse_stmt() {
         return;
     }
 
+    int saved_ol = out_len;
+    stmt_elided = 0;
     rec_line(st_line);
     emit_indent();
     emit_expr_stmt_body();
-    nl();
+    if (stmt_elided) {
+        out_len = saved_ol;
+    } else {
+        nl();
+    }
     epos = 0;
     expect(';');
 }
@@ -7058,6 +7359,11 @@ void emit_globals_decl(int *pnames, int nparams) {
 
 void parse_program() {
     while (tok != 0) {
+        if (tok == ';') { next_tok(); continue; }
+        if (tok == 141) {
+            parse_typedef_decl();
+            continue;
+        }
         int is_ext = 0;
         int is_stat = 0;
         int is_inl = 0;
@@ -7068,15 +7374,23 @@ void parse_program() {
             next_tok();
         }
         int decl_line = src_line;
-        if (!is_type_tok(tok)) {
+        int bt = 1;
+        int base_ptr = 0;
+        if (is_type_start()) {
+            bt = parse_base_type();
+            base_ptr = last_td_ptr;
+        } else if (tok == 3 || tok == '*') {
+            /* C89 implicit int at top level: main(){...}, f(l){...}, M,W,V; */
+            bt = 1;
+            base_ptr = 0;
+        } else {
             err_loc();
             fprintf(stderr, "expected type at top level, got ");
             err_tok_name(tok);
             fprintf(stderr, "\n");
             exit(1);
         }
-        int bt = parse_base_type();
-        int is_ptr = 0;
+        int is_ptr = base_ptr;
         while (tok == '*') { is_ptr = bt; next_tok(); if (tok == 137) next_tok(); }
         if (tok != 3) expect(3);
         int name = tok_id;
@@ -7091,27 +7405,69 @@ void parse_program() {
             if (tok != ')') {
                 while (1) {
                     int pbt = 1;
-                    if (is_type_tok(tok)) pbt = parse_base_type();
                     int pp = 0;
+                    if (is_type_start()) {
+                        pbt = parse_base_type();
+                        pp = last_td_ptr;
+                    }
                     while (tok == '*') { pp = pbt; next_tok(); if (tok == 137) next_tok(); }
                     if (tok == 3) {
-                        check_unsigned_scalar(tok_id, pbt, pp, 0);
+                        int pid = tok_id;
+                        next_tok();
+                        if (tok == '[') {
+                            next_tok();
+                            if (tok != ']') pc_bor();
+                            expect(']');
+                            pp = pbt;
+                        }
+                        check_unsigned_scalar(pid, pbt, pp, 0);
                         if (nparams >= 32) {
                             err_loc();
                             fprintf(stderr, "too many function parameters (limit 32)\n");
                             exit(1);
                         }
-                        pnames[nparams] = tok_id;
+                        pnames[nparams] = pid;
                         pptr[nparams] = pp;
                         pbt_arr[nparams] = pbt;
                         nparams++;
-                        next_tok();
                     }
                     if (tok == ',') { next_tok(); continue; }
                     break;
                 }
             }
             expect(')');
+
+            /* K&R parameter declarations between ')' and '{' */
+            while (is_type_start()) {
+                int kbt = parse_base_type();
+                int kbptr = last_td_ptr;
+                while (1) {
+                    int kpp = kbptr;
+                    while (tok == '*') { kpp = kbt; next_tok(); if (tok == 137) next_tok(); }
+                    if (tok != 3) expect(3);
+                    int knm = tok_id;
+                    next_tok();
+                    if (tok == '[') {
+                        next_tok();
+                        if (tok != ']') pc_bor();
+                        expect(']');
+                        kpp = kbt;
+                    }
+                    check_unsigned_scalar(knm, kbt, kpp, 0);
+                    int pi = 0;
+                    while (pi < nparams) {
+                        if (pnames[pi] == knm) {
+                            pptr[pi] = kpp;
+                            pbt_arr[pi] = kbt;
+                            break;
+                        }
+                        pi++;
+                    }
+                    if (tok == ',') { next_tok(); continue; }
+                    break;
+                }
+                expect(';');
+            }
 
             /* Forward declaration or imported header prototype */
             if (tok == ';') {
@@ -7155,6 +7511,15 @@ void parse_program() {
                 next_tok();
                 post_tok = tok; post_num = tok_num; post_id = tok_id;
                 post_uns = tok_is_uns; post_nstr = tok_num_str; post_line = src_line;
+                {
+                    int is_emp = 1;
+                    int ei = 1;
+                    while (ei < fn_end_pos) {
+                        if (ft_tok[ei] != ';') { is_emp = 0; break; }
+                        ei++;
+                    }
+                    fn_is_empty[this_fi] = is_emp;
+                }
                 scan_fn_body();
                 scan_fn_nonneg_ssa(pnames, nparams);
                 /* Record single-return `inline` function for call-site expansion */
@@ -7328,29 +7693,63 @@ void parse_program() {
             if (opt_compact) fn_out_e[this_fi] = out_len;
             cur_fn_idx = -1;
         } else {
-            /* Global or extern variable (or global array) */
-            int arr_n = 0;
-            if (tok == '[') {
-                next_tok();
-                arr_n = pc_bor();
-                expect(']');
-                is_ptr = bt;
-            }
-            check_unsigned_scalar(name, bt, is_ptr, arr_n);
-            int has_init = 0;
-            int init_e = 0; int init_prec = 100; int init_bt = 1;
-            int init_hr = 0; int init_lo = 0; int init_hi = 0; int init_dir = 0;
-            if (tok == '=') {
-                next_tok();
-                has_init = 1;
-                epos = 0;
-                init_e = parse_expr();
-                init_prec = expr_prec;
-                init_bt = expr_bt;
-                init_hr = expr_has_rng; init_lo = expr_lo; init_hi = expr_hi;
-                init_dir = expr_dirty;
-            }
-            expect(';');
+            /* Global or extern variable(s) / array(s), supporting multi-declarators & brace/string array inits */
+            int g_first = 1;
+            while (1) {
+                if (!g_first) {
+                    is_ptr = base_ptr;
+                    while (tok == '*') { is_ptr = bt; next_tok(); if (tok == 137) next_tok(); }
+                    if (tok != 3) expect(3);
+                    name = tok_id;
+                    next_tok();
+                }
+                g_first = 0;
+                int arr_n = 0;
+                int unsized_arr = 0;
+                if (tok == '[') {
+                    next_tok();
+                    if (tok == ']') { unsized_arr = 1; }
+                    else { arr_n = pc_bor(); }
+                    expect(']');
+                    is_ptr = bt;
+                }
+                check_unsigned_scalar(name, bt, is_ptr, arr_n || unsized_arr);
+                int has_init = 0;
+                int init_e = 0; int init_prec = 100; int init_bt = 1;
+                int init_hr = 0; int init_lo = 0; int init_hi = 0; int init_dir = 0;
+                int *g_iv = 0; int g_niv = 0; int g_str_init = 0;
+                if (tok == '=') {
+                    next_tok();
+                    has_init = 1;
+                    epos = 0;
+                    if ((arr_n > 0 || unsized_arr) && tok == '{') {
+                        next_tok();
+                        int g_cap = 256;
+                        g_iv = malloc(g_cap * 4);
+                        while (tok != '}' && tok != 0) {
+                            int ae = parse_assign();
+                            ae = e_conv_to(ae, expr_prec, expr_bt, expr_dirty, expr_has_rng, expr_lo, expr_hi, bt);
+                            if (g_niv >= g_cap) { g_cap = g_cap * 2; g_iv = grow_i32(g_iv, g_niv, g_cap); }
+                            g_iv[g_niv++] = ae;
+                            if (tok == ',') { next_tok(); if (tok == '}') break; continue; }
+                            break;
+                        }
+                        expect('}');
+                        if (unsized_arr) arr_n = (g_niv > 0) ? g_niv : 1;
+                    } else if ((arr_n > 0 || unsized_arr) && tok == 2) {
+                        g_str_init = 1;
+                        int nlen = str_len + 1;
+                        if (unsized_arr || arr_n < nlen) arr_n = nlen;
+                        next_tok();
+                    } else {
+                        init_e = parse_assign();
+                        init_prec = expr_prec;
+                        init_bt = expr_bt;
+                        init_hr = expr_has_rng; init_lo = expr_lo; init_hi = expr_hi;
+                        init_dir = expr_dirty;
+                    }
+                }
+                if (unsized_arr && arr_n <= 0) arr_n = 1;
             if (is_ext && in_hdr_mod >= 0 && (self_mod < 0 || !pool_eq(in_hdr_mod, self_mod))) {
                 ensure_mod_import(in_hdr_mod);
                 o_str("_link(");
@@ -7399,6 +7798,23 @@ void parse_program() {
                         o_str(" = _arr("); o_int(arr_n); o_str(", ");
                         print_fmt_tok(bt);
                         o_ch(')'); nl();
+                        if (g_str_init) {
+                            int si = 0;
+                            while (si < str_len) {
+                                print_py_ident(name); o_ch('['); o_int(si); o_str("] = ");
+                                int cv = str_buf[si] & 255;
+                                if (!bt_is_uns(bt) && bt_bits(bt) == 8 && cv >= 128) cv = cv - 256;
+                                o_int(cv); nl();
+                                si++;
+                            }
+                        } else if (g_iv) {
+                            int si = 0;
+                            while (si < g_niv && si < arr_n) {
+                                print_py_ident(name); o_ch('['); o_int(si); o_str("] = ");
+                                print_ebuf(g_iv[si]); nl();
+                                si++;
+                            }
+                        }
                     } else {
                         o_str(" = ");
                         if (!has_init) {
@@ -7413,6 +7829,11 @@ void parse_program() {
                     }
                 }
             }
+                if (g_iv) free(g_iv);
+                if (tok == ',') { next_tok(); continue; }
+                break;
+            }
+            expect(';');
         }
     }
 }
@@ -8328,6 +8749,13 @@ int main(int argc, char **argv) {
     fn_has_rng = malloc(fn_cap * 4);
     fn_rlo = malloc(fn_cap * 4);
     fn_rhi = malloc(fn_cap * 4);
+    fn_is_empty = malloc(fn_cap * 4);
+    td_cap = 128; n_td = 0;
+    td_name = malloc(td_cap * 4);
+    td_bt = malloc(td_cap * 4);
+    td_ptr = malloc(td_cap * 4);
+    last_td_ptr = 0;
+    stmt_elided = 0;
     esc_cap = 128;
     opt_no_inline = 0;
     inl_cap = 1024;
@@ -8422,7 +8850,7 @@ int main(int argc, char **argv) {
 
     /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 892, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "901");
+    def_mac_cstr("__OTCC_PY_VERSION__", "902");
     def_mac_cstr("EOF", "-1");
     def_mac_cstr("BITINT_MAXWIDTH", "64");
 
@@ -8654,6 +9082,20 @@ int main(int argc, char **argv) {
         fi++;
     }
 
+    if ((out_mode == 0 || out_mode == 2) && err_count == 0) {
+        int has_main = 0;
+        fi = 0;
+        while (fi < n_fn) {
+            if (fn_def[fi] == 1 && pool_eq_lit(fn_name[fi], 'm', 'a', 'i', 'n', 0, 0, 0, 0)) { has_main = 1; break; }
+            fi++;
+        }
+        if (!has_main) {
+            err_str(cur_file);
+            fprintf(stderr, ": error: undefined reference to 'main'\n");
+            err_count++;
+        }
+    }
+
     if (err_count == 0) {
         if (opt_compact) {
             compute_fn_live();
@@ -8763,7 +9205,8 @@ int main(int argc, char **argv) {
     free(fn_name); free(fn_hnext); free(fn_ret); free(fn_ret_bt); free(fn_def); free(fn_file); free(fn_line); free(fn_stat);
     free(fn_called); free(fn_cfile); free(fn_cline);
     free(fn_is_inl); free(fn_inl_pos); free(fn_inl_end); free(fn_inl_np); free(fn_inl_pbase); free(fn_inl_busy);
-    free(fn_has_rng); free(fn_rlo); free(fn_rhi);
+    free(fn_has_rng); free(fn_rlo); free(fn_rhi); free(fn_is_empty);
+    free(td_name); free(td_bt); free(td_ptr);
     free(inl_tok); free(inl_num); free(inl_id); free(inl_uns); free(inl_nstr); free(inl_line);
     free(inl_pname); free(inl_pptr); free(inl_pbt);
     free(inl_pos_st); free(inl_end_st); free(inl_sbase_st); free(inl_np_st);
