@@ -1,5 +1,14 @@
 # Changelog
 
+## v8.19 — 2026-12-08
+- **Combined function scouts, lexer fast-paths, O(1) macro lookup, and zero-malloc call-arg stack** (guided by v8.18 py-spy & cProfile profiles):
+  - Merged `scan_fn_nonneg` and `scan_fn_ssa` into a single pass `scan_fn_nonneg_ssa()` after `scan_fn_body()`, using a reusable 256-bucket candidate hash (`scan_hhead`) with touched-only reset and `O(1)` statement IDs (`wstmt[ci] == stmt_id`) instead of quadratic token rescans.
+  - Marked `in_ch(int p)` as `static inline` (expanding tuple-free on `in_ch(src_pos)`), inlined the `tok != 2` fast-path of `ft_load()` directly inside `next_tok()`, added a 256-byte character class table `ch_cls[256]` for whitespace/digit/identifier scanning, and added length + first-char pre-filtering (`id_len[i] == len && pool[id_off[i]] == c0`) in `intern_id()` before `pool_eq()`.
+  - Added `id_mac[]` to the interned identifier table (`intern_existing()` in `def_mac_text`) so `next_tok()` checks macros in `O(1)` without scanning `mac_name[]` via `pool_eq()` (~140k fewer `pool_eq` calls per self-compile).
+  - Replaced per-call `11 × malloc(32 * 4)` / `free` allocations in `parse_primary()` with a reusable global call-argument stack (`ca_e`, `ca_prec`, ..., `ca_var`, eliminating ~44k `_malloc`/`_free`/`_cast` calls per self-compile).
+- Self-compile CPU time (CPython 3.11.2, median of 9 shuffled runs vs `8e0fb5e`): **`1.016s -> 0.873s` (-14.1% / +16.3%)** default; **`2.509s -> 2.351s` (-6.3% / +6.7%)** `--compact` (7 shuffled runs). Output of all compiled programs (`palic89_typed.py`, `palic23.py`, `pyr53`) is byte-identical.
+- Bumped `__OTCC_PY_VERSION__` to `900` (`__OTCC_PY__ = 8`); updated `README.md` and `sandbox/golden.json`.
+
 ## v8.18 — 2026-12-08
 - **Identifier interning & fast symbol/keyword lookups** (on top of `a994de4`):
   - Interned all lexer identifiers in `next_tok()` via a 4096-bucket hash table (`id_hhead`/`id_hnext`/`id_off`/`id_tok`), caching C keyword classification (`c_kw_tok`) once per unique identifier and cutting `in_ch(src_pos)` from 3 calls to 1 per identifier character.
