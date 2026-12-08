@@ -97,8 +97,13 @@ run_case('sykes2_noinclude', file=os.path.join(REPO, 'research/claude/ioccc/syke
 for n in ['dowhile', 'multi_decl', 'static_local', 'typedef_misc', 'ternary_comma']:
     run_case(n, file=P('m3/' + n + '.c'))
 for n in ['init_scalar_arr', 'init_designated', 'struct_basic', 'struct_array', 'union_enum',
-          'switch_basic', 'funcptr', 'knr']:
+          'switch_basic', 'funcptr', 'knr',
+          'struct_byval', 'struct_byval_arr', 'init_brace_elision', 'nested', 'ptrarith_struct',
+          'switch_more', 'union_ptr', 'struct_padding']:
     run_case('m3_' + n, file=P('m3/' + n + '.c'))
+diag_case('m3_struct_asan', 'after the block', code='#include <stdlib.h>\nstruct e { int v[2]; };\nint main(void){ struct e *a = malloc(sizeof(struct e)); a[1].v[0] = 1; free(a); return 0; }\n')
+for n in ['lib_offsetof', 'lib_qsort']:
+    run_case(n, file=P('m3/' + n + '.c'))
 
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')

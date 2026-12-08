@@ -47,6 +47,11 @@ def check(c, rc, out, err):
     return None
 
 
+try:
+    import pycparser; _pv = pycparser.__version__
+except Exception:
+    _pv = 'missing'
+print('python %s, pycparser %s' % (sys.version.split()[0], _pv))
 cases = json.load(open(os.path.join(HERE, 'cases.json')))
 ok = total = 0
 tmp = tempfile.mkdtemp(prefix='cpyast_suite_')
