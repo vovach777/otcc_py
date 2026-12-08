@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (Claude) — 2026-12-08
+- Compiler speed: `find_glb` / `find_fn` use a 4096-bucket chained hash over pool strings (`name_hash`, `glb_hhead`/`glb_hnext`, `fn_hhead`/`fn_hnext`) instead of linear scans with `pool_eq` (47% of self-compile time); `get_fn_ret` / `get_fn_ret_bt` go through `find_fn`; `find_loc` checks the first character before `pool_eq`. Same lookup semantics (newest global, oldest function). Self-compile on CPython 3.13: ~3.0 s -> ~1.5 s (default), ~2.5 s -> ~1.15 s (`--compact`). Output of all programs unchanged (fixpoint, palic89, palic23, pyr53 byte-identical).
+- `examples/palic23`: palic89_typed on the C23 subset (`unsigned _BitInt(9)/(8)` zigzag as single-return `static inline`), same stream as palic89; `check.sh` section 4b.
+- `research/claude/fuzz_alu.py`: differential fuzzer of the `(sign, N)` ALU / interval analysis / lazy masks vs clang (UB lines skipped via `-fsanitize-trap`).
+
 ## v8.17 — 2026-12-08
 - Replaced ad-hoc mask checks (`expr_u8_ok`, `const_fits_bt`) with two unified compiler passes over the implicit expression tree of the `(sign, N)` ALU:
   - **Bottom-up interval analysis (`[expr_lo, expr_hi]`)**: tracks safe 30-bit intervals (`[-1073741824, 1073741823]`, 0 signed-overflow UB in 32-bit C `stage0` under UBSan) across constants, narrow memory/scalar reads (`N <= 30`), materialized `(u/s, N)` bounds, `& K`, `+`, `-`, unary `-`, `*` (4-corner overflow-guarded), `<< k`, `>> k`, `|`, `^`, `/ K`, `% K`, `?:`, casts, `__bitwidth(x)` (`[0, 32]`), comparisons/booleans (`[0, 1]`), **function return ranges** (`fn_has_rng`/`fn_rlo`/`fn_rhi`, union of all `return` intervals for non-recursive functions defined before call), and **single-assignment (SSA) local ranges** (`scan_fn_ssa()`, `loc_has_rng`/`loc_rlo`/`loc_rhi`, propagating `[0, 0] U rng(RHS)` for non-param, non-escaped, non-array locals with 1 simple `=` assignment and no read-before-write or self-reference). A single rule `rng_fits_bt(lo, hi, dst_bt)` eliminates redundant wrap masks and sets `expr_nonneg = 1` when `expr_lo >= 0` (also skipping `--trap` `_chk*` when result fits signed `N`).
