@@ -22,7 +22,7 @@ def put(name, code):
 
 def gcc_out(rel, args=(), stdin_rel=None):
     exe = os.path.join(OUT, '_gcc_bin')
-    subprocess.run(['gcc', '-w', '-O0', os.path.join(OUT, rel), '-o', exe], check=True)
+    subprocess.run(['gcc', '-w', '-O0', os.path.join(OUT, rel), '-o', exe, '-lm'], check=True)
     inp = open(os.path.join(OUT, stdin_rel), 'rb').read() if stdin_rel else b''
     r = subprocess.run([exe, *args], input=inp, capture_output=True)
     os.remove(exe)
@@ -122,6 +122,10 @@ for n in ['g_fwd_nested', 'g_cleanup', 'g_backward', 'g_into_loop', 'g_duff', 'g
           'g_with_for', 'g_switch_goto']:
     run_case('goto_' + n[2:], file=P('goto/' + n + '.c'))
 diag_case('goto_undef_label', 'nowhere', file=P('goto/g_undef_label.c'))
+
+# --- float / double (after goto; NumPy 2 required) -------------------------------
+for n in ['f_arith', 'f_memory', 'f_math', 'sloane_2frames']:
+    run_case('float_' + n.replace('f_', ''), file=P('float/' + n + '.c'))
 
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')
