@@ -669,7 +669,7 @@ def encode_plane(zz, n, split):
             else:
                 val[i] = 0
                 spl[i] = 0
-            sym[i] = bit_width(val[i]) & 255
+            sym[i] = bit_width(val[i])
             i = i + 1
         _memset(freq, 0, 16 * 2)
         _memset(start, 0, 16 * 2)
@@ -1001,7 +1001,7 @@ def compress():
             B = inb[_i0 if (_i0 := i + 2) >= 0 else _neg(inb, _i0)]
             U = R - G
             V = B - G
-            cu[x] = (U & 65535 ^ 32768) - 32768
+            cu[x] = U
             cv[x] = (V - asr2(U) & 65535 ^ 32768) - 32768
             cy[x] = G + asr2(U + V + 2) & 255
             x = x + 1
@@ -1159,8 +1159,8 @@ def decompress():
                     u = med(cu[_i0 if (_i0 := x - 1) >= 0 else _neg(cu, _i0)], pu[x if x >= 0 else _neg(pu, x)], pu[_i0 if (_i0 := x - 1) >= 0 else _neg(pu, _i0)]) + eu
                     v = med(cv[_i0 if (_i0 := x - 1) >= 0 else _neg(cv, _i0)], pv[x if x >= 0 else _neg(pv, x)], pv[_i0 if (_i0 := x - 1) >= 0 else _neg(pv, _i0)]) + ev
                     l = med(cy[_i0 if (_i0 := x - 1) >= 0 else _neg(cy, _i0)], py[x if x >= 0 else _neg(py, x)], py[_i0 if (_i0 := x - 1) >= 0 else _neg(py, _i0)]) + el
-                cu[x if x >= 0 else _neg(cu, x)] = ((u + 1280 & 511) - 256 & 65535 ^ 32768) - 32768
-                cv[x if x >= 0 else _neg(cv, x)] = ((v + 1280 & 511) - 256 & 65535 ^ 32768) - 32768
+                cu[x if x >= 0 else _neg(cu, x)] = (u + 1280 & 511) - 256
+                cv[x if x >= 0 else _neg(cv, x)] = (v + 1280 & 511) - 256
                 cy[x if x >= 0 else _neg(cy, x)] = l + 512 & 255
                 i = i + 1
             x0 = x0 + TILE
