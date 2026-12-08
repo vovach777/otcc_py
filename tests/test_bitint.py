@@ -60,6 +60,24 @@ def compile_and_run_py(c_src, td, name, flags=None, check_stderr_empty=True,
         input=stdin_bytes,
         capture_output=True,
     )
+    # Cross-check identical behavior under --no-inline
+    cp_ni = subprocess.run(
+        [sys.executable, STAGE1, "--src", name, "--no-inline"] + flags,
+        input=c_src.encode("utf-8"),
+        capture_output=True,
+    )
+    assert cp_ni.returncode == 0, f"{name} (--no-inline): compile failed:\n{cp_ni.stderr.decode()}"
+    py_ni = os.path.join(td, name + ".noinline.py")
+    with open(py_ni, "wb") as f:
+        f.write(cp_ni.stdout)
+    r_ni = subprocess.run(
+        [sys.executable, py_ni],
+        input=stdin_bytes,
+        capture_output=True,
+    )
+    assert r_ni.returncode == r.returncode, f"{name}: --no-inline rc {r_ni.returncode} != {r.returncode}"
+    assert r_ni.stdout == r.stdout, f"{name}: --no-inline stdout mismatch"
+    assert r_ni.stderr == r.stderr, f"{name}: --no-inline stderr mismatch"
     return cp, r, cp.stdout.decode("utf-8")
 
 

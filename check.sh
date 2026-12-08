@@ -164,5 +164,6 @@ python3 tests/test_compact_pack.py
 python3 tests/test_macros.py
 python3 tests/test_dynamic_buffers.py
 python3 tests/test_bitint.py
+python3 tests/test_inline.py
 
 echo "ALL OK"

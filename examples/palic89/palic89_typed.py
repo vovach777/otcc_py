@@ -153,12 +153,72 @@ def _aset(a, i, v):
     a[i] = v
     return v
 
+def _wr(a, i, v):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer write')
+    a[i] = v
+
+def _wu(v, m):
+    return v & m
+
+def _ws(v, m, sb):
+    return ((v & m) ^ sb) - sb
+
 def _ainc(a, i, d):
     if i < 0 and not isinstance(a, _Ptr):
         raise IndexError('[ASan] negative out-of-bounds pointer access')
     old = a[i]
     a[i] = old + d
     return old
+
+def _ainc_u(a, i, d, m):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    old = a[i]
+    a[i] = (old + d) & m
+    return old
+
+def _ainc_s(a, i, d, m, sb):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    old = a[i]
+    a[i] = ((old + d) & m ^ sb) - sb
+    return old
+
+def _ainc_t(a, i, d, n):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    old = a[i]
+    a[i] = _chks(old + d, n)
+    return old
+
+def _apre(a, i, d):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    nv = a[i] + d
+    a[i] = nv
+    return nv
+
+def _apre_u(a, i, d, m):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    nv = (a[i] + d) & m
+    a[i] = nv
+    return nv
+
+def _apre_s(a, i, d, m, sb):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    nv = ((a[i] + d) & m ^ sb) - sb
+    a[i] = nv
+    return nv
+
+def _apre_t(a, i, d, n):
+    if i < 0 and not isinstance(a, _Ptr):
+        raise IndexError('[ASan] negative out-of-bounds pointer access')
+    nv = _chks(a[i] + d, n)
+    a[i] = nv
+    return nv
 
 def _arr(n, fmt):
     return memoryview(bytearray(n * _FMTSZ[fmt])).cast(fmt)
@@ -455,7 +515,7 @@ def _run_main(fn, nparams):
         sys.exit(rc)
     _check_leaks()
 
-__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_aset','_ainc','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['bisect','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGV','_ASAN','_LIVE','_Ptr','_neg','_rd','_padd','_mv_cast','_cast','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wr','_wu','_ws','_aset','_ainc','_ainc_u','_ainc_s','_ainc_t','_apre','_apre_u','_apre_s','_apre_t','_arr','_slot','_malloc','_calloc','_free','_check_leaks','_bview','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = sys._getframe().f_lineno
