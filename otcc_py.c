@@ -78,6 +78,10 @@ int loc_uid;
 int block_depth;
 
 int *glb_name;
+int *glb_hnext;
+int *glb_hhead;
+int *fn_hnext;
+int *fn_hhead;
 int *glb_ptr;
 int *glb_bt;
 int *glb_arr;
@@ -342,6 +346,15 @@ int pool_eq(int a, int b) {
         i++;
     }
     return 0;
+}
+
+int name_hash(int off) {
+    int h = 0;
+    while (pool[off] != 0) {
+        h = (h * 31 + pool[off]) & 16777215;
+        off++;
+    }
+    return h & 4095;
 }
 
 int pool_eq_lit(int a, int c0, int c1, int c2, int c3, int c4, int c5, int c6, int c7) {
@@ -2908,18 +2921,19 @@ void print_fmt_tok(int bt) {
 /* --- Symbol Table Helpers --- */
 int find_loc(int name_off) {
     int i = n_loc - 1;
+    int c0 = pool[name_off];
     while (i >= 0) {
-        if (pool_eq(loc_name[i], name_off)) return i;
+        if (pool[loc_name[i]] == c0 && pool_eq(loc_name[i], name_off)) return i;
         i--;
     }
     return -1;
 }
 
 int find_glb(int name_off) {
-    int i = n_glb - 1;
+    int i = glb_hhead[name_hash(name_off)];
     while (i >= 0) {
         if (pool_eq(glb_name[i], name_off)) return i;
-        i--;
+        i = glb_hnext[i];
     }
     return -1;
 }
@@ -3465,12 +3479,13 @@ void scan_fn_ssa(int *pnames, int nparams) {
 }
 
 int find_fn(int name_off) {
-    int i = 0;
-    while (i < n_fn) {
-        if (pool_eq(fn_name[i], name_off)) return i;
-        i++;
+    int i = fn_hhead[name_hash(name_off)];
+    int r = -1;
+    while (i >= 0) {
+        if (pool_eq(fn_name[i], name_off)) r = i;
+        i = fn_hnext[i];
     }
-    return -1;
+    return r;
 }
 
 int reg_fn(int name_off, int ret_kind, int ret_bt, int def_kind, int is_stat, int dline) {
@@ -3502,6 +3517,7 @@ int reg_fn(int name_off, int ret_kind, int ret_bt, int def_kind, int is_stat, in
         int old_cap = fn_cap;
         fn_cap = fn_cap * 2;
         fn_name = grow_i32(fn_name, n_fn, fn_cap);
+        fn_hnext = grow_i32(fn_hnext, n_fn, fn_cap);
         fn_ret = grow_i32(fn_ret, n_fn, fn_cap);
         fn_ret_bt = grow_i32(fn_ret_bt, n_fn, fn_cap);
         fn_def = grow_i32(fn_def, n_fn, fn_cap);
@@ -3529,6 +3545,8 @@ int reg_fn(int name_off, int ret_kind, int ret_bt, int def_kind, int is_stat, in
         }
     }
     fn_name[n_fn] = name_off;
+    fn_hnext[n_fn] = fn_hhead[name_hash(name_off)];
+    fn_hhead[name_hash(name_off)] = n_fn;
     fn_ret[n_fn] = ret_kind;
     fn_ret_bt[n_fn] = ret_bt;
     fn_def[n_fn] = def_kind;
@@ -3558,20 +3576,14 @@ int get_fn_ret(int name_off) {
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 'm', 'o', 'v', 'e', 0)) return 7;
     if (pool_eq_lit(name_off, 'm', 'e', 'm', 's', 'e', 't', 0, 0)) return 7;
     if (pool[name_off] == '_' && pool[name_off + 1] == '_' && pool[name_off + 2] == 'f' && pool[name_off + 3] == 'o' && pool[name_off + 4] == 'p' && pool[name_off + 5] == 'e' && pool[name_off + 6] == 'n' && pool[name_off + 7] == '_' && pool[name_off + 8] == 'r' && pool[name_off + 9] == 0) return 7;
-    int i = 0;
-    while (i < n_fn) {
-        if (pool_eq(fn_name[i], name_off)) return fn_ret[i];
-        i++;
-    }
+    int i = find_fn(name_off);
+    if (i >= 0) return fn_ret[i];
     return 0;
 }
 
 int get_fn_ret_bt(int name_off) {
-    int i = 0;
-    while (i < n_fn) {
-        if (pool_eq(fn_name[i], name_off)) return fn_ret_bt[i];
-        i++;
-    }
+    int i = find_fn(name_off);
+    if (i >= 0) return fn_ret_bt[i];
     return 1;
 }
 
@@ -7086,6 +7098,7 @@ void parse_program() {
                     if (n_glb >= glb_cap) {
                         glb_cap = glb_cap * 2;
                         glb_name = grow_i32(glb_name, n_glb, glb_cap);
+                        glb_hnext = grow_i32(glb_hnext, n_glb, glb_cap);
                         glb_ptr = grow_i32(glb_ptr, n_glb, glb_cap);
                         glb_bt = grow_i32(glb_bt, n_glb, glb_cap);
                         glb_arr = grow_i32(glb_arr, n_glb, glb_cap);
@@ -7095,6 +7108,8 @@ void parse_program() {
                         glb_written = grow_i32(glb_written, n_glb, glb_cap);
                     }
                     glb_name[n_glb] = name;
+                    glb_hnext[n_glb] = glb_hhead[name_hash(name)];
+                    glb_hhead[name_hash(name)] = n_glb;
                     glb_ptr[n_glb] = is_ptr;
                     glb_bt[n_glb] = bt;
                     glb_arr[n_glb] = arr_n;
@@ -7962,6 +7977,10 @@ int main(int argc, char **argv) {
     block_depth = 0;
     glb_cap = 512;
     glb_name = malloc(glb_cap * 4);
+    glb_hnext = malloc(glb_cap * 4);
+    glb_hhead = malloc(4096 * 4);
+    fn_hhead = malloc(4096 * 4);
+    { int hi = 0; while (hi < 4096) { glb_hhead[hi] = -1; fn_hhead[hi] = -1; hi++; } }
     glb_ptr = malloc(glb_cap * 4);
     glb_bt = malloc(glb_cap * 4);
     glb_arr = malloc(glb_cap * 4);
@@ -7971,6 +7990,7 @@ int main(int argc, char **argv) {
     glb_written = malloc(glb_cap * 4);
     fn_cap = 512;
     fn_name = malloc(fn_cap * 4);
+    fn_hnext = malloc(fn_cap * 4);
     fn_ret = malloc(fn_cap * 4);
     fn_ret_bt = malloc(fn_cap * 4);
     fn_def = malloc(fn_cap * 4);
@@ -8415,8 +8435,8 @@ int main(int argc, char **argv) {
     free(src); free(pool); free(ebuf); free(str_buf);
     free(loc_name); free(loc_ptr); free(loc_bt); free(loc_arr); free(loc_esc); free(loc_py);
     free(loc_has_rng); free(loc_rlo); free(loc_rhi); free(ssa_loc_name); free(seen_loc);
-    free(glb_name); free(glb_ptr); free(glb_bt); free(glb_arr); free(glb_file); free(glb_line); free(glb_stat); free(glb_written);
-    free(fn_name); free(fn_ret); free(fn_ret_bt); free(fn_def); free(fn_file); free(fn_line); free(fn_stat);
+    free(glb_name); free(glb_hnext); free(glb_hhead); free(fn_hhead); free(glb_ptr); free(glb_bt); free(glb_arr); free(glb_file); free(glb_line); free(glb_stat); free(glb_written);
+    free(fn_name); free(fn_hnext); free(fn_ret); free(fn_ret_bt); free(fn_def); free(fn_file); free(fn_line); free(fn_stat);
     free(fn_called); free(fn_cfile); free(fn_cline);
     free(fn_is_inl); free(fn_inl_pos); free(fn_inl_end); free(fn_inl_np); free(fn_inl_pbase); free(fn_inl_busy);
     free(fn_has_rng); free(fn_rlo); free(fn_rhi);
