@@ -186,5 +186,6 @@ python3 tests/test_alu_ranges.py
 python3 tests/test_py_keywords.py
 python3 tests/test_static_local.py
 python3 tests/test_c89_bugs.py
+python3 tests/test_c89_bugs_v2.py
 
 echo "ALL OK"

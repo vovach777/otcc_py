@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.22 — 2026-12-09
+- **Fixed 3 bugs (B1/B2/B3 from v8.21 probes)**:
+  - **B1 (`&` on global scalar)**: added lightweight source pre-scan `prescan_addr_of()` and `glb_esc[]` so global scalars whose address is taken (`int g2 = 7; gp = &g2; *gp = 9;`, including multi-declarators and global initializers) live in `_slot(...)` like escaped locals (and `is_loc_esc()` checks `glb_esc` as well). Any unescaped global/extern scalar whose address is taken fails cleanly at compile time with `error: address of global scalar '...' is not supported`.
+  - **B2 (`p++`/`p--`/`p += k`/`p -= k` and `p - a` on pointers)**: routed pointer `++`/`--`/`+=`/`-=` in `emit_expr_stmt_body()`, `parse_primary()`, `parse_unary()`, and `parse_assign()` through `_padd(...)` (using a single-eval temp `((_iN := p), (p := _padd(p, ±1)))[0]` for postfix `p++`/`p--` to preserve `memoryview` identity for `free(p++)` and ASan checks), and added `_pdiff(a, b)` for pointer subtraction `p - a` in `parse_add()` (including `--compact` tree-shaking).
+  - **B3 (`typedef` name shadowing by parameters/locals)**: tracked `has_spec` in `parse_base_type()` so `int T` / `T T` stops after the type specifier instead of consuming parameter/variable name `T`; made `td_*` a true lexical stack (saved/restored per function, block, and `for`-loop) with shadow tombstones (`td_bt = -1`) pushed by `add_loc_ex()` whenever a parameter or local hides a `typedef`.
+- Bumped `__OTCC_PY_VERSION__` to `903` (`__OTCC_PY__ = 8`). Added `tests/test_c89_bugs_v2.py` to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.21 — 2026-12-09
 - **Fixed 3 bugs (from IOCCC survey)**:
   - **Bug 1 (OOB in `ft_load` / `ft_restore` on `U"..."` / wide string literals)**: added bounds checks to `ft_load(idx)` and `ft_restore(pos)`, guarded `parse_assign()` lookahead outside `ft_mode`/`inl_sp`, and added an explicit compile error on wide/UTF string literal prefixes (`U"..."`, `u"..."`, `u8"..."`, `L"..."`) in `next_tok()` (`stage0` ASan+UBSan: 0 errors/leaks).
