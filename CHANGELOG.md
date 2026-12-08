@@ -1,5 +1,12 @@
 # Changelog
 
+## v8.15 — 2026-12-08
+- Made user and compiler/runtime Python identifier namespaces **disjoint by construction** (closing silent collisions with renamed locals `x__1`, compiler temps `_i0`/`_ia0`, and runtime helpers `_neg`/`_rd`/`_printf`/`_stk`/`_OUT`):
+  - Unified injective escaping in `is_py_kw()`: any user identifier starting with `_` or `v_`, or matching Python 3 keywords / codegen builtins (`range`, `globals`, `as`, `try`, `with`, `class`, ...), is prefixed with `v_` (so no user identifier in emitted Python ever starts with `_`, and `v_in` → `v_v_in` never collides with `in` → `v_in`).
+  - Changed renamed shadowing locals (`make_renamed_ident()`) from `<name>__<uid>` to `_L<uid>_<name>`, placing all compiler-generated names (runtime, temps `_i0`/`_iaN`/`_pN`/`_fN`/`_stk`, and renamed locals) strictly in the `_*` namespace, with an internal-error guard in `e_raw_py_ident()`.
+  - `examples/palic89/palic89_typed.py` is byte-for-byte identical to v8.14 (0% overhead); diagnostics continue to report original C names.
+- Bumped `__OTCC_PY_VERSION__` to `896` (`__OTCC_PY__ = 8`). Added `tests/test_names.py` (Bugs 1–2 + `_i0`/`_i1`/`_ia0`/`x__1`/`x__2`/`_L1_x`/`_neg`/`_rd`/`_printf`/`_stk`/`_OUT`/`range`/`globals`/`in`/`v_in`/`_helper` in default & `--no-inline` vs `gcc` and `stage0` ASan+UBSan) to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.14 — 2026-12-08
 - Fixed block-scope shadowing & inline hygiene bugs (Bugs 1–4): added `loc_py[]` per-slot Python name mapping with lexical renaming (`<name>__<uid>`) whenever a local variable shadows an outer local/parameter (`find_loc`), a global/extern (`find_glb`/`find_ext`), a function (`find_fn`), or a sibling-block local (`block_depth > 1 && is_seen_loc`). Non-shadowing top-level locals keep their exact C names (zero codegen/speed impact on `palic89_typed.py` — byte-for-byte identical to v8.13).
 - Fixed inline function call hygiene: function calls inside expanded `inline` bodies never resolve through `loc_py` and use `globals()['name'](...)` whenever a caller parameter shares the function's name (closing `'int' object is not callable` on shadowed function names in both locals and parameters).

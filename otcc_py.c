@@ -460,7 +460,15 @@ void print_pool(int off) {
 }
 
 int is_py_kw(int off) {
+    if (pool[off] == '_') return 1;
+    if (pool[off] == 'v' && pool[off + 1] == '_') return 1;
     if (pool_eq_lit(off, 'i', 'n', 0, 0, 0, 0, 0, 0)) return 1;
+    if (pool_eq_lit(off, 'a', 's', 0, 0, 0, 0, 0, 0)) return 1;
+    if (pool_eq_lit(off, 't', 'r', 'y', 0, 0, 0, 0, 0)) return 1;
+    if (pool_eq_lit(off, 'w', 'i', 't', 'h', 0, 0, 0, 0)) return 1;
+    if (pool_eq_lit(off, 'c', 'l', 'a', 's', 's', 0, 0, 0)) return 1;
+    if (pool_eq_lit(off, 'r', 'a', 'n', 'g', 'e', 0, 0, 0)) return 1;
+    if (pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 's', 0)) return 1;
     if (pool_eq_lit(off, 'i', 's', 0, 0, 0, 0, 0, 0)) return 1;
     if (pool_eq_lit(off, 'o', 'r', 0, 0, 0, 0, 0, 0)) return 1;
     if (pool_eq_lit(off, 'a', 'n', 'd', 0, 0, 0, 0, 0)) return 1;
@@ -649,6 +657,9 @@ void e_raw_py_ident(int off) {
     if (is_py_kw(off)) {
         ech('v');
         ech('_');
+    } else if (pool[off] == '_') {
+        fprintf(stderr, "internal compiler error: unescaped user identifier\n");
+        exit(1);
     }
     epool(off);
 }
@@ -2767,23 +2778,20 @@ void note_seen_loc(int name_off) {
 int make_renamed_ident(int name_off) {
     loc_uid++;
     int start = pool_len;
-    if (is_py_kw(name_off)) {
-        pool_push('v');
-        pool_push('_');
-    }
+    pool_push('_');
+    pool_push('L');
+    int u = loc_uid;
+    int digs[12];
+    int nd = 0;
+    while (u > 0) { digs[nd++] = '0' + (u % 10); u = u / 10; }
+    while (nd > 0) { nd--; pool_push(digs[nd]); }
+    pool_push('_');
     int k = 0;
     while (pool[name_off + k] != 0) {
         int ch = pool[name_off + k];
         pool_push(ch);
         k++;
     }
-    pool_push('_');
-    pool_push('_');
-    int u = loc_uid;
-    int digs[12];
-    int nd = 0;
-    while (u > 0) { digs[nd++] = '0' + (u % 10); u = u / 10; }
-    while (nd > 0) { nd--; pool_push(digs[nd]); }
     pool_push(0);
     return start;
 }
@@ -7361,7 +7369,7 @@ int main(int argc, char **argv) {
 
     /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 892, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "895");
+    def_mac_cstr("__OTCC_PY_VERSION__", "896");
     def_mac_cstr("EOF", "-1");
     def_mac_cstr("BITINT_MAXWIDTH", "64");
 
