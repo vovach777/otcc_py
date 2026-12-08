@@ -93,6 +93,13 @@ run_case('implicit_putchar', code='int main(void){ putchar(65); putchar(10); ret
 diag_case('unknown_function', "'no_such' undeclared", code='int main(void){ no_such(); return 0; }\n')
 run_case('sykes2_noinclude', file=os.path.join(REPO, 'research/claude/ioccc/sykes2_port.c'), args=['12:34:56'])
 
+# --- M3 (goto is deliberately last, not here) ---------------------------------
+for n in ['dowhile', 'multi_decl', 'static_local', 'typedef_misc', 'ternary_comma']:
+    run_case(n, file=P('m3/' + n + '.c'))
+for n in ['init_scalar_arr', 'init_designated', 'struct_basic', 'struct_array', 'union_enum',
+          'switch_basic', 'funcptr', 'knr']:
+    run_case('m3_' + n, file=P('m3/' + n + '.c'))
+
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')
 os.makedirs(img, exist_ok=True)
