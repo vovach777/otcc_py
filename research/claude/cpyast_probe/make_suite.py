@@ -122,6 +122,10 @@ for n in ['g_fwd_nested', 'g_cleanup', 'g_backward', 'g_into_loop', 'g_duff', 'g
           'g_with_for', 'g_switch_goto']:
     run_case('goto_' + n[2:], file=P('goto/' + n + '.c'))
 diag_case('goto_undef_label', 'nowhere', file=P('goto/g_undef_label.c'))
+for n in ['into_if', 'infloops', 'addr_local', 'mixed_range', 'state_machine', 'static_goto']:
+    run_case('goto_h_' + n, file=P('goto/h_' + n + '.c'))
+diag_case('goto_h_asan_in_auto', 'after the block', file=P('goto/h_asan_in_auto.c'))
+diag_case('goto_h_trap_in_auto', 'does not fit', file=P('goto/h_trap_in_auto.c'))
 
 # --- float / double (after goto; NumPy 2 required) -------------------------------
 for n in ['f_arith', 'f_memory', 'f_math', 'sloane_2frames']:
