@@ -130,6 +130,8 @@ diag_case('goto_h_trap_in_auto', 'does not fit', file=P('goto/h_trap_in_auto.c')
 # --- float / double (after goto; NumPy 2 required) -------------------------------
 for n in ['f_arith', 'f_memory', 'f_math', 'sloane_2frames']:
     run_case('float_' + n.replace('f_', ''), file=P('float/' + n + '.c'))
+for n in ['promo', 'fcmp', 'fstruct', 'fprint', 'fdomain', 'flib']:
+    run_case('float_h_' + n, file=P('float/' + n + '.c'))
 
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')
