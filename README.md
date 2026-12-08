@@ -8,6 +8,7 @@ Purpose: let an agent in a Python-only sandbox run and check the C it generated.
 - Self-hosting: `gcc otcc_py.c` → compiles itself to `otcc_py.py` → `otcc_py.py` compiles itself to an identical file with 0 leaks.
 - Real workloads:
   - [`examples/palic89`](examples/palic89) — lossless image codec (PALIC-1 in C89, rANS on 32-bit `int`), both the typed version (`palic89_typed.c`) and codec-Argon's unmodified `palic89_codec.c`, whose Python builds produce **byte-for-byte the same stream as their gcc builds**.
+  - [`examples/palic23`](examples/palic23) — the same codec on the C23 subset: zigzag `zz9`/`zz8` as single-return `static inline` functions on `unsigned _BitInt(9)`/`(8)` (no branches, no store masks); stream identical to palic89 (reference compiler: clang ≥ 16 `-std=c23`).
   - [`examples/pyr53`](examples/pyr53) — modular scalar `pyr53` (`.p53` v1 bit-compatible with C++ `pyr53`, RGB8 + Gray8, plus `-a <bits>` partial pyramid decoding from 12 bits of area / ~64×64 and up).
 
 ## Usage
@@ -113,6 +114,7 @@ palic89 on CPython 3.11: about 170–260 thousand pixels per second for photos, 
 | `tests/test_expr_fuzz.py`, `tests/test_v85_codegen.py` | 3050-expression precedence fuzzer vs gcc UBSan, scoped `global`, ASCII `printf`, safe `for`/`range`, `--strip` |
 | `examples/palic89/palic89_typed.c` / `.py` | PALIC-1 typed codec and its compiled Python |
 | `examples/palic89/palic89_codec.c` | codec-Argon's unmodified PALIC-1 C89 codec |
+| `examples/palic23/palic23.c` / `.py` | palic89_typed on the C23 subset (`_BitInt`, `static inline`), same stream |
 | `examples/palic89/make_tests.py` | edge-size test images (noise, gradients, flat, extremes) |
 | `examples/pyr53/` | modular scalar `pyr53` (`.p53` v1 + partial decode `-a 12/-a 14`) |
 | `tools/pack_py.py` | standalone/modular `lzma`+`base85` self-extracting packer |

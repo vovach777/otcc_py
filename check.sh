@@ -46,6 +46,20 @@ for f in "$T"/img/*.ppm; do
 done
 echo "   $n images: streams and decoded pixels identical to gcc"
 
+echo "== 4b. palic23 (C23 subset: _BitInt zigzag, static inline): stream == palic89 gcc stream"
+python3 otcc_py.py < examples/palic23/palic23.c > "$T/palic23.py"
+cmp "$T/palic23.py" examples/palic23/palic23.py
+n=0
+for f in "$T"/img/*.ppm; do
+    "$T/palic89" < "$f" > "$T/g.p89"
+    OTCC_LSAN=0 python3 "$T/palic23.py" < "$f" > "$T/p.p23"
+    cmp "$T/g.p89" "$T/p.p23"
+    OTCC_LSAN=0 python3 "$T/palic23.py" < "$T/p.p23" > "$T/p.ppm"
+    cmp "$f" "$T/p.ppm"
+    n=$((n + 1))
+done
+echo "   $n images: palic23 stream == palic89 gcc stream, round-trip exact"
+
 echo "== 5. modular build (otcc_rt + extern globals + cross-module ASan)"
 python3 tests/test_modules.py
 
