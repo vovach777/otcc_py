@@ -183,5 +183,6 @@ python3 tests/test_scopes.py
 python3 tests/test_names.py
 python3 tests/test_builtins.py
 python3 tests/test_alu_ranges.py
+python3 tests/test_py_keywords.py
 
 echo "ALL OK"

@@ -82,6 +82,12 @@ int *glb_hnext;
 int *glb_hhead;
 int *fn_hnext;
 int *fn_hhead;
+int *id_hhead;
+int *id_hnext;
+int *id_off;
+int *id_tok;
+int n_id;
+int id_cap;
 int *glb_ptr;
 int *glb_bt;
 int *glb_arr;
@@ -141,6 +147,7 @@ int *inl_np_st;
 int inl_uid;
 int *sub_name;
 int *sub_ebuf;
+int *sub_first;
 int *sub_prec;
 int *sub_bt;
 int *sub_ptr;
@@ -341,6 +348,7 @@ void str_push(int ch) {
 
 /* --- Pool & Arena Helpers --- */
 int pool_eq(int a, int b) {
+    if (a == b) return 1;
     int i = 0;
     while (1) {
         if (pool[a + i] != pool[b + i]) return 0;
@@ -350,13 +358,8 @@ int pool_eq(int a, int b) {
     return 0;
 }
 
-int name_hash(int off) {
-    int h = 0;
-    while (pool[off] != 0) {
-        h = (h * 31 + pool[off]) & 16777215;
-        off++;
-    }
-    return h & 4095;
+int id_bucket(int off) {
+    return ((off * 31) ^ (off >> 4)) & 4095;
 }
 
 int pool_eq_lit(int a, int c0, int c1, int c2, int c3, int c4, int c5, int c6, int c7) {
@@ -378,6 +381,66 @@ int pool_eq_lit(int a, int c0, int c1, int c2, int c3, int c4, int c5, int c6, i
     if (c7 == 0) return 1;
     if (pool[a + 8] != 0) return 0;
     return 1;
+}
+
+int c_kw_tok(int start) {
+    int c = pool[start];
+    if (c == 'i') {
+        if (pool_eq_lit(start, 'i', 'n', 't', 0, 0, 0, 0, 0)) return 10;
+        if (pool_eq_lit(start, 'i', 'f', 0, 0, 0, 0, 0, 0)) return 12;
+        if (pool_eq_lit(start, 'i', 'n', 'l', 'i', 'n', 'e', 0, 0)) return 140;
+        return 3;
+    }
+    if (c == 'e') {
+        if (pool_eq_lit(start, 'e', 'l', 's', 'e', 0, 0, 0, 0)) return 13;
+        if (pool_eq_lit(start, 'e', 'x', 't', 'e', 'r', 'n', 0, 0)) return 135;
+        return 3;
+    }
+    if (c == 'c') {
+        if (pool_eq_lit(start, 'c', 'h', 'a', 'r', 0, 0, 0, 0)) return 130;
+        if (pool_eq_lit(start, 'c', 'o', 'n', 's', 't', 0, 0, 0)) return 137;
+        if (pool_eq_lit(start, 'c', 'o', 'n', 't', 'i', 'n', 'u', 'e')) return 18;
+        return 3;
+    }
+    if (c == 's') {
+        if (pool_eq_lit(start, 's', 'h', 'o', 'r', 't', 0, 0, 0)) return 131;
+        if (pool_eq_lit(start, 's', 'i', 'g', 'n', 'e', 'd', 0, 0)) return 133;
+        if (pool_eq_lit(start, 's', 'i', 'z', 'e', 'o', 'f', 0, 0)) return 134;
+        if (pool_eq_lit(start, 's', 't', 'a', 't', 'i', 'c', 0, 0)) return 136;
+        return 3;
+    }
+    if (c == 'v') { if (pool_eq_lit(start, 'v', 'o', 'i', 'd', 0, 0, 0, 0)) return 11; return 3; }
+    if (c == 'w') { if (pool_eq_lit(start, 'w', 'h', 'i', 'l', 'e', 0, 0, 0)) return 14; return 3; }
+    if (c == 'f') { if (pool_eq_lit(start, 'f', 'o', 'r', 0, 0, 0, 0, 0)) return 15; return 3; }
+    if (c == 'r') { if (pool_eq_lit(start, 'r', 'e', 't', 'u', 'r', 'n', 0, 0)) return 16; return 3; }
+    if (c == 'b') { if (pool_eq_lit(start, 'b', 'r', 'e', 'a', 'k', 0, 0, 0)) return 17; return 3; }
+    if (c == 'u') { if (pool_eq_lit(start, 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd')) return 132; return 3; }
+    if (c == 'l') { if (pool_eq_lit(start, 'l', 'o', 'n', 'g', 0, 0, 0, 0)) return 138; return 3; }
+    if (c == '_') { if (pool_eq_lit(start, '_', 'B', 'i', 't', 'I', 'n', 't', 0)) return 139; return 3; }
+    return 3;
+}
+
+int intern_id(int start, int h) {
+    int i = id_hhead[h];
+    while (i >= 0) {
+        if (pool_eq(id_off[i], start)) {
+            pool_len = start;
+            return i;
+        }
+        i = id_hnext[i];
+    }
+    if (n_id >= id_cap) {
+        id_cap = id_cap * 2;
+        id_hnext = grow_i32(id_hnext, n_id, id_cap);
+        id_off = grow_i32(id_off, n_id, id_cap);
+        id_tok = grow_i32(id_tok, n_id, id_cap);
+    }
+    int idx = n_id++;
+    id_off[idx] = start;
+    id_tok[idx] = c_kw_tok(start);
+    id_hnext[idx] = id_hhead[h];
+    id_hhead[h] = idx;
+    return idx;
 }
 
 void ech(int c) {
@@ -502,14 +565,15 @@ int is_py_kw(int off) {
     if (c == 'F') return (pool_eq_lit(off, 'F', 'a', 'l', 's', 'e', 0, 0, 0)) ? 1 : 0;
     if (c == 'N') return (pool_eq_lit(off, 'N', 'o', 'n', 'e', 0, 0, 0, 0)) ? 1 : 0;
     if (c == 'T') return (pool_eq_lit(off, 'T', 'r', 'u', 'e', 0, 0, 0, 0)) ? 1 : 0;
-    if (c == 'a') return (pool_eq_lit(off, 'a', 's', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'a', 'n', 'd', 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'a') return (pool_eq_lit(off, 'a', 's', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'a', 'n', 'd', 0, 0, 0, 0, 0) || pool_eq_lit(off, 'a', 's', 's', 'e', 'r', 't', 0, 0) || pool_eq_lit(off, 'a', 's', 'y', 'n', 'c', 0, 0, 0) || pool_eq_lit(off, 'a', 'w', 'a', 'i', 't', 0, 0, 0)) ? 1 : 0;
     if (c == 'c') return (pool_eq_lit(off, 'c', 'l', 'a', 's', 's', 0, 0, 0)) ? 1 : 0;
     if (c == 'd') return (pool_eq_lit(off, 'd', 'e', 'f', 0, 0, 0, 0, 0) || pool_eq_lit(off, 'd', 'e', 'l', 0, 0, 0, 0, 0)) ? 1 : 0;
-    if (c == 'f') return (pool_eq_lit(off, 'f', 'r', 'o', 'm', 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'e') return (pool_eq_lit(off, 'e', 'l', 'i', 'f', 0, 0, 0, 0) || pool_eq_lit(off, 'e', 'x', 'c', 'e', 'p', 't', 0, 0)) ? 1 : 0;
+    if (c == 'f') return (pool_eq_lit(off, 'f', 'r', 'o', 'm', 0, 0, 0, 0) || pool_eq_lit(off, 'f', 'i', 'n', 'a', 'l', 'l', 'y', 0)) ? 1 : 0;
     if (c == 'g') return (pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 's', 0) || pool_eq_lit(off, 'g', 'l', 'o', 'b', 'a', 'l', 0, 0)) ? 1 : 0;
     if (c == 'i') return (pool_eq_lit(off, 'i', 'n', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'i', 's', 0, 0, 0, 0, 0, 0) || pool_eq_lit(off, 'i', 'm', 'p', 'o', 'r', 't', 0, 0)) ? 1 : 0;
     if (c == 'l') return (pool_eq_lit(off, 'l', 'a', 'm', 'b', 'd', 'a', 0, 0)) ? 1 : 0;
-    if (c == 'n') return (pool_eq_lit(off, 'n', 'o', 't', 0, 0, 0, 0, 0)) ? 1 : 0;
+    if (c == 'n') return (pool_eq_lit(off, 'n', 'o', 't', 0, 0, 0, 0, 0) || pool_eq_lit(off, 'n', 'o', 'n', 'l', 'o', 'c', 'a', 'l')) ? 1 : 0;
     if (c == 'o') return (pool_eq_lit(off, 'o', 'r', 0, 0, 0, 0, 0, 0)) ? 1 : 0;
     if (c == 'p') return (pool_eq_lit(off, 'p', 'a', 's', 's', 0, 0, 0, 0)) ? 1 : 0;
     if (c == 'r') return (pool_eq_lit(off, 'r', 'a', 'n', 'g', 'e', 0, 0, 0) || pool_eq_lit(off, 'r', 'a', 'i', 's', 'e', 0, 0, 0)) ? 1 : 0;
@@ -2109,18 +2173,23 @@ void next_tok() {
         /* Identifier, macro, or keyword */
         if (is_alpha(c)) {
             int start = pool_len;
-            while (src_pos < src_len && (is_alpha(in_ch(src_pos)) || is_digit(in_ch(src_pos)))) {
+            int h = 0;
+            while (src_pos < src_len) {
+                int ch = in_ch(src_pos);
+                if (!is_alpha(ch) && !is_digit(ch)) break;
                 if (pool_len >= pool_cap) { pool_cap = pool_cap * 2; pool = grow_i32(pool, pool_len, pool_cap); }
-                pool[pool_len++] = in_ch(src_pos);
+                pool[pool_len++] = ch;
+                h = (h * 31 + ch) & 4095;
                 src_pos++;
             }
             if (pool_len >= pool_cap) { pool_cap = pool_cap * 2; pool = grow_i32(pool, pool_len, pool_cap); }
             pool[pool_len++] = 0;
+            int id = intern_id(start, h);
+            int ioff = id_off[id];
 
             /* Bellard-style on-the-fly object-like macro expansion */
-            int midx = find_mac(start);
+            int midx = find_mac(ioff);
             if (midx >= 0 && mac_def[midx] && !mac_busy[midx]) {
-                pool_len = start;
                 if (in_sp >= 32) {
                     err_loc();
                     fprintf(stderr, "macro expansion nesting too deep\n");
@@ -2141,28 +2210,8 @@ void next_tok() {
                 continue;
             }
 
-            tok_id = start;
-            if (pool_eq_lit(start, 'i', 'n', 't', 0, 0, 0, 0, 0)) { tok = 10; return; }
-            if (pool_eq_lit(start, 'v', 'o', 'i', 'd', 0, 0, 0, 0)) { tok = 11; return; }
-            if (pool_eq_lit(start, 'i', 'f', 0, 0, 0, 0, 0, 0)) { tok = 12; return; }
-            if (pool_eq_lit(start, 'e', 'l', 's', 'e', 0, 0, 0, 0)) { tok = 13; return; }
-            if (pool_eq_lit(start, 'w', 'h', 'i', 'l', 'e', 0, 0, 0)) { tok = 14; return; }
-            if (pool_eq_lit(start, 'f', 'o', 'r', 0, 0, 0, 0, 0)) { tok = 15; return; }
-            if (pool_eq_lit(start, 'r', 'e', 't', 'u', 'r', 'n', 0, 0)) { tok = 16; return; }
-            if (pool_eq_lit(start, 'b', 'r', 'e', 'a', 'k', 0, 0, 0)) { tok = 17; return; }
-            if (pool_eq_lit(start, 'c', 'o', 'n', 't', 'i', 'n', 'u', 'e')) { tok = 18; return; }
-            if (pool_eq_lit(start, 'c', 'h', 'a', 'r', 0, 0, 0, 0)) { tok = 130; return; }
-            if (pool_eq_lit(start, 's', 'h', 'o', 'r', 't', 0, 0, 0)) { tok = 131; return; }
-            if (pool_eq_lit(start, 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd')) { tok = 132; return; }
-            if (pool_eq_lit(start, 's', 'i', 'g', 'n', 'e', 'd', 0, 0)) { tok = 133; return; }
-            if (pool_eq_lit(start, 's', 'i', 'z', 'e', 'o', 'f', 0, 0)) { tok = 134; return; }
-            if (pool_eq_lit(start, 'e', 'x', 't', 'e', 'r', 'n', 0, 0)) { tok = 135; return; }
-            if (pool_eq_lit(start, 's', 't', 'a', 't', 'i', 'c', 0, 0)) { tok = 136; return; }
-            if (pool_eq_lit(start, 'c', 'o', 'n', 's', 't', 0, 0, 0)) { tok = 137; return; }
-            if (pool_eq_lit(start, 'l', 'o', 'n', 'g', 0, 0, 0, 0)) { tok = 138; return; }
-            if (pool_eq_lit(start, '_', 'B', 'i', 't', 'I', 'n', 't', 0)) { tok = 139; return; }
-            if (pool_eq_lit(start, 'i', 'n', 'l', 'i', 'n', 'e', 0, 0)) { tok = 140; return; }
-            tok = 3;
+            tok_id = ioff;
+            tok = id_tok[id];
             return;
         }
 
@@ -2916,18 +2965,17 @@ void print_fmt_tok(int bt) {
 /* --- Symbol Table Helpers --- */
 int find_loc(int name_off) {
     int i = n_loc - 1;
-    int c0 = pool[name_off];
     while (i >= 0) {
-        if (pool[loc_name[i]] == c0 && pool_eq(loc_name[i], name_off)) return i;
+        if (loc_name[i] == name_off) return i;
         i--;
     }
     return -1;
 }
 
 int find_glb(int name_off) {
-    int i = glb_hhead[name_hash(name_off)];
+    int i = glb_hhead[id_bucket(name_off)];
     while (i >= 0) {
-        if (pool_eq(glb_name[i], name_off)) return i;
+        if (glb_name[i] == name_off) return i;
         i = glb_hnext[i];
     }
     return -1;
@@ -2936,7 +2984,7 @@ int find_glb(int name_off) {
 int is_seen_loc(int name_off) {
     int i = 0;
     while (i < n_seen_loc) {
-        if (pool_eq(seen_loc[i], name_off)) return 1;
+        if (seen_loc[i] == name_off) return 1;
         i++;
     }
     return 0;
@@ -3020,7 +3068,7 @@ void add_loc(int name_off, int is_ptr, int bt, int arr_n, int is_esc) {
 int is_esc_name(int name_off) {
     int i = 0;
     while (i < n_esc) {
-        if (pool_eq(esc_name[i], name_off)) return 1;
+        if (esc_name[i] == name_off) return 1;
         i++;
     }
     return 0;
@@ -3178,7 +3226,7 @@ void scan_fn_body() {
                     int is_fl = 0;
                     int fi = 0;
                     while (fi < n_floc) {
-                        if (pool_eq(floc[fi], id_s)) { is_fl = 1; break; }
+                        if (floc[fi] == id_s) { is_fl = 1; break; }
                         fi++;
                     }
                     if (!is_fl) {
@@ -3204,7 +3252,7 @@ void scan_fn_body() {
 int is_nn_loc(int name_off) {
     int i = 0;
     while (i < n_nn_loc) {
-        if (pool_eq(nn_loc_name[i], name_off)) return 1;
+        if (nn_loc_name[i] == name_off) return 1;
         i++;
     }
     return 0;
@@ -3227,7 +3275,7 @@ int is_nonneg_atom_tok(int q, int p_end) {
 /* Check if ft_tok[q..p_end] is either a nonneg atom OR `vname + <nonneg_atom>` */
 int is_nonneg_rhs_tok(int q, int p_end, int vname) {
     if (is_nonneg_atom_tok(q, p_end)) return 1;
-    if (q < p_end && ft_tok[q] == 3 && pool_eq(ft_id[q], vname)) {
+    if (q < p_end && ft_tok[q] == 3 && ft_id[q] == vname) {
         if (q + 1 < p_end && ft_tok[q + 1] == '+') {
             return is_nonneg_atom_tok(q + 2, p_end);
         }
@@ -3278,10 +3326,10 @@ void scan_fn_nonneg(int *pnames, int nparams) {
             if (in_int_decl) {
                 int is_p = 0;
                 int pi = 0;
-                while (pi < nparams) { if (pool_eq(pnames[pi], id_s)) is_p = 1; pi++; }
+                while (pi < nparams) { if (pnames[pi] == id_s) is_p = 1; pi++; }
                 int dup = -1;
                 int ci = 0;
-                while (ci < nc) { if (pool_eq(cname[ci], id_s)) dup = ci; ci++; }
+                while (ci < nc) { if (cname[ci] == id_s) dup = ci; ci++; }
                 if (!is_p && !is_esc_name(id_s) && (k + 1 >= k_end || ft_tok[k + 1] != '[')) {
                     int ok_init = 1;
                     if (k + 1 < k_end && ft_tok[k + 1] == '=') {
@@ -3309,7 +3357,7 @@ void scan_fn_nonneg(int *pnames, int nparams) {
             }
             int ci = 0;
             while (ci < nc) {
-                if (cok[ci] && pool_eq(cname[ci], id_s)) {
+                if (cok[ci] && cname[ci] == id_s) {
                     if (prev_t == 29) { cok[ci] = 0; break; }
                     if (k + 1 < k_end) {
                         int nt = ft_tok[k + 1];
@@ -3354,7 +3402,7 @@ void scan_fn_nonneg(int *pnames, int nparams) {
 int is_ssa_loc(int name_off) {
     int i = 0;
     while (i < n_ssa_loc) {
-        if (pool_eq(ssa_loc_name[i], name_off)) return 1;
+        if (ssa_loc_name[i] == name_off) return 1;
         i++;
     }
     return 0;
@@ -3399,10 +3447,10 @@ void scan_fn_ssa(int *pnames, int nparams) {
             int id = ft_id[k];
             int is_p = 0;
             int pi = 0;
-            while (pi < nparams) { if (pool_eq(pnames[pi], id)) { is_p = 1; break; } pi++; }
+            while (pi < nparams) { if (pnames[pi] == id) { is_p = 1; break; } pi++; }
             int ci = -1;
             int j = 0;
-            while (j < nc) { if (pool_eq(nm[j], id)) { ci = j; break; } j++; }
+            while (j < nc) { if (nm[j] == id) { ci = j; break; } j++; }
             if (in_decl && !is_p && !is_esc_name(id) && (k + 1 >= k_end || (ft_tok[k + 1] != '[' && ft_tok[k + 1] != '('))) {
                 if (ci < 0) {
                     if (nc >= cap) {
@@ -3474,10 +3522,10 @@ void scan_fn_ssa(int *pnames, int nparams) {
 }
 
 int find_fn(int name_off) {
-    int i = fn_hhead[name_hash(name_off)];
+    int i = fn_hhead[id_bucket(name_off)];
     int r = -1;
     while (i >= 0) {
-        if (pool_eq(fn_name[i], name_off)) r = i;
+        if (fn_name[i] == name_off) r = i;
         i = fn_hnext[i];
     }
     return r;
@@ -3540,8 +3588,7 @@ int reg_fn(int name_off, int ret_kind, int ret_bt, int def_kind, int is_stat, in
         }
     }
     fn_name[n_fn] = name_off;
-    fn_hnext[n_fn] = fn_hhead[name_hash(name_off)];
-    fn_hhead[name_hash(name_off)] = n_fn;
+    { int fh = id_bucket(name_off); fn_hnext[n_fn] = fn_hhead[fh]; fn_hhead[fh] = n_fn; }
     fn_ret[n_fn] = ret_kind;
     fn_ret_bt[n_fn] = ret_bt;
     fn_def[n_fn] = def_kind;
@@ -3873,20 +3920,24 @@ int parse_primary() {
                         aprec = expr_prec;
                     }
                     int body_br = 0;
+                    int body_impure = 0;
                     ti = ipos;
                     while (ti < iend) {
                         int bt_t = inl_tok[ti];
-                        if (bt_t == '?' || bt_t == 24 || bt_t == 25) { body_br = 1; break; }
+                        if (bt_t == '?' || bt_t == 24 || bt_t == 25) body_br = 1;
+                        if (bt_t == '=' || bt_t == '(' || bt_t == 28 || bt_t == 29 || (bt_t >= 30 && bt_t <= 35) || (bt_t >= 141 && bt_t <= 143)) body_impure = 1;
                         ti++;
                     }
                     int can_direct = 0;
                     if (arg_cs[k] && !need_pconv && uses >= 1) can_direct = 1;
+                    else if (arg_vars[k] && !need_pconv && !body_impure && uses >= 1) can_direct = 1;
                     else if (!need_pconv && uses == 1 && nargs == 1 && (arg_vars[k] || !body_br)) can_direct = 1;
 
                     if (sub_len >= sub_cap) {
                         sub_cap = sub_cap * 2;
                         sub_name = grow_i32(sub_name, sub_len, sub_cap);
                         sub_ebuf = grow_i32(sub_ebuf, sub_len, sub_cap);
+                        sub_first = grow_i32(sub_first, sub_len, sub_cap);
                         sub_prec = grow_i32(sub_prec, sub_len, sub_cap);
                         sub_bt = grow_i32(sub_bt, sub_len, sub_cap);
                         sub_ptr = grow_i32(sub_ptr, sub_len, sub_cap);
@@ -3898,11 +3949,25 @@ int parse_primary() {
                         sub_rhi = grow_i32(sub_rhi, sub_len, sub_cap);
                     }
                     sub_name[sub_len] = pn;
+                    sub_first[sub_len] = -1;
                     if (can_direct) {
                         sub_ebuf[sub_len] = ae;
                         sub_prec[sub_len] = aprec;
                         sub_c[sub_len] = arg_cs[k];
                         sub_cv[sub_len] = arg_cvs[k];
+                    } else if (!body_br && nargs == 1 && uses >= 1) {
+                        int tname = epos;
+                        e_s4('_', 'i', 'a', 0);
+                        e_int(inl_uid++);
+                        eend();
+                        int fe = epos;
+                        ech('('); ecopy(tname); e_s4(' ', ':', '=', ' '); ecopy(ae); ech(')');
+                        eend();
+                        sub_first[sub_len] = fe;
+                        sub_ebuf[sub_len] = tname;
+                        sub_prec[sub_len] = 100;
+                        sub_c[sub_len] = 0;
+                        sub_cv[sub_len] = 0;
                     } else {
                         int tname = epos;
                         e_s4('_', 'i', 'a', 0);
@@ -4115,9 +4180,11 @@ int parse_primary() {
                 int snp = inl_np_st[inl_sp - 1];
                 int si = 0;
                 while (si < snp) {
-                    if (pool_eq(sub_name[sb + si], name)) {
-                        apk = sub_ptr[sb + si];
-                        cur = sub_ebuf[sb + si];
+                    if (sub_name[sb + si] == name) {
+                        int sk = sb + si;
+                        apk = sub_ptr[sk];
+                        if (sub_first[sk] >= 0) { cur = sub_first[sk]; sub_first[sk] = -1; }
+                        else cur = sub_ebuf[sk];
                         break;
                     }
                     si++;
@@ -4206,7 +4273,7 @@ int parse_primary() {
             int snp = inl_np_st[inl_sp - 1];
             int si = 0;
             while (si < snp) {
-                if (pool_eq(sub_name[sb + si], name)) {
+                if (sub_name[sb + si] == name) {
                     int k = sb + si;
                     expr_is_ptr = sub_ptr[k];
                     expr_bt = sub_bt[k];
@@ -4218,6 +4285,11 @@ int parse_primary() {
                     expr_has_rng = sub_hr[k]; expr_lo = sub_rlo[k]; expr_hi = sub_rhi[k];
                     expr_dirty = 0; expr_dmul = 0;
                     expr_is_var = 0;
+                    if (sub_first[k] >= 0) {
+                        int fe = sub_first[k];
+                        sub_first[k] = -1;
+                        return fe;
+                    }
                     return sub_ebuf[k];
                 }
                 si++;
@@ -7103,8 +7175,7 @@ void parse_program() {
                         glb_written = grow_i32(glb_written, n_glb, glb_cap);
                     }
                     glb_name[n_glb] = name;
-                    glb_hnext[n_glb] = glb_hhead[name_hash(name)];
-                    glb_hhead[name_hash(name)] = n_glb;
+                    { int gh = id_bucket(name); glb_hnext[n_glb] = glb_hhead[gh]; glb_hhead[gh] = n_glb; }
                     glb_ptr[n_glb] = is_ptr;
                     glb_bt[n_glb] = bt;
                     glb_arr[n_glb] = arr_n;
@@ -7989,7 +8060,12 @@ int main(int argc, char **argv) {
     glb_hnext = malloc(glb_cap * 4);
     glb_hhead = malloc(4096 * 4);
     fn_hhead = malloc(4096 * 4);
-    { int hi = 0; while (hi < 4096) { glb_hhead[hi] = -1; fn_hhead[hi] = -1; hi++; } }
+    id_hhead = malloc(4096 * 4);
+    { int hi = 0; while (hi < 4096) { glb_hhead[hi] = -1; fn_hhead[hi] = -1; id_hhead[hi] = -1; hi++; } }
+    id_cap = 1024; n_id = 0;
+    id_hnext = malloc(id_cap * 4);
+    id_off = malloc(id_cap * 4);
+    id_tok = malloc(id_cap * 4);
     glb_ptr = malloc(glb_cap * 4);
     glb_bt = malloc(glb_cap * 4);
     glb_arr = malloc(glb_cap * 4);
@@ -8042,6 +8118,7 @@ int main(int argc, char **argv) {
     sub_cap = 128;
     sub_name = malloc(sub_cap * 4);
     sub_ebuf = malloc(sub_cap * 4);
+    sub_first = malloc(sub_cap * 4);
     sub_prec = malloc(sub_cap * 4);
     sub_bt = malloc(sub_cap * 4);
     sub_ptr = malloc(sub_cap * 4);
@@ -8111,7 +8188,7 @@ int main(int argc, char **argv) {
 
     /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 892, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "898");
+    def_mac_cstr("__OTCC_PY_VERSION__", "899");
     def_mac_cstr("EOF", "-1");
     def_mac_cstr("BITINT_MAXWIDTH", "64");
 
@@ -8445,7 +8522,8 @@ int main(int argc, char **argv) {
     free(src); free(pool); free(ebuf); free(str_buf);
     free(loc_name); free(loc_ptr); free(loc_bt); free(loc_arr); free(loc_esc); free(loc_py);
     free(loc_has_rng); free(loc_rlo); free(loc_rhi); free(ssa_loc_name); free(seen_loc);
-    free(glb_name); free(glb_hnext); free(glb_hhead); free(fn_hhead); free(glb_ptr); free(glb_bt); free(glb_arr); free(glb_file); free(glb_line); free(glb_stat); free(glb_written);
+    free(glb_name); free(glb_hnext); free(glb_hhead); free(fn_hhead);
+    free(id_hhead); free(id_hnext); free(id_off); free(id_tok); free(glb_ptr); free(glb_bt); free(glb_arr); free(glb_file); free(glb_line); free(glb_stat); free(glb_written);
     free(fn_name); free(fn_hnext); free(fn_ret); free(fn_ret_bt); free(fn_def); free(fn_file); free(fn_line); free(fn_stat);
     free(fn_called); free(fn_cfile); free(fn_cline);
     free(fn_is_inl); free(fn_inl_pos); free(fn_inl_end); free(fn_inl_np); free(fn_inl_pbase); free(fn_inl_busy);
@@ -8453,7 +8531,7 @@ int main(int argc, char **argv) {
     free(inl_tok); free(inl_num); free(inl_id); free(inl_uns); free(inl_nstr); free(inl_line);
     free(inl_pname); free(inl_pptr); free(inl_pbt);
     free(inl_pos_st); free(inl_end_st); free(inl_sbase_st); free(inl_np_st);
-    free(sub_name); free(sub_ebuf); free(sub_prec); free(sub_bt); free(sub_ptr); free(sub_nn); free(sub_c); free(sub_cv); free(sub_hr); free(sub_rlo); free(sub_rhi);
+    free(sub_name); free(sub_ebuf); free(sub_first); free(sub_prec); free(sub_bt); free(sub_ptr); free(sub_nn); free(sub_c); free(sub_cv); free(sub_hr); free(sub_rlo); free(sub_rhi);
     free(esc_name); free(nn_loc_name);
     free(mac_name); free(mac_body); free(mac_blen); free(mac_def); free(mac_busy);
     free(pp_active); free(pp_taken);

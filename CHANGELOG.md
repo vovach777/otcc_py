@@ -1,5 +1,16 @@
 # Changelog
 
+## v8.18 — 2026-12-08
+- **Identifier interning & fast symbol/keyword lookups** (on top of `a994de4`):
+  - Interned all lexer identifiers in `next_tok()` via a 4096-bucket hash table (`id_hhead`/`id_hnext`/`id_off`/`id_tok`), caching C keyword classification (`c_kw_tok`) once per unique identifier and cutting `in_ch(src_pos)` from 3 calls to 1 per identifier character.
+  - Added `if (a == b) return 1;` fast-path to `pool_eq()`; switched `find_loc`, `find_glb`, `find_fn`, `is_seen_loc`, `is_nn_loc`, `is_ssa_loc`, `is_esc_name`, and function-token scouts (`scan_fn_body`/`scan_fn_nonneg`/`scan_fn_ssa`) to direct `==` on canonical interned offsets with `O(1)` `id_bucket(off)` hashing (eliminating double `name_hash` calls on insert).
+- **Fixed missing Python 3 keywords in `is_py_kw()`**: added all 7 missing keywords (`elif`, `except`, `finally`, `assert`, `nonlocal`, `async`, `await`), closing `SyntaxError: invalid syntax` when used as C identifiers. Added `tests/test_py_keywords.py` covering all valid C identifiers from `keyword.kwlist + keyword.softkwlist + ['type']` as globals, locals, parameters, and functions across default/`--no-inline`/`--trap`/`--compact` + `stage0` ASan+UBSan.
+- **Tuple-free `inline` expansion**:
+  - Pure scalar variable arguments (`arg_vars[k] && !need_pconv && !body_impure`) substitute directly even when `uses >= 2` or `body_br == 1`.
+  - Single-argument non-branching `inline` calls (`!body_br && nargs == 1`) bind `(_iaN := <arg>)` inline at first parameter use via `sub_first[]` instead of wrapping in a `(...)[-1]` tuple.
+  - Updated `examples/palic23/palic23.c` `zz9`/`zz8` parameters to `unsigned _BitInt(9)`/`unsigned _BitInt(8)` so the narrowing mask executes once inside `(_iaN := ... & 0x1ff)`.
+- Bumped `__OTCC_PY_VERSION__` to `899` (`__OTCC_PY__ = 8`). Added tuple-free inline checks to `tests/test_inline.py`, added `tests/test_py_keywords.py` to `check.sh`, regenerated `examples/palic23/palic23.py`, updated `README.md` and `sandbox/golden.json`.
+
 ## Unreleased (Claude) — 2026-12-08
 - Compiler speed: `find_glb` / `find_fn` use a 4096-bucket chained hash over pool strings (`name_hash`, `glb_hhead`/`glb_hnext`, `fn_hhead`/`fn_hnext`) instead of linear scans with `pool_eq` (47% of self-compile time); `get_fn_ret` / `get_fn_ret_bt` go through `find_fn`; `find_loc` checks the first character before `pool_eq`. Same lookup semantics (newest global, oldest function). Self-compile on CPython 3.13: ~3.0 s -> ~1.5 s (default), ~2.5 s -> ~1.15 s (`--compact`). Output of all programs unchanged (fixpoint, palic89, palic23, pyr53 byte-identical).
 - `is_py_kw`: dispatch on the first character (most identifiers return after one comparison) and drop 4 duplicated checks (`as`, `with`, `try`, `class`; found by Argon's review); same escaped set, output byte-identical; self-compile CPU time median -3.4% (9 runs).

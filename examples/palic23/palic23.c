@@ -407,15 +407,15 @@ int med(int a, int b, int c)
 }
 
 /* residual e (-510..510) -> 9-bit wrap -> zigzag, on the 9-bit unsigned ring */
-static inline unsigned _BitInt(9) zz9(int e)
+static inline unsigned _BitInt(9) zz9(unsigned _BitInt(9) u)
 {
-    return ((unsigned _BitInt(9))e << 1) ^ -((unsigned _BitInt(9))e >> 8);
+    return (u << 1) ^ -(u >> 8);
 }
 
 /* residual e (-255..255) -> 8-bit wrap -> zigzag, on the 8-bit unsigned ring */
-static inline unsigned _BitInt(8) zz8(int e)
+static inline unsigned _BitInt(8) zz8(unsigned _BitInt(8) u)
 {
-    return ((unsigned _BitInt(8))e << 1) ^ -((unsigned _BitInt(8))e >> 7);
+    return (u << 1) ^ -(u >> 7);
 }
 
 int unzz(int q)

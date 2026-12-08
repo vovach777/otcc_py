@@ -296,6 +296,27 @@ int main() {
         assert "_wr(" in m_n2 and "_rd(" in m_n2 and "_wu(" in m_n2, f"expected _wr/_rd/_wu in --no-inline:\n{m_n2}"
         print("   --no-inline emits runtime helpers (_rd/_wr/_wu) while default inlines ok")
 
+        # 5b. Verify v8.18 tuple-free inline expansion (walrus at first use & pure scalar var direct sub)
+        c_notup = r"""
+int ga[4]; int gb[4];
+static inline unsigned _BitInt(9) zz9(unsigned _BitInt(9) u) { return (u << 1) ^ -(u >> 8); }
+static inline int pick(int flag, int p) { return flag ? ga[p] : gb[p]; }
+int main() {
+    ga[0] = 10; ga[1] = 20; gb[0] = 30; gb[1] = 40;
+    int idx = 1;
+    int r1 = (int)zz9(ga[idx] - gb[0]);
+    int r2 = pick(0, idx);
+    printf("%d %d\n", r1, r2);
+    return 0;
+}
+"""
+        r_nt, py_nt, _ = compile_and_run_both(c_notup, td, "t_notup.c", stage0_san=stage0_san)
+        assert r_nt.stdout.decode() == "19 40\n", f"notup output: {r_nt.stdout!r}"
+        m_nt = py_nt.split("def main():")[1]
+        assert "[-1]" not in m_nt, f"expected tuple-free inline in main():\n{m_nt}"
+        assert ":=" in m_nt and "idx" in m_nt, f"expected inline walrus for zz9 and direct idx for pick:\n{m_nt}"
+        print("   tuple-free inline (walrus at first use + pure var direct sub) ok")
+
         # 6. Fixpoint in --no-inline mode
         ni1 = os.path.join(td, "ni1.py")
         ni2 = os.path.join(td, "ni2.py")
