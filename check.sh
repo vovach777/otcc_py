@@ -165,5 +165,6 @@ python3 tests/test_macros.py
 python3 tests/test_dynamic_buffers.py
 python3 tests/test_bitint.py
 python3 tests/test_inline.py
+python3 tests/test_scopes.py
 
 echo "ALL OK"

@@ -62,8 +62,14 @@ int *loc_ptr;
 int *loc_bt;
 int *loc_arr;
 int *loc_esc;
+int *loc_py;
 int n_loc;
 int loc_cap;
+int *seen_loc;
+int n_seen_loc;
+int seen_loc_cap;
+int loc_uid;
+int block_depth;
 
 int *glb_name;
 int *glb_ptr;
@@ -480,6 +486,7 @@ int is_py_kw(int off) {
 
 int find_loc(int name_off);
 int find_glb(int name_off);
+int find_fn(int name_off);
 
 int find_ext(int name_off) {
     int i = 0;
@@ -638,14 +645,7 @@ void ensure_mod_import(int mod_off) {
     nl();
 }
 
-void e_py_ident(int off) {
-    if (find_loc(off) < 0 && find_glb(off) < 0) {
-        int ei = find_ext(off);
-        if (ei >= 0) {
-            epool(ext_mod[ei]);
-            ech('.');
-        }
-    }
+void e_raw_py_ident(int off) {
     if (is_py_kw(off)) {
         ech('v');
         ech('_');
@@ -653,8 +653,56 @@ void e_py_ident(int off) {
     epool(off);
 }
 
+void e_py_ident(int off) {
+    int li = find_loc(off);
+    if (inl_sp > 0) {
+        if (li >= 0 && loc_py[li] < 0) {
+            e_s6('g', 'l', 'o', 'b', 'a', 'l');
+            e_s6('s', '(', ')', '[', '\'', 0);
+            e_raw_py_ident(off);
+            ech('\''); ech(']');
+            return;
+        }
+        if (find_glb(off) < 0) {
+            int ei = find_ext(off);
+            if (ei >= 0) {
+                epool(ext_mod[ei]);
+                ech('.');
+            }
+        }
+        e_raw_py_ident(off);
+        return;
+    }
+    if (li >= 0) {
+        if (loc_py[li] >= 0) {
+            epool(loc_py[li]);
+            return;
+        }
+        e_raw_py_ident(off);
+        return;
+    }
+    if (find_glb(off) < 0) {
+        int ei = find_ext(off);
+        if (ei >= 0) {
+            epool(ext_mod[ei]);
+            ech('.');
+        }
+    }
+    e_raw_py_ident(off);
+}
+
 void print_py_ident(int off) {
-    if (find_loc(off) < 0 && find_glb(off) < 0) {
+    int li = find_loc(off);
+    if (li >= 0) {
+        if (loc_py[li] >= 0) {
+            print_pool(loc_py[li]);
+            return;
+        }
+        if (is_py_kw(off)) o_str("v_");
+        print_pool(off);
+        return;
+    }
+    if (find_glb(off) < 0) {
         int ei = find_ext(off);
         if (ei >= 0) {
             print_pool(ext_mod[ei]);
@@ -2698,7 +2746,59 @@ int find_glb(int name_off) {
     return -1;
 }
 
-void add_loc(int name_off, int is_ptr, int bt, int arr_n, int is_esc) {
+int is_seen_loc(int name_off) {
+    int i = 0;
+    while (i < n_seen_loc) {
+        if (pool_eq(seen_loc[i], name_off)) return 1;
+        i++;
+    }
+    return 0;
+}
+
+void note_seen_loc(int name_off) {
+    if (is_seen_loc(name_off)) return;
+    if (n_seen_loc >= seen_loc_cap) {
+        seen_loc_cap = seen_loc_cap * 2;
+        seen_loc = grow_i32(seen_loc, n_seen_loc, seen_loc_cap);
+    }
+    seen_loc[n_seen_loc++] = name_off;
+}
+
+int make_renamed_ident(int name_off) {
+    loc_uid++;
+    int start = pool_len;
+    if (is_py_kw(name_off)) {
+        pool_push('v');
+        pool_push('_');
+    }
+    int k = 0;
+    while (pool[name_off + k] != 0) {
+        int ch = pool[name_off + k];
+        pool_push(ch);
+        k++;
+    }
+    pool_push('_');
+    pool_push('_');
+    int u = loc_uid;
+    int digs[12];
+    int nd = 0;
+    while (u > 0) { digs[nd++] = '0' + (u % 10); u = u / 10; }
+    while (nd > 0) { nd--; pool_push(digs[nd]); }
+    pool_push(0);
+    return start;
+}
+
+void add_loc_ex(int name_off, int is_ptr, int bt, int arr_n, int is_esc, int is_param) {
+    int py_off = -1;
+    if (!is_param) {
+        int need_ren = 0;
+        if (find_loc(name_off) >= 0) need_ren = 1;
+        else if (find_glb(name_off) >= 0 || find_ext(name_off) >= 0) need_ren = 1;
+        else if (find_fn(name_off) >= 0) need_ren = 1;
+        else if (block_depth > 1 && is_seen_loc(name_off)) need_ren = 1;
+        if (need_ren) py_off = make_renamed_ident(name_off);
+    }
+    note_seen_loc(name_off);
     if (n_loc >= loc_cap) {
         loc_cap = loc_cap * 2;
         loc_name = grow_i32(loc_name, n_loc, loc_cap);
@@ -2706,13 +2806,19 @@ void add_loc(int name_off, int is_ptr, int bt, int arr_n, int is_esc) {
         loc_bt = grow_i32(loc_bt, n_loc, loc_cap);
         loc_arr = grow_i32(loc_arr, n_loc, loc_cap);
         loc_esc = grow_i32(loc_esc, n_loc, loc_cap);
+        loc_py = grow_i32(loc_py, n_loc, loc_cap);
     }
     loc_name[n_loc] = name_off;
     loc_ptr[n_loc] = is_ptr;
     loc_bt[n_loc] = bt;
     loc_arr[n_loc] = arr_n;
     loc_esc[n_loc] = is_esc;
+    loc_py[n_loc] = py_off;
     n_loc++;
+}
+
+void add_loc(int name_off, int is_ptr, int bt, int arr_n, int is_esc) {
+    add_loc_ex(name_off, is_ptr, bt, arr_n, is_esc, 0);
 }
 
 int is_esc_name(int name_off) {
@@ -3541,8 +3647,13 @@ int parse_primary() {
             if (is_builtin_fn(name)) {
                 ech('_');
                 epool(name);
+            } else if (inl_sp > 0 && find_loc(name) >= 0 && loc_py[find_loc(name)] < 0) {
+                e_s6('g', 'l', 'o', 'b', 'a', 'l');
+                e_s6('s', '(', ')', '[', '\'', 0);
+                e_raw_py_ident(name);
+                ech('\''); ech(']');
             } else {
-                e_py_ident(name);
+                e_raw_py_ident(name);
             }
             ech('(');
             int i = 0;
@@ -3753,11 +3864,6 @@ int parse_primary() {
         if (lesc) {
             e_py_ident(name);
             ech('['); ech('0'); ech(']');
-        } else if (inl_sp > 0 && find_loc(name) >= 0) {
-            e_s6('g', 'l', 'o', 'b', 'a', 'l');
-            e_s6('s', '(', ')', '[', '\'', 0);
-            e_py_ident(name);
-            ech('\''); ech(']');
         } else {
             e_py_ident(name);
         }
@@ -5419,6 +5525,7 @@ void parse_local_decl() {
 
 void parse_block() {
     expect('{');
+    block_depth++;
     int saved_loc = n_loc;
     int count = 0;
     while (tok != '}' && tok != 0) {
@@ -5434,6 +5541,7 @@ void parse_block() {
     }
     expect('}');
     n_loc = saved_loc;
+    block_depth--;
 }
 
 int loop_body_has_continue() {
@@ -5662,7 +5770,7 @@ void parse_stmt() {
             if (tok == 3) {
                 r_var = tok_id;
                 if (decl_in_for) {
-                    if (is_esc_name(r_var)) ok_r = 0;
+                    if (is_esc_name(r_var) || find_loc(r_var) >= 0 || find_glb(r_var) >= 0 || find_ext(r_var) >= 0 || find_fn(r_var) >= 0 || is_seen_loc(r_var)) ok_r = 0;
                 } else {
                     if (find_loc(r_var) < 0 || is_loc_esc(r_var) || is_sym_ptr(r_var) != 0 || get_sym_bt(r_var) != 1) ok_r = 0;
                 }
@@ -6056,6 +6164,9 @@ void parse_program() {
             if (opt_compact) fn_out_s[this_fi] = out_len;
             if (pool_eq_lit(name, 'm', 'a', 'i', 'n', 0, 0, 0, 0)) main_nparams = nparams;
             n_loc = 0;
+            n_seen_loc = 0;
+            loc_uid = 0;
+            block_depth = 0;
             int has_ft_rec = 0;
             int post_tok = 0; int post_num = 0; int post_id = 0;
             int post_uns = 0; int post_nstr = -1; int post_line = 0;
@@ -6137,7 +6248,7 @@ void parse_program() {
                 if (i > 0) o_str(", ");
                 print_py_ident(pnames[i]);
                 int pesc = (pptr[i] == 0 && is_esc_name(pnames[i])) ? 1 : 0;
-                add_loc(pnames[i], pptr[i], pbt_arr[i], 0, pesc);
+                add_loc_ex(pnames[i], pptr[i], pbt_arr[i], 0, pesc, 1);
                 i++;
             }
             o_str("):"); nl();
@@ -7127,6 +7238,12 @@ int main(int argc, char **argv) {
     loc_bt = malloc(loc_cap * 4);
     loc_arr = malloc(loc_cap * 4);
     loc_esc = malloc(loc_cap * 4);
+    loc_py = malloc(loc_cap * 4);
+    seen_loc_cap = 128;
+    seen_loc = malloc(seen_loc_cap * 4);
+    n_seen_loc = 0;
+    loc_uid = 0;
+    block_depth = 0;
     glb_cap = 512;
     glb_name = malloc(glb_cap * 4);
     glb_ptr = malloc(glb_cap * 4);
@@ -7244,7 +7361,7 @@ int main(int argc, char **argv) {
 
     /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 892, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "894");
+    def_mac_cstr("__OTCC_PY_VERSION__", "895");
     def_mac_cstr("EOF", "-1");
     def_mac_cstr("BITINT_MAXWIDTH", "64");
 
@@ -7575,7 +7692,7 @@ int main(int argc, char **argv) {
     }
     if (opt_compact) { free(out_buf); free(fn_out_s); free(fn_out_e); free(fn_live); free(cg_from); free(cg_to); }
     free(src); free(pool); free(ebuf); free(str_buf);
-    free(loc_name); free(loc_ptr); free(loc_bt); free(loc_arr); free(loc_esc);
+    free(loc_name); free(loc_ptr); free(loc_bt); free(loc_arr); free(loc_esc); free(loc_py); free(seen_loc);
     free(glb_name); free(glb_ptr); free(glb_bt); free(glb_arr); free(glb_file); free(glb_line); free(glb_stat); free(glb_written);
     free(fn_name); free(fn_ret); free(fn_ret_bt); free(fn_def); free(fn_file); free(fn_line); free(fn_stat);
     free(fn_called); free(fn_cfile); free(fn_cline);

@@ -1,5 +1,11 @@
 # Changelog
 
+## v8.14 — 2026-12-08
+- Fixed block-scope shadowing & inline hygiene bugs (Bugs 1–4): added `loc_py[]` per-slot Python name mapping with lexical renaming (`<name>__<uid>`) whenever a local variable shadows an outer local/parameter (`find_loc`), a global/extern (`find_glb`/`find_ext`), a function (`find_fn`), or a sibling-block local (`block_depth > 1 && is_seen_loc`). Non-shadowing top-level locals keep their exact C names (zero codegen/speed impact on `palic89_typed.py` — byte-for-byte identical to v8.13).
+- Fixed inline function call hygiene: function calls inside expanded `inline` bodies never resolve through `loc_py` and use `globals()['name'](...)` whenever a caller parameter shares the function's name (closing `'int' object is not callable` on shadowed function names in both locals and parameters).
+- Disabled `for i in range(...)` shortcut when `for (int i = ...)` shadows an outer variable/global/function/sibling local so block-scoped `for` variables rename cleanly.
+- Bumped `__OTCC_PY_VERSION__` to `895` (`__OTCC_PY__ = 8`). Added `tests/test_scopes.py` (all 4 bugs + 3-level blocks + `for`-scope + `_stk`/escaped shadowing + original C names in diagnostics, verified in both default and `--no-inline` modes against `gcc` and `stage0` ASan+UBSan) to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.13 — 2026-12-08
 - Fixed v8.12 bug: postfix `++`/`--` on narrow/unsigned memory (`_BitInt(6)` `31++` → `-32`, `unsigned _BitInt(20)` `1048575++` → `0`, `unsigned char` `255++` → `0`, `unsigned int` `0--` → `4294967295`, `char` `127++` → `-128`, `unsigned short` `0--` → `65535`) now wraps/sign-extends by the element's `(sign, N)` via unified memory helpers (`_ainc_u`, `_ainc_s`, `_ainc_t`, `_apre`, `_apre_u`, `_apre_s`, `_apre_t`) instead of unmasked `_ainc`.
 - Added memory lvalue support for prefix `++`/`--` (`++a[i]`, `--p[i]`, `++*p`, `++(*p)`), postfix `(*p)++` / `(*(p+k))--`, and all compound assignments (`+=`, `-=`, `*=`, `/=`, `%=`, `<<=`, `>>=`, `&=`, `|=`, `^=`) on `a[i]`, `p[i]`, `*p`, `*(p+k)` (plus scalar `&=`, `|=`, `^=`), evaluating index/pointer expressions exactly once and wrapping by the cell's `(sign, N)`.
