@@ -199,11 +199,11 @@ int main() {
 def test_version_macro():
     src = r'''
 int main() {
-    printf("%d\n", __OTCC_PY_VERSION__);
+    printf("%d\n", __OTCC_PY_VERSION__ >= 905);
     return 0;
 }
 '''
-    check_all_modes("version_macro", src, "905\n")
+    check_all_modes("version_macro", src, "1\n")
 
 
 if __name__ == "__main__":

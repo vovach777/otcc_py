@@ -13,7 +13,7 @@ STAGE1 = os.path.join(ROOT, "otcc_py.py")
 SRC_C = os.path.join(ROOT, "otcc_py.c")
 
 C_RESERVED = {
-    "int", "char", "short", "long", "void", "signed", "unsigned", "sizeof",
+    "int", "char", "short", "long", "float", "double", "void", "signed", "unsigned", "sizeof",
     "if", "else", "while", "for", "return", "break", "continue",
     "extern", "static", "const", "inline", "_BitInt",
     "main", "printf", "fprintf", "putchar", "getchar", "atoi",

@@ -1,5 +1,20 @@
 # Changelog
 
+## v8.25 — 2026-12-09
+- **A1 (Adjacent string literal concatenation & phase-2 line splicing)**:
+  - Concatenates adjacent string literals across whitespace, newlines, and comments (`"ab" "cd"`, `"1""2""3"`, `char k[] = "x" "y"` with `sizeof(k) == 3`, `"AB" "CD"[2]`, `*("p" "q" + 1)`), and handles C89 phase-2 `\<LF>` / `\<CR><LF>` backslash-newline splicing inside string literals (required by `2006/sloane`).
+- **A2 (Postfix `++`/`--` followed by `[...]`)**:
+  - Supports subscripting after postfix `++`/`--` and parenthesized `++`/`--` (`i++[a]`, `i--[a]`, `(p++)[2]`) in `parse_primary()`.
+- **B (`float` / `double`, `math.h`, `printf` FP specifiers, `--float-eval=double`)**:
+  - `double` (`bt = 9`, `sizeof = 8`, `'d'`) maps to Python `float` (IEEE-754 binary64); `float` (`bt = 8`, `sizeof = 4`, `'f'`) maps to `numpy.float32` (`FLT_EVAL_METHOD == 0`, NumPy 2 required only for programs using `float`, with clear `RuntimeError` if missing).
+  - Prescan keeps `emit_runtime()` 100% byte-identical for integer-only programs (`palic89_typed.py`, `palic23.py`, and `otcc_py.py` fixpoint emit zero `numpy`/`math` code).
+  - C usual arithmetic conversions (avoiding NumPy 2 NEP 50 pitfalls): `float + 0.1` promotes to `double` via `_float_t(f) + 0.1`; `float` literals (`0.1f`) are hoisted to module-level constants `_F<k> = _f32(...)`; `float` reads from `memoryview('f')` wrap in `_f32(...)` unless `--float-eval=double`.
+  - Built-in `math.h` functions without `#include <math.h>`: `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `log10`, `pow`, `floor`, `ceil`, `fabs`, `fmod`, `isnan`, `isinf` (IEEE-754 `nan`/`±inf` without Python exceptions), plus `puts(s)`.
+  - glibc-compatible `printf`/`fprintf` FP specifiers `%f %F %e %E %g %G %a %A` with flags `-+ #0`, width/`*`, `.prec`/`.*`, and `%02x/%X/%o`.
+  - Optional CLI flag `--float-eval=double` (default off) evaluates `float` in Python `float` without requiring NumPy.
+- IOCCC survey (`ioccc-src/winner@46b3a2b`, 366 entries): `OK` **76 → 110 (+34)**, 0 regressions, 0 compiler crashes (including `2006/sloane`, `2018/bellard`, `2018/endoh1`, `2024/endoh1`, `2025/kurdyukov`).
+- Bumped `__OTCC_PY_VERSION__` to `906` (`__OTCC_PY__ = 8`). Added `tests/test_float.py` to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.24 — 2026-12-09
 - **Core type chain & multidimensional arrays (TinyCC-style dimension chain)**:
   - Added a growable dimension-chain arena (`dim_len[]`, `dim_stride[]`, `dim_next[]`, `n_dim`) and `(dim, pta)` metadata on symbols (`loc_dim`/`loc_pta`, `glb_dim`/`glb_pta`, `td_dim`/`td_pta`, `inl_pdim`/`inl_ppta`, `sub_dim`/`sub_pta`) and expressions (`expr_dim`, `expr_pta`), while keeping 1D arrays at `dim = 0` so 1D codegen and `emit_runtime()` remain completely untouched (`palic89_typed.py` and `palic23.py` are byte-identical).

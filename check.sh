@@ -189,5 +189,6 @@ python3 tests/test_c89_bugs.py
 python3 tests/test_c89_bugs_v2.py
 python3 tests/test_trivial_c89.py
 python3 tests/test_core_types.py
+python3 tests/test_float.py
 
 echo "ALL OK"

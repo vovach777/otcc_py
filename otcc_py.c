@@ -180,6 +180,12 @@ int cur_fn_rhi;
 
 /* --- User Inline Function Token & Substitution Buffers --- */
 int opt_no_inline;
+int opt_float_eval_double;
+int has_float;
+int has_fp;
+int *f32_lit_off;
+int n_f32_lit;
+int f32_lit_cap;
 int *inl_tok;
 int *inl_num;
 int *inl_id;
@@ -472,6 +478,7 @@ int c_kw_tok(int start) {
     if (c == 'd') {
         if (pool_eq_lit(start, 'd', 'o', 0, 0, 0, 0, 0, 0)) return 19;
         if (pool_eq_lit(start, 'd', 'e', 'f', 'a', 'u', 'l', 't', 0)) return 146;
+        if (pool_eq_lit(start, 'd', 'o', 'u', 'b', 'l', 'e', 0, 0)) return 148;
         return 3;
     }
     if (c == 's') {
@@ -484,7 +491,11 @@ int c_kw_tok(int start) {
     }
     if (c == 'v') { if (pool_eq_lit(start, 'v', 'o', 'i', 'd', 0, 0, 0, 0)) return 11; return 3; }
     if (c == 'w') { if (pool_eq_lit(start, 'w', 'h', 'i', 'l', 'e', 0, 0, 0)) return 14; return 3; }
-    if (c == 'f') { if (pool_eq_lit(start, 'f', 'o', 'r', 0, 0, 0, 0, 0)) return 15; return 3; }
+    if (c == 'f') {
+        if (pool_eq_lit(start, 'f', 'o', 'r', 0, 0, 0, 0, 0)) return 15;
+        if (pool_eq_lit(start, 'f', 'l', 'o', 'a', 't', 0, 0, 0)) return 147;
+        return 3;
+    }
     if (c == 'r') { if (pool_eq_lit(start, 'r', 'e', 't', 'u', 'r', 'n', 0, 0)) return 16; return 3; }
     if (c == 'b') { if (pool_eq_lit(start, 'b', 'r', 'e', 'a', 'k', 0, 0, 0)) return 17; return 3; }
     if (c == 'u') { if (pool_eq_lit(start, 'u', 'n', 's', 'i', 'g', 'n', 'e', 'd')) return 132; return 3; }
@@ -810,6 +821,8 @@ void err_tok_name(int t) {
     else if (t == 144) fprintf(stderr, "'switch'");
     else if (t == 145) fprintf(stderr, "'case'");
     else if (t == 146) fprintf(stderr, "'default'");
+    else if (t == 147) fprintf(stderr, "'float'");
+    else if (t == 148) fprintf(stderr, "'double'");
     else if (t == 130) fprintf(stderr, "'char'");
     else if (t == 131) fprintf(stderr, "'short'");
     else if (t == 132) fprintf(stderr, "'unsigned'");
@@ -1024,7 +1037,20 @@ int parse_esc() {
     if (c == 'n') return 10;
     if (c == 't') return 9;
     if (c == 'r') return 13;
-    if (c == '0') return 0;
+    if (c == 'a') return 7;
+    if (c == 'b') return 8;
+    if (c == 'f') return 12;
+    if (c == 'v') return 11;
+    if (c >= '0' && c <= '7') {
+        int v = c - '0';
+        int k = 0;
+        while (k < 2 && src_pos < src_len && in_ch(src_pos) >= '0' && in_ch(src_pos) <= '7') {
+            v = v * 8 + (in_ch(src_pos) - '0');
+            src_pos++;
+            k++;
+        }
+        return v & 255;
+    }
     if (c == 'x') {
         int v = 0;
         while (src_pos < src_len && is_hex(in_ch(src_pos))) {
@@ -2199,10 +2225,56 @@ void next_tok() {
 
         int c = in_ch(src_pos);
 
-        /* Number (decimal, 0x hex, or 0 octal) with optional u/U/l/L suffix */
-        if (ch_cls[c & 255] == 2) {
+        /* Number (decimal, 0x hex, 0 octal, or floating-point) */
+        if (ch_cls[c & 255] == 2 || (c == '.' && src_pos + 1 < src_len && ch_cls[in_ch(src_pos + 1) & 255] == 2)) {
             int v = 0;
             int nstart = pool_len;
+            int is_fp_lit = 0;
+            if (c == '.') {
+                is_fp_lit = 1;
+            } else if (!(c == '0' && src_pos + 1 < src_len && (in_ch(src_pos + 1) == 'x' || in_ch(src_pos + 1) == 'X'))) {
+                int sp = src_pos;
+                while (sp < src_len && ch_cls[in_ch(sp) & 255] == 2) sp++;
+                if (sp < src_len && (in_ch(sp) == '.' || in_ch(sp) == 'e' || in_ch(sp) == 'E')) is_fp_lit = 1;
+            }
+            if (is_fp_lit) {
+                while (src_pos < src_len && ch_cls[in_ch(src_pos) & 255] == 2) {
+                    pool_push(in_ch(src_pos));
+                    src_pos++;
+                }
+                if (src_pos < src_len && in_ch(src_pos) == '.') {
+                    pool_push('.');
+                    src_pos++;
+                    while (src_pos < src_len && ch_cls[in_ch(src_pos) & 255] == 2) {
+                        pool_push(in_ch(src_pos));
+                        src_pos++;
+                    }
+                }
+                if (src_pos < src_len && (in_ch(src_pos) == 'e' || in_ch(src_pos) == 'E')) {
+                    pool_push(in_ch(src_pos));
+                    src_pos++;
+                    if (src_pos < src_len && (in_ch(src_pos) == '+' || in_ch(src_pos) == '-')) {
+                        pool_push(in_ch(src_pos));
+                        src_pos++;
+                    }
+                    while (src_pos < src_len && ch_cls[in_ch(src_pos) & 255] == 2) {
+                        pool_push(in_ch(src_pos));
+                        src_pos++;
+                    }
+                }
+                pool_push(0);
+                int is_f_suf = 0;
+                if (src_pos < src_len) {
+                    int fc = in_ch(src_pos);
+                    if (fc == 'f' || fc == 'F') { is_f_suf = 1; src_pos++; }
+                    else if (fc == 'l' || fc == 'L') { src_pos++; }
+                }
+                tok = 4;
+                tok_num = 0;
+                tok_is_uns = is_f_suf;
+                tok_num_str = nstart;
+                return;
+            }
             if (c == '0' && src_pos + 1 < src_len && (in_ch(src_pos + 1) == 'x' || in_ch(src_pos + 1) == 'X')) {
                 pool_push('0');
                 pool_push('x');
@@ -2284,22 +2356,71 @@ void next_tok() {
             return;
         }
 
-        /* String literal */
+        /* String literal (phase-2 line splicing & phase-6 adjacent literal concatenation) */
         if (c == '"') {
             src_pos++;
             str_len = 0;
-            while (src_pos < src_len && in_ch(src_pos) != '"') {
-                int ch = 0;
-                if (in_ch(src_pos) == '\\') {
-                    src_pos++;
-                    ch = parse_esc();
-                } else {
-                    ch = in_ch(src_pos);
-                    src_pos++;
+            while (1) {
+                while (src_pos < src_len && in_ch(src_pos) != '"') {
+                    int ch = 0;
+                    if (in_ch(src_pos) == '\\') {
+                        if (src_pos + 1 < src_len && in_ch(src_pos + 1) == 10) {
+                            src_pos += 2;
+                            if (in_sp == 0) src_line++;
+                            continue;
+                        }
+                        if (src_pos + 2 < src_len && in_ch(src_pos + 1) == 13 && in_ch(src_pos + 2) == 10) {
+                            src_pos += 3;
+                            if (in_sp == 0) src_line++;
+                            continue;
+                        }
+                        src_pos++;
+                        ch = parse_esc();
+                    } else {
+                        ch = in_ch(src_pos);
+                        if (ch == 10 && in_sp == 0) src_line++;
+                        src_pos++;
+                    }
+                    str_push(ch);
                 }
-                str_push(ch);
+                if (src_pos < src_len && in_ch(src_pos) == '"') src_pos++;
+                while (1) {
+                    while (src_pos < src_len) {
+                        int wc = in_ch(src_pos);
+                        if (ch_cls[wc & 255] != 1) break;
+                        if (wc == 10 && in_sp == 0) src_line++;
+                        src_pos++;
+                    }
+                    if (src_pos >= src_len && in_sp > 0) {
+                        mac_busy[cur_mac] = 0;
+                        in_sp--;
+                        cur_in_pool = in_is_pool[in_sp];
+                        src_pos = in_pos[in_sp];
+                        src_len = in_end[in_sp];
+                        cur_mac = in_mac[in_sp];
+                        continue;
+                    }
+                    if (src_pos + 1 < src_len && in_ch(src_pos) == '/' && in_ch(src_pos + 1) == '/') {
+                        while (src_pos < src_len && in_ch(src_pos) != 10) src_pos++;
+                        continue;
+                    }
+                    if (src_pos + 1 < src_len && in_ch(src_pos) == '/' && in_ch(src_pos + 1) == '*') {
+                        src_pos += 2;
+                        while (src_pos + 1 < src_len && !(in_ch(src_pos) == '*' && in_ch(src_pos + 1) == '/')) {
+                            if (in_ch(src_pos) == 10 && in_sp == 0) src_line++;
+                            src_pos++;
+                        }
+                        if (src_pos + 1 < src_len) src_pos += 2;
+                        continue;
+                    }
+                    break;
+                }
+                if (src_pos < src_len && in_ch(src_pos) == '"') {
+                    src_pos++;
+                    continue;
+                }
+                break;
             }
-            if (src_pos < src_len && in_ch(src_pos) == '"') src_pos++;
             tok = 2;
             return;
         }
@@ -2509,6 +2630,7 @@ int is_type_tok(int t) {
     if (t == 10 || t == 11) return 1;
     if (t >= 130 && t <= 133) return 1;
     if (t == 136 || t == 137 || t == 138 || t == 139) return 1;
+    if (t == 147 || t == 148) return 1;
     return 0;
 }
 
@@ -2516,6 +2638,10 @@ int is_type_start() {
     if (is_type_tok(tok)) return 1;
     if (tok == 3 && find_td(tok_id) >= 0) return 1;
     return 0;
+}
+
+int bt_is_fp(int bt) {
+    return (bt == 8 || bt == 9) ? 1 : 0;
 }
 
 int bt_is_bitint(int bt) {
@@ -2534,10 +2660,13 @@ int bt_bits(int bt) {
     if (bt == 2 || bt == 3) return 8;
     if (bt == 4 || bt == 5) return 16;
     if (bt == 7) return 0;
+    if (bt == 9) return 64;
     return 32;
 }
 
 int bt_size(int bt) {
+    if (bt == 8) return 4;
+    if (bt == 9) return 8;
     int n = bt_bits(bt);
     if (n == 0) return 4;
     if (n <= 8) return 1;
@@ -2550,14 +2679,75 @@ int bt_make_bi(int is_uns, int n) {
     return (is_uns ? 2000 : 1000) + n;
 }
 
-/* C23 6.3.1.1: integer promotions apply to standard types < int, NOT to _BitInt */
+int f32_intern(int lit_off) {
+    int i = 0;
+    while (i < n_f32_lit) {
+        if (pool_eq(f32_lit_off[i], lit_off)) return i;
+        i++;
+    }
+    if (n_f32_lit >= f32_lit_cap) {
+        f32_lit_cap = f32_lit_cap * 2;
+        f32_lit_off = grow_i32(f32_lit_off, n_f32_lit, f32_lit_cap);
+    }
+    int idx = n_f32_lit++;
+    f32_lit_off[idx] = lit_off;
+    return idx;
+}
+
+int f32_intern_cstr(char *s) {
+    int start = pool_len;
+    int i = 0;
+    while (s[i] != 0) { pool_push(s[i] & 255); i++; }
+    pool_push(0);
+    int idx = f32_intern(start);
+    if (f32_lit_off[idx] != start) pool_len = start;
+    return idx;
+}
+
+void e_f32_const_id(int lit_off) {
+    if (opt_float_eval_double) {
+        epool(lit_off);
+        return;
+    }
+    if (cur_fn_idx >= 0) {
+        int id = f32_intern(lit_off);
+        ech('_'); ech('F'); e_int(id);
+    } else {
+        e_s4('_', 'f', '3', '2'); ech('('); epool(lit_off); ech(')');
+    }
+}
+
+void o_f32_zero() {
+    if (opt_float_eval_double) { o_str("0.0"); return; }
+    if (cur_fn_idx >= 0) {
+        int id = f32_intern_cstr("0.0");
+        o_str("_F"); o_int(id);
+    } else {
+        o_str("_f32(0.0)");
+    }
+}
+
+void e_f32_one() {
+    if (opt_float_eval_double) { e_s4('1', '.', '0', 0); return; }
+    if (cur_fn_idx >= 0) {
+        int id = f32_intern_cstr("1.0");
+        ech('_'); ech('F'); e_int(id);
+    } else {
+        e_s4('_', 'f', '3', '2'); e_s6('(', '1', '.', '0', ')', 0);
+    }
+}
+
+/* C23 6.3.1.1: integer promotions apply to standard types < int, NOT to _BitInt or float/double */
 int bt_promote(int bt) {
+    if (bt_is_fp(bt)) return bt;
     if (!bt_is_bitint(bt) && bt != 7 && bt_bits(bt) < 32) return 1;
     return bt;
 }
 
-/* C23 6.3.1.8: usual arithmetic conversions for (sign, N) + standard rank > _BitInt(same N) */
+/* C23 6.3.1.8: usual arithmetic conversions for float/double and (sign, N) */
 int bt_uac(int a, int b) {
+    if (a == 9 || b == 9) return 9;
+    if (a == 8 || b == 8) return 8;
     a = bt_promote(a);
     b = bt_promote(b);
     if (a == b) return a;
@@ -2585,6 +2775,7 @@ int bt_uac(int a, int b) {
 
 int needs_conv(int src_bt, int dst_bt) {
     if (src_bt == dst_bt) return 0;
+    if (bt_is_fp(src_bt) || bt_is_fp(dst_bt)) return 1;
     int sn = bt_bits(src_bt);
     int su = bt_is_uns(src_bt);
     int dn = bt_bits(dst_bt);
@@ -2604,6 +2795,7 @@ int rng_safe(int x) {
 }
 
 int bt_has_safe_rng(int bt) {
+    if (bt_is_fp(bt)) return 0;
     return (bt != 0 && bt != 7 && bt_bits(bt) <= 30) ? 1 : 0;
 }
 
@@ -2861,6 +3053,47 @@ int e_conv_to(int e, int prec, int src_bt, int src_dirty, int src_hr, int src_lo
         int r = e_mat(e, prec, src_bt, src_dirty);
         return r;
     }
+    if (bt_is_fp(src_bt) || bt_is_fp(dst_bt)) {
+        if (src_dirty) { e = e_mat(e, prec, src_bt, 1); prec = expr_prec; }
+        if (src_bt == dst_bt) { expr_prec = prec; return e; }
+        if (dst_bt == 8) {
+            has_float = 1; has_fp = 1;
+            if (opt_float_eval_double) {
+                if (src_bt == 9) { expr_prec = prec; return e; }
+                int s = epos;
+                e_s6('_', 'f', 'l', 'o', 'a', 't'); e_s4('_', 't', '(', 0);
+                ecopy(e); ech(')'); eend();
+                expr_prec = 100;
+                return s;
+            }
+            int s = epos;
+            e_s4('_', 'f', '3', '2'); ech('(');
+            ecopy(e); ech(')'); eend();
+            expr_prec = 100;
+            return s;
+        }
+        if (dst_bt == 9) {
+            has_fp = 1;
+            if (opt_float_eval_double && src_bt == 8) { expr_prec = prec; return e; }
+            int s = epos;
+            e_s6('_', 'f', 'l', 'o', 'a', 't'); e_s4('_', 't', '(', 0);
+            ecopy(e); ech(')'); eend();
+            expr_prec = 100;
+            return s;
+        }
+        int ti = epos;
+        e_s4('_', 'i', 'n', 't'); ech('('); ecopy(e); ech(')'); eend();
+        if (dst_bt == 1 && !opt_trap) { expr_prec = 100; return ti; }
+        int s = epos;
+        if (dst_bt == 1 && opt_trap) {
+            e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); ecopy(ti); ech(')');
+        } else {
+            e_wrap_bt(ti, 100, dst_bt);
+        }
+        eend();
+        expr_prec = 100;
+        return s;
+    }
     if (src_dirty) {
         int dn_ = bt_bits(dst_bt); int sn_ = bt_bits(src_bt);
         if (dn_ <= sn_) {
@@ -2891,6 +3124,11 @@ void o_conv_to(int e, int prec, int src_bt, int src_dirty, int src_hr, int src_l
         else print_ebuf(e);
         return;
     }
+    if (bt_is_fp(src_bt) || bt_is_fp(dst_bt)) {
+        int ce = e_conv_to(e, prec, src_bt, src_dirty, src_hr, src_lo, src_hi, dst_bt);
+        print_ebuf(ce);
+        return;
+    }
     if (src_dirty) {
         int dn_ = bt_bits(dst_bt); int sn_ = bt_bits(src_bt);
         if (dn_ <= sn_) {
@@ -2912,6 +3150,26 @@ void o_conv_to(int e, int prec, int src_bt, int src_dirty, int src_hr, int src_l
 /* Unified memory ++/-- emitter (postfix is_pre=0, prefix is_pre=1), wrapping by (sign, N) */
 int e_mem_inc(int arr_off, int idx_off, int ebt, int is_inc, int is_pre) {
     if (ebt == 0 || ebt == 7) ebt = 1;
+    if (bt_is_fp(ebt)) {
+        int s = epos;
+        if (ebt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
+        if (is_pre) e_s6('_', 'a', 'p', 'r', 'e', '(');
+        else e_s6('_', 'a', 'i', 'n', 'c', '(');
+        ecopy(arr_off); ech(','); ech(' ');
+        if (idx_off < 0) ech('0'); else ecopy(idx_off);
+        ech(','); ech(' ');
+        if (!is_inc) ech('-');
+        e_s4('1', '.', '0', 0);
+        ech(')');
+        if (ebt == 8 && !opt_float_eval_double) ech(')');
+        eend();
+        expr_is_ptr = 0; expr_dim = 0; expr_pta = 0;
+        expr_bt = ebt; expr_sz = bt_size(ebt);
+        expr_prec = 100; expr_nonneg = 0; expr_is_const = 0;
+        expr_dirty = 0; expr_dmul = 0; expr_has_rng = 0; expr_lo = 0; expr_hi = 0;
+        expr_is_var = 0;
+        return s;
+    }
     int eu = bt_is_uns(ebt);
     int en = bt_bits(ebt);
     int s = epos;
@@ -3011,6 +3269,50 @@ int e_mem_aug(int arr_off, int arr_var, int idx_off, int idx_var, int idx_nn, in
         ecopy(p_ref); ech('['); ecopy(i_ref); ech(']');
     }
     eend();
+
+    if (bt_is_fp(ubt)) {
+        if (ebt == 8 && !opt_float_eval_double) {
+            int f_old = epos; e_s4('_', 'f', '3', '2'); ech('('); ecopy(old_e); ech(')'); eend();
+            old_e = f_old;
+        }
+        int oe = e_conv_to(old_e, 100, ebt, 0, 0, 0, 0, ubt); int oprec = expr_prec;
+        int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rrprec = expr_prec;
+        int raw_e = epos;
+        int raw_prec = 100;
+        if (op == 30) { ecopy_p(oe, oprec, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rrprec, 11); raw_prec = 10; }
+        else if (op == 31) { ecopy_p(oe, oprec, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rrprec, 11); raw_prec = 10; }
+        else if (op == 32) { ecopy_p(oe, oprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rrprec, 12); raw_prec = 11; }
+        else if (op == 33) {
+            if (ubt == 9 || opt_float_eval_double) {
+                e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(oe); ech(','); ech(' '); ecopy(re); ech(')'); raw_prec = 100;
+            } else {
+                ecopy_p(oe, oprec, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rrprec, 12); raw_prec = 11;
+            }
+        }
+        eend();
+        int val_e = e_conv_to(raw_e, raw_prec, ubt, 0, 0, 0, 0, ebt);
+        int s = epos;
+        if (bind_p || bind_i) {
+            ech('('); ech('(');
+            if (bind_p) { ecopy(p_ref); e_s4(' ', ':', '=', ' '); ecopy(arr_off); }
+            else { ecopy(i_ref); e_s4(' ', ':', '=', ' '); ecopy(idx_off); }
+            e_s4(')', ',', ' ', 0);
+        }
+        e_s6('_', 'a', 's', 'e', 't', '(');
+        ecopy(p_ref); ech(','); ech(' ');
+        if (idx_off < 0) ech('0'); else ecopy(i_ref);
+        ech(','); ech(' ');
+        ecopy(val_e);
+        ech(')');
+        if (bind_p || bind_i) e_s6(')', '[', '-', '1', ']', 0);
+        eend();
+        expr_is_ptr = 0; expr_dim = 0; expr_pta = 0;
+        expr_bt = ebt; expr_sz = bt_size(ebt);
+        expr_prec = 100; expr_nonneg = bt_is_uns(ebt); expr_is_const = 0;
+        expr_dirty = 0; expr_dmul = 0; expr_has_rng = 0; expr_lo = 0; expr_hi = 0;
+        expr_is_var = 0;
+        return s;
+    }
 
     /* Build raw operation result: old_e op rhs */
     int raw_e = epos;
@@ -3163,6 +3465,8 @@ int parse_base_type() {
         else if (tok == 130) { kind = 1; has_spec = 1; }
         else if (tok == 131) { kind = 2; has_spec = 1; }
         else if (tok == 11) { kind = 3; has_spec = 1; }
+        else if (tok == 147) { kind = 6; has_spec = 1; has_float = 1; has_fp = 1; }
+        else if (tok == 148) { kind = 7; has_spec = 1; has_fp = 1; }
         else if (tok == 138) { l_cnt++; has_spec = 1; }
         else if (tok == 139) {
             kind = 4;
@@ -3200,6 +3504,8 @@ int parse_base_type() {
         }
         return bt_make_bi(is_uns, bi_w);
     }
+    if (kind == 6) return 8;
+    if (kind == 7) return 9;
     if (kind == 3) return 7;
     if (kind == 1) return is_uns ? 3 : 2;
     if (kind == 2) return is_uns ? 5 : 4;
@@ -3217,6 +3523,8 @@ void check_unsigned_scalar(int name, int bt, int pk, int arr_n) {
 }
 
 void e_fmt_tok(int bt) {
+    if (bt == 8) { ech('\''); ech('f'); ech('\''); return; }
+    if (bt == 9) { ech('\''); ech('d'); ech('\''); return; }
     int n = bt_bits(bt);
     int u = bt_is_uns(bt);
     if (n <= 8) { ech('\''); ech(u ? 'B' : 'b'); ech('\''); }
@@ -3226,6 +3534,8 @@ void e_fmt_tok(int bt) {
 }
 
 void print_fmt_tok(int bt) {
+    if (bt == 8) { o_str("'f'"); return; }
+    if (bt == 9) { o_str("'d'"); return; }
     int n = bt_bits(bt);
     int u = bt_is_uns(bt);
     if (n <= 8) o_str(u ? "'B'" : "'b'");
@@ -3345,6 +3655,8 @@ void sl_ebuf(int off) {
 }
 
 void sl_fmt_tok(int bt) {
+    if (bt == 8) { sl_str("'f'"); return; }
+    if (bt == 9) { sl_str("'d'"); return; }
     int n = bt_bits(bt);
     int u = bt_is_uns(bt);
     if (n <= 8) sl_str(u ? "'B'" : "'b'");
@@ -3644,7 +3956,7 @@ void scan_fn_body() {
             k++;
             continue;
         }
-        if (t == 10 || t == 130 || t == 131 || t == 132 || t == 133 || t == 136 || t == 137 || t == 138 || t == 139 || t == 141) {
+        if (t == 10 || t == 130 || t == 131 || t == 132 || t == 133 || t == 136 || t == 137 || t == 138 || t == 139 || t == 141 || t == 147 || t == 148) {
             if (t == 136) saw_static = 1;
             if (paren_d == 0 && t != 141) { in_decl_stmt = 1; in_decl_init = 0; }
             prev_t = t;
@@ -3823,7 +4135,7 @@ void scan_fn_nonneg_ssa(int *pnames, int nparams) {
             k++;
             continue;
         }
-        if (t == 10 || t == 11 || t == 130 || t == 131 || t == 132 || t == 133 || t == 136 || t == 137 || t == 138 || t == 139) {
+        if (t == 10 || t == 11 || t == 130 || t == 131 || t == 132 || t == 133 || t == 136 || t == 137 || t == 138 || t == 139 || t == 147 || t == 148) {
             if (t == 136) {
                 saw_static = 1;
                 in_int_decl = 0;
@@ -4152,9 +4464,63 @@ int get_sym_pta(int name_off) {
     return 0;
 }
 
+int math_fn_ret(int name_off) {
+    int c = pool[name_off];
+    if (c == 's') {
+        if (pool_eq_lit(name_off, 's', 'q', 'r', 't', 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 's', 'i', 'n', 0, 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 's', 'i', 'n', 'h', 0, 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'c') {
+        if (pool_eq_lit(name_off, 'c', 'o', 's', 0, 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'c', 'o', 's', 'h', 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'c', 'e', 'i', 'l', 0, 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 't') {
+        if (pool_eq_lit(name_off, 't', 'a', 'n', 0, 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 't', 'a', 'n', 'h', 0, 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'a') {
+        if (pool_eq_lit(name_off, 'a', 's', 'i', 'n', 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'a', 'c', 'o', 's', 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'a', 't', 'a', 'n', 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'a', 't', 'a', 'n', '2', 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'e') {
+        if (pool_eq_lit(name_off, 'e', 'x', 'p', 0, 0, 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'l') {
+        if (pool_eq_lit(name_off, 'l', 'o', 'g', 0, 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'l', 'o', 'g', '1', '0', 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'p') {
+        if (pool_eq_lit(name_off, 'p', 'o', 'w', 0, 0, 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'f') {
+        if (pool_eq_lit(name_off, 'f', 'l', 'o', 'o', 'r', 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'f', 'a', 'b', 's', 0, 0, 0, 0)) return 9;
+        if (pool_eq_lit(name_off, 'f', 'm', 'o', 'd', 0, 0, 0, 0)) return 9;
+        return 0;
+    }
+    if (c == 'i') {
+        if (pool_eq_lit(name_off, 'i', 's', 'n', 'a', 'n', 0, 0, 0)) return 1;
+        if (pool_eq_lit(name_off, 'i', 's', 'i', 'n', 'f', 0, 0, 0)) return 1;
+        return 0;
+    }
+    return 0;
+}
+
 int is_builtin_fn(int name_off) {
     if (pool_eq_lit(name_off, 'g', 'e', 't', 'c', 'h', 'a', 'r', 0)) return 1;
     if (pool_eq_lit(name_off, 'p', 'u', 't', 'c', 'h', 'a', 'r', 0)) return 1;
+    if (pool_eq_lit(name_off, 'p', 'u', 't', 's', 0, 0, 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'p', 'r', 'i', 'n', 't', 'f', 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'f', 'p', 'r', 'i', 'n', 't', 'f', 0)) return 1;
     if (pool_eq_lit(name_off, 'm', 'a', 'l', 'l', 'o', 'c', 0, 0)) return 1;
@@ -4168,6 +4534,7 @@ int is_builtin_fn(int name_off) {
     if (pool_eq_lit(name_off, '_', '_', 'f', 'g', 'e', 't', 'c', 0)) return 1;
     if (pool_eq_lit(name_off, '_', '_', 'f', 'c', 'l', 'o', 's', 'e')) return 1;
     if (pool[name_off] == '_' && pool[name_off + 1] == '_' && pool[name_off + 2] == 'f' && pool[name_off + 3] == 'o' && pool[name_off + 4] == 'p' && pool[name_off + 5] == 'e' && pool[name_off + 6] == 'n' && pool[name_off + 7] == '_' && pool[name_off + 8] == 'r' && pool[name_off + 9] == 0) return 1;
+    if (math_fn_ret(name_off) != 0) return 1;
     return 0;
 }
 
@@ -4176,6 +4543,30 @@ int is_builtin_fn(int name_off) {
 int parse_unary();
 
 int parse_primary() {
+    if (tok == 4) {
+        int cur = epos;
+        int is_f = tok_is_uns;
+        int lstr = tok_num_str;
+        has_fp = 1;
+        if (is_f) {
+            has_float = 1;
+            e_f32_const_id(lstr);
+        } else {
+            epool(lstr);
+        }
+        eend();
+        next_tok();
+        expr_is_ptr = 0; expr_dim = 0; expr_pta = 0;
+        expr_bt = is_f ? 8 : 9;
+        expr_sz = is_f ? 4 : 8;
+        expr_prec = 100;
+        expr_nonneg = 0;
+        expr_is_const = 0; expr_cval = 0;
+        expr_has_rng = 0; expr_lo = 0; expr_hi = 0;
+        expr_dirty = 0; expr_dmul = 0;
+        expr_is_var = 0;
+        return cur;
+    }
     if (tok == 1) {
         int cur = epos;
         if (tok_num_str >= 0) epool(tok_num_str);
@@ -4232,7 +4623,9 @@ int parse_primary() {
                 int ebt = (base_p != 0 && base_p != 7) ? base_p : 1;
                 return e_mem_inc(base, sub, ebt, is_inc, 0);
             }
+            int elem_bt = (base_p > 0 && base_p != 7) ? bt_promote(base_p) : 1;
             int nxt = epos;
+            if (elem_bt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
             if (!opt_no_asan && !ix_nn) {
                 e_s4('_', 'r', 'd', '(');
                 ecopy(base); ech(','); ech(' '); ecopy(sub); ech(')');
@@ -4240,10 +4633,11 @@ int parse_primary() {
                 ecopy_p(base, base_prec, 100);
                 ech('['); ecopy(sub); ech(']');
             }
+            if (elem_bt == 8 && !opt_float_eval_double) ech(')');
             eend();
             cur = nxt;
             iprec = 100;
-            ibt = (base_p > 0 && base_p != 7) ? bt_promote(base_p) : 1;
+            ibt = elem_bt;
             isz = (base_p > 0 && base_p != 7) ? bt_size(base_p) : 4;
             ic = 0; icv = 0;
             if (base_p > 0 && base_p != 7 && bt_has_safe_rng(base_p)) { ihr = 1; ilo = bt_rng_lo(base_p); ihi = bt_rng_hi(base_p); }
@@ -4381,7 +4775,9 @@ int parse_primary() {
                 int ebt = (base_p != 0 && base_p != 7) ? base_p : 1;
                 return e_mem_inc(base, sub, ebt, is_inc, 0);
             }
+            int elem_bt = (base_p > 0 && base_p != 7) ? bt_promote(base_p) : 1;
             int nxt = epos;
+            if (elem_bt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
             if (!opt_no_asan && !ix_nn) {
                 e_s4('_', 'r', 'd', '(');
                 ecopy(base);
@@ -4394,11 +4790,12 @@ int parse_primary() {
                 ecopy(sub);
                 ech(']');
             }
+            if (elem_bt == 8 && !opt_float_eval_double) ech(')');
             eend();
             cur = nxt;
             iprec = 100;
             isz = (base_p > 0 && base_p != 7) ? bt_size(base_p) : 4;
-            ibt = (base_p > 0 && base_p != 7) ? bt_promote(base_p) : 1;
+            ibt = elem_bt;
             ic = 0; idir = 0; idm = 0;
             if (base_p > 0 && base_p != 7 && bt_has_safe_rng(base_p)) { ihr = 1; ilo = bt_rng_lo(base_p); ihi = bt_rng_hi(base_p); }
             else { ihr = 0; ilo = 0; ihi = 0; }
@@ -4716,35 +5113,52 @@ int parse_primary() {
                 return res_e;
             }
 
+            int mret = math_fn_ret(name);
+            int is_puts = pool_eq_lit(name, 'p', 'u', 't', 's', 0, 0, 0, 0);
             int s = epos;
-            if (is_builtin_fn(name)) {
-                ech('_');
-                epool(name);
-            } else if (inl_sp > 0 && find_loc(name) >= 0 && loc_py[find_loc(name)] < 0) {
-                e_s6('g', 'l', 'o', 'b', 'a', 'l');
-                e_s6('s', '(', ')', '[', '\'', 0);
-                e_raw_py_ident(name);
-                ech('\''); ech(']');
+            if (is_puts) {
+                e_s6('_', 'p', 'r', 'i', 'n', 't');
+                e_s6('f', '(', '\'', '%', 's', '\\');
+                e_s4('n', '\'', ',', ' ');
+                if (nargs > 0) ecopy(ca_e[abase]);
+                else { ech('\''); ech('\''); }
+                ech(')');
             } else {
-                e_raw_py_ident(name);
+                if (mret != 0) has_fp = 1;
+                if (is_builtin_fn(name)) {
+                    ech('_');
+                    epool(name);
+                } else if (inl_sp > 0 && find_loc(name) >= 0 && loc_py[find_loc(name)] < 0) {
+                    e_s6('g', 'l', 'o', 'b', 'a', 'l');
+                    e_s6('s', '(', ')', '[', '\'', 0);
+                    e_raw_py_ident(name);
+                    ech('\''); ech(']');
+                } else {
+                    e_raw_py_ident(name);
+                }
+                ech('(');
+                int i = 0;
+                while (i < nargs) {
+                    if (i > 0) { ech(','); ech(' '); }
+                    if (mret != 0 && ca_bt[abase + i] != 9) {
+                        e_s6('_', 'f', 'l', 'o', 'a', 't'); e_s4('_', 't', '(', 0);
+                        ecopy(ca_e[abase + i]); ech(')');
+                    } else {
+                        ecopy(ca_e[abase + i]);
+                    }
+                    i++;
+                }
+                if (is_mem_fn(name) && !opt_no_asan) {
+                    if (nargs > 0) { ech(','); ech(' '); }
+                    e_int(src_line);
+                }
+                ech(')');
             }
-            ech('(');
-            int i = 0;
-            while (i < nargs) {
-                if (i > 0) { ech(','); ech(' '); }
-                ecopy(ca_e[abase + i]);
-                i++;
-            }
-            if (is_mem_fn(name) && !opt_no_asan) {
-                if (nargs > 0) { ech(','); ech(' '); }
-                e_int(src_line);
-            }
-            ech(')');
             eend();
             ca_sp = abase;
-            expr_is_ptr = get_fn_ret(name);
+            expr_is_ptr = (mret != 0 || is_puts) ? 0 : get_fn_ret(name);
             expr_dim = 0; expr_pta = 0;
-            expr_bt = expr_is_ptr ? 1 : get_fn_ret_bt(name);
+            expr_bt = (mret != 0) ? mret : (is_puts ? 1 : (expr_is_ptr ? 1 : get_fn_ret_bt(name)));
             expr_sz = expr_is_ptr ? 8 : bt_size(expr_bt);
             expr_prec = 100;
             expr_dirty = 0; expr_dmul = 0;
@@ -4762,7 +5176,7 @@ int parse_primary() {
             return s;
         }
 
-        /* Postfix ++ / -- on variable inside expression */
+        /* Postfix ++ / -- on variable inside expression (optionally followed by [idx], e.g. i++[a] / p++[k]) */
         if (tok == 28 || tok == 29) {
             int is_inc = (tok == 28);
             eu_note_mod(name);
@@ -4773,70 +5187,163 @@ int parse_primary() {
             int vbt = get_sym_bt(name);
             int vu = (vpk == 0 && bt_is_uns(vbt)) ? 1 : 0;
             int vn = bt_bits(vbt);
-            int do_t = (opt_trap && vpk == 0 && !vu) ? 1 : 0;
-            int s = epos;
+            int do_t = (opt_trap && vpk == 0 && !vu && !bt_is_fp(vbt)) ? 1 : 0;
+            int cur = -1;
+            int ip = vpk;
+            int idim = vdim; int ipta = vpta;
+            int ibt = vpk ? 1 : vbt;
+            int isz = vpk ? 8 : bt_size(vbt);
+            int iprec = vu ? 8 : 100;
+            int inn = vu;
+            int ihr = 0; int ilo = 0; int ihi = 0;
             if (is_loc_esc(name)) {
                 int na = epos; e_py_ident(name); eend();
-                return e_mem_inc(na, -1, vbt, is_inc, 0);
-            } else if (vpk != 0) {
-                int vst = ptr_elem_stride(vdim, vpta);
-                int pid_n = inl_uid++;
-                ech('('); ech('('); ech('_'); ech('i'); e_int(pid_n);
-                e_s4(' ', ':', '=', ' '); e_py_ident(name);
-                e_s4(')', ',', ' ', '(');
-                e_py_ident(name); e_s4(' ', ':', '=', ' ');
-                e_s6('_', 'p', 'a', 'd', 'd', '('); e_py_ident(name);
-                ech(','); ech(' ');
-                if (!is_inc) ech('-');
-                e_int(vst); ech(')');
-                e_s6(')', ')', '[', '0', ']', 0);
-            } else if (vu) {
-                ech('('); ech('(');
-                e_py_ident(name);
-                e_s4(' ', ':', '=', ' ');
-                ech('('); e_py_ident(name);
-                if (is_inc) e_s4(' ', '+', ' ', '1');
-                else e_s4(' ', '-', ' ', '1');
-                e_s4(')', ' ', '&', ' '); e_mask(vn);
-                ech(')');
-                if (is_inc) e_s4(' ', '-', ' ', '1');
-                else e_s4(' ', '+', ' ', '1');
-                e_s4(')', ' ', '&', ' '); e_mask(vn);
-            } else if (do_t) {
-                ech('('); ech('(');
-                e_py_ident(name);
-                e_s4(' ', ':', '=', ' ');
-                if (vn == 32) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
-                else { e_s6('_', 'c', 'h', 'k', 's', '('); }
-                e_py_ident(name);
-                if (is_inc) e_s4(' ', '+', ' ', '1');
-                else e_s4(' ', '-', ' ', '1');
-                if (vn != 32) { ech(','); ech(' '); e_int(vn); }
-                ech(')'); ech(')');
-                if (is_inc) e_s6(' ', '-', ' ', '1', ')', 0);
-                else e_s6(' ', '+', ' ', '1', ')', 0);
+                cur = e_mem_inc(na, -1, vbt, is_inc, 0);
+                ip = expr_is_ptr; idim = expr_dim; ipta = expr_pta;
+                ibt = expr_bt; isz = expr_sz; iprec = expr_prec; inn = expr_nonneg;
+                ihr = expr_has_rng; ilo = expr_lo; ihi = expr_hi;
             } else {
-                ech('('); ech('(');
-                e_py_ident(name);
-                e_s4(' ', ':', '=', ' ');
-                e_py_ident(name);
-                if (is_inc) e_s6(' ', '+', ' ', '1', ')', ' ');
-                else e_s6(' ', '-', ' ', '1', ')', ' ');
-                if (is_inc) e_s4('-', ' ', '1', ')');
-                else e_s4('+', ' ', '1', ')');
+                int s = epos;
+                if (vpk != 0) {
+                    int vst = ptr_elem_stride(vdim, vpta);
+                    int pid_n = inl_uid++;
+                    ech('('); ech('('); ech('_'); ech('i'); e_int(pid_n);
+                    e_s4(' ', ':', '=', ' '); e_py_ident(name);
+                    e_s4(')', ',', ' ', '(');
+                    e_py_ident(name); e_s4(' ', ':', '=', ' ');
+                    e_s6('_', 'p', 'a', 'd', 'd', '('); e_py_ident(name);
+                    ech(','); ech(' ');
+                    if (!is_inc) ech('-');
+                    e_int(vst); ech(')');
+                    e_s6(')', ')', '[', '0', ']', 0);
+                } else if (bt_is_fp(vbt)) {
+                    int pid_n = inl_uid++;
+                    ech('('); ech('('); ech('_'); ech('i'); e_int(pid_n);
+                    e_s4(' ', ':', '=', ' '); e_py_ident(name);
+                    e_s4(')', ',', ' ', '(');
+                    e_py_ident(name); e_s4(' ', ':', '=', ' ');
+                    e_py_ident(name);
+                    if (is_inc) e_s4(' ', '+', ' ', 0);
+                    else e_s4(' ', '-', ' ', 0);
+                    if (vbt == 8) e_f32_one();
+                    else e_s4('1', '.', '0', 0);
+                    e_s6(')', ')', '[', '0', ']', 0);
+                } else if (vu) {
+                    ech('('); ech('(');
+                    e_py_ident(name);
+                    e_s4(' ', ':', '=', ' ');
+                    ech('('); e_py_ident(name);
+                    if (is_inc) e_s4(' ', '+', ' ', '1');
+                    else e_s4(' ', '-', ' ', '1');
+                    e_s4(')', ' ', '&', ' '); e_mask(vn);
+                    ech(')');
+                    if (is_inc) e_s4(' ', '-', ' ', '1');
+                    else e_s4(' ', '+', ' ', '1');
+                    e_s4(')', ' ', '&', ' '); e_mask(vn);
+                } else if (do_t) {
+                    ech('('); ech('(');
+                    e_py_ident(name);
+                    e_s4(' ', ':', '=', ' ');
+                    if (vn == 32) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); }
+                    else { e_s6('_', 'c', 'h', 'k', 's', '('); }
+                    e_py_ident(name);
+                    if (is_inc) e_s4(' ', '+', ' ', '1');
+                    else e_s4(' ', '-', ' ', '1');
+                    if (vn != 32) { ech(','); ech(' '); e_int(vn); }
+                    ech(')'); ech(')');
+                    if (is_inc) e_s6(' ', '-', ' ', '1', ')', 0);
+                    else e_s6(' ', '+', ' ', '1', ')', 0);
+                } else {
+                    ech('('); ech('(');
+                    e_py_ident(name);
+                    e_s4(' ', ':', '=', ' ');
+                    e_py_ident(name);
+                    if (is_inc) e_s6(' ', '+', ' ', '1', ')', ' ');
+                    else e_s6(' ', '-', ' ', '1', ')', ' ');
+                    if (is_inc) e_s4('-', ' ', '1', ')');
+                    else e_s4('+', ' ', '1', ')');
+                }
+                eend();
+                cur = s;
+                if (vpk == 0 && bt_has_safe_rng(vbt)) { ihr = 1; ilo = bt_rng_lo(vbt); ihi = bt_rng_hi(vbt); }
             }
-            eend();
-            expr_is_ptr = vpk;
-            expr_dim = vdim; expr_pta = vpta;
-            expr_bt = vpk ? 1 : vbt;
-            expr_sz = vpk ? 8 : bt_size(vbt);
-            expr_prec = vu ? 8 : 100;
-            expr_nonneg = vu;
+            while (tok == '[') {
+                next_tok();
+                int idx = parse_expr();
+                idx = e_mat_cur(idx);
+                int idx_p = expr_is_ptr;
+                int idx_dim = expr_dim; int idx_pta = expr_pta;
+                int idx_nn = expr_nonneg;
+                int idx_prec = expr_prec;
+                expect(']');
+                int base = cur; int base_p = ip; int base_prec = iprec;
+                int bdim = idim; int bpta = ipta;
+                int sub = idx; int ix_prec = idx_prec; int ix_nn = idx_nn;
+                if (ip == 0 && idx_p != 0) {
+                    base = idx; base_p = idx_p; base_prec = idx_prec;
+                    bdim = idx_dim; bpta = idx_pta;
+                    sub = cur; ix_prec = iprec; ix_nn = inn;
+                }
+                if (bdim > 0 && (bpta != 0 || dim_next[bdim] > 0)) {
+                    int st = ptr_elem_stride(bdim, bpta);
+                    int nxt = epos;
+                    e_s6('_', 'p', 'a', 'd', 'd', '(');
+                    ecopy(base); ech(','); ech(' ');
+                    e_mul_stride(sub, ix_prec, st);
+                    ech(')');
+                    eend();
+                    cur = nxt;
+                    ip = base_p;
+                    idim = bpta ? bdim : dim_next[bdim];
+                    ipta = 0;
+                    ibt = 1;
+                    isz = dim_total(idim) * bt_size(base_p);
+                    iprec = 100; ihr = 0; ilo = 0; ihi = 0; inn = 0;
+                    continue;
+                }
+                if (tok == 28 || tok == 29) {
+                    int is_inc2 = (tok == 28);
+                    next_tok();
+                    int ebt = (base_p != 0 && base_p != 7) ? base_p : 1;
+                    return e_mem_inc(base, sub, ebt, is_inc2, 0);
+                }
+                int elem_bt = (base_p > 0 && base_p != 7) ? bt_promote(base_p) : 1;
+                int nxt = epos;
+                if (elem_bt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
+                if (!opt_no_asan && !ix_nn) {
+                    e_s4('_', 'r', 'd', '(');
+                    ecopy(base);
+                    ech(','); ech(' ');
+                    ecopy(sub);
+                    ech(')');
+                } else {
+                    ecopy_p(base, base_prec, 100);
+                    ech('[');
+                    ecopy(sub);
+                    ech(']');
+                }
+                if (elem_bt == 8 && !opt_float_eval_double) ech(')');
+                eend();
+                cur = nxt;
+                iprec = 100;
+                isz = (base_p > 0 && base_p != 7) ? bt_size(base_p) : 4;
+                ibt = elem_bt;
+                if (base_p > 0 && base_p != 7 && bt_has_safe_rng(base_p)) { ihr = 1; ilo = bt_rng_lo(base_p); ihi = bt_rng_hi(base_p); }
+                else { ihr = 0; ilo = 0; ihi = 0; }
+                inn = (base_p > 0 && base_p != 7 && bt_is_uns(base_p)) ? 1 : 0;
+                ip = 0; idim = 0; ipta = 0;
+            }
+            expr_is_ptr = ip;
+            expr_dim = idim; expr_pta = ipta;
+            expr_bt = ibt;
+            expr_sz = isz;
+            expr_prec = iprec;
+            expr_nonneg = inn;
             expr_is_const = 0;
             expr_dirty = 0; expr_dmul = 0;
-            if (vpk == 0) set_expr_bt_rng(vbt); else { expr_has_rng = 0; expr_lo = 0; expr_hi = 0; }
+            expr_has_rng = ihr; expr_lo = ilo; expr_hi = ihi;
             expr_is_var = 0;
-            return s;
+            return cur;
         }
 
         /* Array indexing a[i] (possibly multi-dim or followed by ++ / --) */
@@ -4995,6 +5502,12 @@ int parse_primary() {
             expr_dim = 0; expr_pta = 0;
             if (depth == 2 && aparr != 0 && aparr != 7) expr_bt = aparr;
             else expr_bt = ((depth == 1 || was_md) && apk != 0 && apk != 7) ? apk : 1;
+            if (expr_bt == 8 && !opt_float_eval_double) {
+                int fcur = epos;
+                e_s4('_', 'f', '3', '2'); ech('('); ecopy(cur); ech(')');
+                eend();
+                cur = fcur;
+            }
             expr_sz = bt_size(expr_bt);
             expr_prec = 100;
             expr_nonneg = bt_is_uns(expr_bt);
@@ -5039,9 +5552,12 @@ int parse_primary() {
         eu_note_read(name);
         int s = epos;
         int lesc = is_loc_esc(name);
+        int pv_bt = get_sym_bt(name);
         if (lesc) {
+            if (pv_bt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
             e_py_ident(name);
             ech('['); ech('0'); ech(']');
+            if (pv_bt == 8 && !opt_float_eval_double) ech(')');
         } else {
             e_py_ident(name);
         }
@@ -5181,6 +5697,20 @@ int parse_unary() {
                 expr_has_rng = 0; expr_lo = 0; expr_hi = 0;
                 expr_sz = 8;
                 expr_nonneg = 0;
+                return s;
+            }
+            if (bt != 7 && (bt_is_fp(bt) || bt_is_fp(abt))) {
+                int s = e_conv_to(a, aprec, abt, adir, ahr, alo, ahi, bt);
+                expr_is_ptr = 0;
+                expr_dim = 0; expr_pta = 0;
+                expr_bt = bt;
+                expr_sz = bt_size(bt);
+                expr_dirty = 0; expr_dmul = 0;
+                expr_has_rng = 0; expr_lo = 0; expr_hi = 0;
+                expr_nonneg = bt_is_uns(bt);
+                expr_is_const = 0;
+                expr_cval = 0;
+                expr_is_var = 0;
                 return s;
             }
             if (bt != 7) {
@@ -5347,7 +5877,7 @@ int parse_unary() {
             expr_prec = 13;
             expr_dirty = 1; expr_dmul = adm;
             expr_has_rng = 0; expr_lo = 0; expr_hi = 0;
-        } else if (opt_trap) {
+        } else if (opt_trap && !bt_is_fp(abt)) {
             if (an == 32) { e_s6('_', 'c', 'h', 'k', '3', '2'); ech('('); ech('-'); ecopy_p(a, aprec, 13); ech(')'); }
             else { e_s6('_', 'c', 'h', 'k', 's', '('); ech('-'); ecopy_p(a, aprec, 13); ech(','); ech(' '); e_int(an); ech(')'); }
             expr_prec = 100;
@@ -5450,13 +5980,16 @@ int parse_unary() {
             expr_is_var = 0;
             return a;
         }
+        int deref_bt = (ap != 0 && ap != 7) ? ap : 1;
         int s = epos;
+        if (deref_bt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
         ecopy_p(a, aprec, 100);
         ech('['); ech('0'); ech(']');
+        if (deref_bt == 8 && !opt_float_eval_double) ech(')');
         eend();
         expr_is_ptr = 0;
         expr_dim = 0; expr_pta = 0;
-        expr_bt = (ap != 0 && ap != 7) ? ap : 1;
+        expr_bt = deref_bt;
         expr_sz = bt_size(expr_bt);
         expr_prec = 100;
         expr_nonneg = bt_is_uns(expr_bt);
@@ -5561,6 +6094,16 @@ int parse_unary() {
             else e_s4(' ', '-', ' ', '1');
             e_s4(')', ' ', '&', ' '); e_mask(vn);
             ech(')');
+        } else if (vpk == 0 && bt_is_fp(vbt)) {
+            ech('(');
+            e_py_ident(name);
+            e_s4(' ', ':', '=', ' ');
+            e_py_ident(name);
+            if (is_inc) e_s4(' ', '+', ' ', 0);
+            else e_s4(' ', '-', ' ', 0);
+            if (vbt == 8) e_f32_one();
+            else e_s4('1', '.', '0', 0);
+            ech(')');
         } else if (opt_trap && vpk == 0) {
             ech('(');
             e_py_ident(name);
@@ -5640,6 +6183,29 @@ int parse_mul() {
         int rhr = expr_has_rng; int rlo = expr_lo; int rhi = expr_hi;
         int rdir = expr_dirty; int rdm = expr_dmul;
         int res_bt = bt_uac(lbt, rbt);
+        if (bt_is_fp(res_bt)) {
+            a = e_conv_to(a, lprec, lbt, ldir, lhr, llo, lhi, res_bt); lprec = expr_prec;
+            b = e_conv_to(b, rprec, rbt, rdir, rhr, rlo, rhi, res_bt); rprec = expr_prec;
+            int s = epos;
+            if (op == '*') {
+                ecopy_p(a, lprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(b, rprec, 12);
+                lprec = 11;
+            } else {
+                if (res_bt == 9 || opt_float_eval_double) {
+                    e_s6('_', 'f', 'd', 'i', 'v', '(');
+                    ecopy(a); ech(','); ech(' '); ecopy(b); ech(')');
+                    lprec = 100;
+                } else {
+                    ecopy_p(a, lprec, 11); e_s4(' ', '/', ' ', 0); ecopy_p(b, rprec, 12);
+                    lprec = 11;
+                }
+            }
+            eend();
+            a = s; lp = 0; lbt = res_bt; lsz = bt_size(res_bt);
+            lhr = 0; llo = 0; lhi = 0; ldir = 0; ldm = 0; lnn = 0; lc = 0; lcv = 0;
+            expr_is_var = 0;
+            continue;
+        }
         int is_u = bt_is_uns(res_bt);
         int rn = bt_bits(res_bt);
 
@@ -5863,6 +6429,17 @@ int parse_add() {
             lhr = 0; llo = 0; lhi = 0; ldir = 0; ldm = 0;
         } else {
             int res_bt = bt_uac(lbt, rbt);
+            if (bt_is_fp(res_bt)) {
+                a = e_conv_to(a, lprec, lbt, ldir, lhr, llo, lhi, res_bt); lprec = expr_prec;
+                b = e_conv_to(b, rprec, rbt, rdir, rhr, rlo, rhi, res_bt); rprec = expr_prec;
+                int s = epos;
+                ecopy_p(a, lprec, 10); ech(' '); ech(op); ech(' '); ecopy_p(b, rprec, 11);
+                eend();
+                a = s; lp = 0; ldim = 0; lpta = 0; lbt = res_bt; lsz = bt_size(res_bt);
+                lprec = 10; lhr = 0; llo = 0; lhi = 0; ldir = 0; ldm = 0; lnn = 0; lc = 0; lcv = 0;
+                expr_is_var = 0;
+                continue;
+            }
             int is_u = bt_is_uns(res_bt);
             int rn = bt_bits(res_bt);
             int lbn_ = bt_bits(lbt); int rbn_ = bt_bits(rbt);
@@ -6045,6 +6622,24 @@ int parse_rel() {
         if (ldir) { a = e_mat(a, lprec, lbt, 1); lprec = expr_prec; ldir = 0; ldm = 0; }
         if (rdir) { b = e_mat(b, rprec, rbt, 1); rprec = expr_prec; rdir = 0; }
         int res_bt = bt_uac(lbt, rbt);
+        if (bt_is_fp(res_bt)) {
+            a = e_conv_to(a, lprec, lbt, 0, 0, 0, 0, res_bt); lprec = expr_prec;
+            b = e_conv_to(b, rprec, rbt, 0, 0, 0, 0, res_bt); rprec = expr_prec;
+            int s = epos;
+            e_s6('(', '1', ' ', 'i', 'f', ' ');
+            ecopy_p(a, lprec, 6);
+            if (op == '<') e_s4(' ', '<', ' ', 0);
+            else if (op == '>') e_s4(' ', '>', ' ', 0);
+            else if (op == 22) e_s4(' ', '<', '=', ' ');
+            else e_s4(' ', '>', '=', ' ');
+            ecopy_p(b, rprec, 6);
+            e_s6(' ', 'e', 'l', 's', 'e', ' ');
+            ech('0'); ech(')');
+            eend();
+            a = s; lp = 0; lbt = 1; lsz = 4; lprec = 100;
+            lnn = 1; lc = 0; lcv = 0; lhr = 1; llo = 0; lhi = 1; ldir = 0; ldm = 0;
+            continue;
+        }
         int is_u = bt_is_uns(res_bt);
         int lu = bt_is_uns(lbt);
         int ru = bt_is_uns(rbt);
@@ -6119,6 +6714,22 @@ int parse_eq() {
         if (ldir) { a = e_mat(a, lprec, lbt, 1); lprec = expr_prec; ldir = 0; ldm = 0; }
         if (rdir) { b = e_mat(b, rprec, rbt, 1); rprec = expr_prec; rdir = 0; }
         int res_bt = bt_uac(lbt, rbt);
+        if (bt_is_fp(res_bt)) {
+            a = e_conv_to(a, lprec, lbt, 0, 0, 0, 0, res_bt); lprec = expr_prec;
+            b = e_conv_to(b, rprec, rbt, 0, 0, 0, 0, res_bt); rprec = expr_prec;
+            int s = epos;
+            e_s6('(', '1', ' ', 'i', 'f', ' ');
+            ecopy_p(a, lprec, 6);
+            if (op == 20) e_s4(' ', '=', '=', ' ');
+            else e_s4(' ', '!', '=', ' ');
+            ecopy_p(b, rprec, 6);
+            e_s6(' ', 'e', 'l', 's', 'e', ' ');
+            ech('0'); ech(')');
+            eend();
+            a = s; lp = 0; lbt = 1; lsz = 4; lprec = 100;
+            lnn = 1; lc = 0; lcv = 0; lhr = 1; llo = 0; lhi = 1; ldir = 0; ldm = 0;
+            continue;
+        }
         int is_u = bt_is_uns(res_bt);
         int lu = bt_is_uns(lbt);
         int ru = bt_is_uns(rbt);
@@ -6521,6 +7132,10 @@ int parse_ternary() {
         int fhr = expr_has_rng; int flo = expr_lo; int fhi = expr_hi;
         int res_bt = tp ? 1 : bt_uac(tbt, fbt);
         int is_u = (!tp && bt_is_uns(res_bt)) ? 1 : 0;
+        if (!tp && bt_is_fp(res_bt)) {
+            tv = e_conv_to(tv, tprec, tbt, 0, 0, 0, 0, res_bt); tprec = expr_prec;
+            fv = e_conv_to(fv, fprec, fbt, 0, 0, 0, 0, res_bt); fprec = expr_prec;
+        }
         int s = epos;
         if (is_u && !bt_is_uns(tbt)) e_wrap_bt(tv, tprec, res_bt);
         else ecopy_p(tv, tprec, 2);
@@ -6844,6 +7459,25 @@ int parse_assign() {
                         int cv_e = e_mat(rhs, rprec, rbt, rdir);
                         ecopy(cv_e);
                     }
+                } else if (lpk == 0 && (bt_is_fp(lbt) || bt_is_fp(rbt)) && (op >= 30 && op <= 33)) {
+                    int ubt = bt_uac(lbt, rbt);
+                    int le = epos; e_py_ident(name); eend();
+                    le = e_conv_to(le, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
+                    int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rp2 = expr_prec;
+                    int raw = epos; int rawp = 10;
+                    if (op == 30) { ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
+                    else if (op == 31) { ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
+                    else if (op == 32) { ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11; }
+                    else {
+                        if (ubt == 9 || opt_float_eval_double) {
+                            e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
+                        } else {
+                            ecopy_p(le, lp2, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11;
+                        }
+                    }
+                    eend();
+                    int fe = e_conv_to(raw, rawp, ubt, 0, 0, 0, 0, lbt);
+                    ecopy(fe);
                 } else if (op == 30) {
                     if (lpk != 0) {
                         int lst = ptr_elem_stride(ldim, lpta);
@@ -7231,6 +7865,20 @@ void emit_expr_stmt_body() {
                     if (is_inc) o_str(" + 1) & ");
                     else o_str(" - 1) & ");
                     o_mask(vn);
+                } else if (vpk == 0 && bt_is_fp(vbt)) {
+                    o_str(" = ");
+                    if (lesc && vbt == 8 && !opt_float_eval_double) o_str("_f32(");
+                    print_py_ident(name);
+                    if (lesc) o_str("[0]");
+                    if (lesc && vbt == 8 && !opt_float_eval_double) o_ch(')');
+                    if (is_inc) o_str(" + ");
+                    else o_str(" - ");
+                    if (vbt == 8 && !opt_float_eval_double) {
+                        int id = f32_intern_cstr("1.0");
+                        o_str("_F"); o_int(id);
+                    } else {
+                        o_str("1.0");
+                    }
                 } else if (do_t) {
                     if (vn == 32) o_str(" = _chk32(");
                     else o_str(" = _chks(");
@@ -7298,6 +7946,30 @@ void emit_expr_stmt_body() {
                 } else {
                     o_str(" = "); print_ebuf(rhs);
                 }
+            }
+            else if (lpk == 0 && (bt_is_fp(lbt) || bt_is_fp(rbt)) && (op >= 30 && op <= 33)) {
+                int ubt = bt_uac(lbt, rbt);
+                int le = epos;
+                if (lesc && lbt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
+                e_py_ident(name); if (lesc) { ech('['); ech('0'); ech(']'); }
+                if (lesc && lbt == 8 && !opt_float_eval_double) ech(')');
+                eend();
+                le = e_conv_to(le, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
+                int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rp2 = expr_prec;
+                int raw = epos; int rawp = 10;
+                if (op == 30) { ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
+                else if (op == 31) { ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
+                else if (op == 32) { ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11; }
+                else {
+                    if (ubt == 9 || opt_float_eval_double) {
+                        e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
+                    } else {
+                        ecopy_p(le, lp2, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11;
+                    }
+                }
+                eend();
+                o_str(" = ");
+                o_conv_to(raw, rawp, ubt, 0, 0, 0, 0, lbt);
             }
             else if (op == 30) {
                 if (lpk != 0) { int lst = ptr_elem_stride(ldim, lpta); o_str(" = _padd("); print_py_ident(name); if (lesc) o_str("[0]"); o_str(", "); o_mul_stride(rhs, rprec, lst); o_ch(')'); }
@@ -7815,6 +8487,7 @@ void parse_local_decl() {
                     if (tok == 2 && parr_pk == 0) {
                         int nlen = str_len + 1;
                         if (unsized_arr || arr_n < nlen) arr_n = nlen;
+                        if (unsized_arr) loc_arr[n_loc - 1] = arr_n;
                         sl_str(" = _arr("); sl_int(arr_n); sl_str(", "); sl_fmt_tok(bt); sl_str(")\n");
                         int si = 0;
                         while (si < str_len) {
@@ -7907,7 +8580,9 @@ void parse_local_decl() {
                         sl_str(" = "); sl_ebuf(init_e); sl_ch(10);
                     }
                 } else {
-                    sl_str(" = 0\n");
+                    if (pk == 0 && bt == 8) sl_str(opt_float_eval_double ? " = 0.0\n" : " = _f32(0.0)\n");
+                    else if (pk == 0 && bt == 9) sl_str(" = 0.0\n");
+                    else sl_str(" = 0\n");
                 }
             }
             epos = 0;
@@ -7923,6 +8598,7 @@ void parse_local_decl() {
                 if (tok == 2 && parr_pk == 0) {
                     int nlen = str_len + 1;
                     if (unsized_arr || arr_n < nlen) arr_n = nlen;
+                    if (unsized_arr) loc_arr[n_loc - 1] = arr_n;
                     o_str(" = _arr("); o_int(arr_n); o_str(", "); print_fmt_tok(bt);
                     if (!opt_no_asan) { o_str("); _stk.append("); print_py_ident(name); o_ch(')'); }
                     else o_ch(')');
@@ -8058,7 +8734,9 @@ void parse_local_decl() {
                 nl();
             }
         } else {
-            o_str(" = 0");
+            if (pk == 0 && bt == 8) { o_str(" = "); o_f32_zero(); }
+            else if (pk == 0 && bt == 9) o_str(" = 0.0");
+            else o_str(" = 0");
             nl();
         }
         epos = 0;
@@ -9391,7 +10069,15 @@ void parse_program() {
                     emit_indent();
                     print_py_ident(pnames[i]);
                     o_str(" = ");
-                    if (bt_is_uns(pb)) {
+                    if (pb == 8) {
+                        o_str(opt_float_eval_double ? "_float_t(" : "_f32(");
+                        print_py_ident(pnames[i]);
+                        o_ch(')');
+                    } else if (pb == 9) {
+                        o_str("_float_t(");
+                        print_py_ident(pnames[i]);
+                        o_ch(')');
+                    } else if (bt_is_uns(pb)) {
                         print_py_ident(pnames[i]);
                         o_str(" & ");
                         o_mask(pn);
@@ -9675,7 +10361,9 @@ void parse_program() {
                     } else {
                         o_str(" = ");
                         if (!has_init) {
-                            o_ch('0');
+                            if (is_ptr == 0 && bt == 8) o_f32_zero();
+                            else if (is_ptr == 0 && bt == 9) o_str("0.0");
+                            else o_ch('0');
                         } else if (is_ptr == 0 && bt != 7) {
                             o_conv_to(init_e, init_prec, init_bt, init_dir, init_hr, init_lo, init_hi, bt);
                         } else {
@@ -9692,6 +10380,244 @@ void parse_program() {
             expect(';');
         }
     }
+    if (n_f32_lit > 0 && !opt_float_eval_double) {
+        int fi_lit = 0;
+        while (fi_lit < n_f32_lit) {
+            o_str("_F"); o_int(fi_lit); o_str(" = _f32(");
+            print_pool(f32_lit_off[fi_lit]);
+            o_ch(')'); nl();
+            fi_lit++;
+        }
+    }
+}
+
+/* --- Prescan for float/double/math usage (keeps integer-only output 100% byte-identical) --- */
+int prescan_is_fp_id(int s_off, int len) {
+    if (len == 5 && src[s_off] == 'f' && src[s_off+1] == 'l' && src[s_off+2] == 'o' && src[s_off+3] == 'a' && src[s_off+4] == 't') return 2;
+    if (len == 6 && src[s_off] == 'd' && src[s_off+1] == 'o' && src[s_off+2] == 'u' && src[s_off+3] == 'b' && src[s_off+4] == 'l' && src[s_off+5] == 'e') return 1;
+    if (len == 3) {
+        int c0 = src[s_off]; int c1 = src[s_off+1]; int c2 = src[s_off+2];
+        if ((c0 == 's' && c1 == 'i' && c2 == 'n') || (c0 == 'c' && c1 == 'o' && c2 == 's') ||
+            (c0 == 't' && c1 == 'a' && c2 == 'n') || (c0 == 'e' && c1 == 'x' && c2 == 'p') ||
+            (c0 == 'l' && c1 == 'o' && c2 == 'g') || (c0 == 'p' && c1 == 'o' && c2 == 'w')) return 1;
+    } else if (len == 4) {
+        int c0 = src[s_off]; int c1 = src[s_off+1]; int c2 = src[s_off+2]; int c3 = src[s_off+3];
+        if ((c0 == 's' && c1 == 'q' && c2 == 'r' && c3 == 't') ||
+            (c0 == 's' && c1 == 'i' && c2 == 'n' && c3 == 'h') ||
+            (c0 == 'c' && c1 == 'o' && c2 == 's' && c3 == 'h') ||
+            (c0 == 't' && c1 == 'a' && c2 == 'n' && c3 == 'h') ||
+            (c0 == 'a' && c1 == 's' && c2 == 'i' && c3 == 'n') ||
+            (c0 == 'a' && c1 == 'c' && c2 == 'o' && c3 == 's') ||
+            (c0 == 'a' && c1 == 't' && c2 == 'a' && c3 == 'n') ||
+            (c0 == 'c' && c1 == 'e' && c2 == 'i' && c3 == 'l') ||
+            (c0 == 'f' && c1 == 'a' && c2 == 'b' && c3 == 's') ||
+            (c0 == 'f' && c1 == 'm' && c2 == 'o' && c3 == 'd')) return 1;
+    } else if (len == 5) {
+        int c0 = src[s_off]; int c1 = src[s_off+1]; int c2 = src[s_off+2]; int c3 = src[s_off+3]; int c4 = src[s_off+4];
+        if ((c0 == 'a' && c1 == 't' && c2 == 'a' && c3 == 'n' && c4 == '2') ||
+            (c0 == 'l' && c1 == 'o' && c2 == 'g' && c3 == '1' && c4 == '0') ||
+            (c0 == 'f' && c1 == 'l' && c2 == 'o' && c3 == 'o' && c4 == 'r') ||
+            (c0 == 'i' && c1 == 's' && c2 == 'n' && c3 == 'a' && c4 == 'n') ||
+            (c0 == 'i' && c1 == 's' && c2 == 'i' && c3 == 'n' && c4 == 'f')) return 1;
+    }
+    return 0;
+}
+
+void prescan_float_usage() {
+    int p = src_pos;
+    while (p < src_len) {
+        int c = src[p];
+        if (c == '/' && p + 1 < src_len && src[p + 1] == '/') {
+            while (p < src_len && src[p] != 10) p++;
+            continue;
+        }
+        if (c == '/' && p + 1 < src_len && src[p + 1] == '*') {
+            p += 2;
+            while (p + 1 < src_len && !(src[p] == '*' && src[p + 1] == '/')) p++;
+            if (p + 1 < src_len) p += 2;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            int q = c; p++;
+            while (p < src_len && src[p] != q) {
+                if (src[p] == '\\' && p + 1 < src_len) p += 2;
+                else p++;
+            }
+            if (p < src_len) p++;
+            continue;
+        }
+        if (ch_cls[c & 255] == 3) {
+            int st = p;
+            while (p < src_len && ch_cls[src[p] & 255] >= 2) p++;
+            int r = prescan_is_fp_id(st, p - st);
+            if (r == 2) { has_float = 1; has_fp = 1; }
+            else if (r == 1) { has_fp = 1; }
+            continue;
+        }
+        if (ch_cls[c & 255] == 2 || (c == '.' && p + 1 < src_len && ch_cls[src[p + 1] & 255] == 2)) {
+            if (c == '0' && p + 1 < src_len && (src[p + 1] == 'x' || src[p + 1] == 'X')) {
+                p += 2;
+                while (p < src_len && is_hex(src[p])) p++;
+                continue;
+            }
+            while (p < src_len && ch_cls[src[p] & 255] == 2) p++;
+            int fp = 0;
+            if (p < src_len && src[p] == '.') {
+                fp = 1; p++;
+                while (p < src_len && ch_cls[src[p] & 255] == 2) p++;
+            }
+            if (p < src_len && (src[p] == 'e' || src[p] == 'E')) {
+                fp = 1; p++;
+                if (p < src_len && (src[p] == '+' || src[p] == '-')) p++;
+                while (p < src_len && ch_cls[src[p] & 255] == 2) p++;
+            }
+            if (fp) {
+                has_fp = 1;
+                if (p < src_len && (src[p] == 'f' || src[p] == 'F')) { has_float = 1; p++; }
+            }
+            continue;
+        }
+        p++;
+    }
+}
+
+void emit_float_runtime() {
+    if (opt_compact) printf("_ValueError,_OverflowError,_ZeroDivisionError = ValueError,OverflowError,ZeroDivisionError\n");
+    printf("import math as _math\n");
+    printf("_float_t = float\n");
+    printf("_FMTSZ['f'] = 4\n");
+    printf("_FMTSZ['d'] = 8\n");
+    if (has_float) {
+        if (!opt_float_eval_double) {
+            printf("try:\n");
+            printf("    import numpy as _np\n");
+            printf("except _Exception:\n");
+            printf("    raise _RuntimeError('numpy (version >= 2) is required to run programs using C float (or compile with --float-eval=double)')\n");
+            printf("_np.seterr(all='ignore')\n");
+            printf("_f32 = _np.float32\n");
+        } else {
+            printf("_f32 = _float_t\n");
+        }
+    }
+    printf("def _fdiv(a, b):\n");
+    printf("    if b == 0.0:\n");
+    printf("        if a == 0.0 or _math.isnan(a):\n");
+    printf("            return _float_t('nan')\n");
+    printf("        return _math.copysign(_float_t('inf'), _math.copysign(1.0, a) * _math.copysign(1.0, b))\n");
+    printf("    return a / b\n");
+    printf("def _sqrt(x):\n    try: return _math.sqrt(x)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _sin(x):\n    try: return _math.sin(x)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _cos(x):\n    try: return _math.cos(x)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _tan(x):\n    try: return _math.tan(x)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _asin(x):\n    try: return _math.asin(x)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _acos(x):\n    try: return _math.acos(x)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _atan(x): return _math.atan(x)\n");
+    printf("def _atan2(y, x): return _math.atan2(y, x)\n");
+    printf("def _sinh(x):\n    try: return _math.sinh(x)\n    except _OverflowError: return _math.copysign(_float_t('inf'), x)\n");
+    printf("def _cosh(x):\n    try: return _math.cosh(x)\n    except _OverflowError: return _float_t('inf')\n");
+    printf("def _tanh(x): return _math.tanh(x)\n");
+    printf("def _exp(x):\n    try: return _math.exp(x)\n    except _OverflowError: return _float_t('inf')\n");
+    printf("def _log(x):\n    try: return _math.log(x)\n    except _ValueError: return _float_t('-inf') if x == 0.0 else _float_t('nan')\n");
+    printf("def _log10(x):\n    try: return _math.log10(x)\n    except _ValueError: return _float_t('-inf') if x == 0.0 else _float_t('nan')\n");
+    printf("def _pow(x, y):\n    try: return _math.pow(x, y)\n    except _OverflowError: return _float_t('inf')\n    except _ValueError: return _float_t('inf') if x == 0.0 and y < 0.0 else _float_t('nan')\n");
+    printf("def _floor(x): return _float_t(x) if (_math.isnan(x) or _math.isinf(x)) else _float_t(_math.floor(x))\n");
+    printf("def _ceil(x): return _float_t(x) if (_math.isnan(x) or _math.isinf(x)) else _float_t(_math.ceil(x))\n");
+    printf("def _fabs(x): return _math.fabs(x)\n");
+    printf("def _fmod(x, y):\n    try: return _math.fmod(x, y)\n    except _ValueError: return _float_t('nan')\n");
+    printf("def _isnan(x): return 1 if _math.isnan(x) else 0\n");
+    printf("def _isinf(x): return 1 if _math.isinf(x) else 0\n");
+    printf("def _fmt_hex_fp(v, flags, prec, up):\n");
+    printf("    v = _float_t(v)\n");
+    printf("    if _math.isnan(v): s = 'NAN' if up else 'nan'\n");
+    printf("    elif _math.isinf(v): s = ('-' if v < 0 else ('+' if '+' in flags else (' ' if ' ' in flags else ''))) + ('INF' if up else 'inf')\n");
+    printf("    else:\n");
+    printf("        h = v.hex()\n");
+    printf("        neg = h.startswith('-')\n");
+    printf("        if neg: h = h[1:]\n");
+    printf("        sgn = '-' if neg else ('+' if '+' in flags else (' ' if ' ' in flags else ''))\n");
+    printf("        mant, exp = h[2:].split('p')\n");
+    printf("        ip, fp = mant.split('.')\n");
+    printf("        if prec is None:\n");
+    printf("            fp = fp.rstrip('0')\n");
+    printf("        else:\n");
+    printf("            if prec < _len(fp):\n");
+    printf("                iv = _int(ip + fp[:prec], 16)\n");
+    printf("                nxt = _int(fp[prec], 16)\n");
+    printf("                rest = fp[prec+1:].rstrip('0')\n");
+    printf("                if nxt > 8 or (nxt == 8 and (rest or (iv & 1))): iv += 1\n");
+    printf("                hx = _format(iv, 'x').zfill(prec + 1)\n");
+    printf("                if _len(hx) > prec + 1:\n");
+    printf("                    ev = _int(exp) + 4\n");
+    printf("                    exp = ('+' if ev >= 0 else '') + _str_t(ev)\n");
+    printf("                    ip, fp = hx[0], hx[1:1+prec]\n");
+    printf("                else:\n");
+    printf("                    ip, fp = hx[0], hx[1:]\n");
+    printf("            else:\n");
+    printf("                fp = fp + '0' * (prec - _len(fp))\n");
+    printf("        body = ip + ('.' + fp if (fp or '#' in flags) else '') + 'p' + exp\n");
+    printf("        s = sgn + '0x' + body\n");
+    printf("        if up: s = s.upper()\n");
+    printf("    return s\n");
+    printf("def _fmt_c(fmt, args):\n");
+    printf("    if not _isinstance(fmt, _str_t): fmt = _cstr(fmt)\n");
+    printf("    ai = 0; i = 0; n = _len(fmt); out = []\n");
+    printf("    while i < n:\n");
+    printf("        if fmt[i] == '%%' and i + 1 < n:\n");
+    printf("            if fmt[i + 1] == '%%': out.append('%%'); i += 2; continue\n");
+    printf("            j = i + 1; flags = ''\n");
+    printf("            while j < n and fmt[j] in '-+ #0': flags += fmt[j]; j += 1\n");
+    printf("            w = None\n");
+    printf("            if j < n and fmt[j] == '*':\n");
+    printf("                w = _int(args[ai]); ai += 1; j += 1\n");
+    printf("                if w < 0: flags += '-'; w = -w\n");
+    printf("            else:\n");
+    printf("                ws = j\n");
+    printf("                while j < n and '0' <= fmt[j] <= '9': j += 1\n");
+    printf("                if j > ws: w = _int(fmt[ws:j])\n");
+    printf("            pr = None\n");
+    printf("            if j < n and fmt[j] == '.':\n");
+    printf("                j += 1\n");
+    printf("                if j < n and fmt[j] == '*':\n");
+    printf("                    pr = _int(args[ai]); ai += 1; j += 1\n");
+    printf("                    if pr < 0: pr = None\n");
+    printf("                else:\n");
+    printf("                    ps = j\n");
+    printf("                    while j < n and '0' <= fmt[j] <= '9': j += 1\n");
+    printf("                    pr = _int(fmt[ps:j]) if j > ps else 0\n");
+    printf("            while j < n and fmt[j] in 'hlLzj': j += 1\n");
+    printf("            if j < n:\n");
+    printf("                c = fmt[j]\n");
+    printf("                if c in 'diuxXo':\n");
+    printf("                    val = _int(args[ai]); ai += 1\n");
+    printf("                    if c in 'uxXo': val = val & 4294967295\n");
+    printf("                    sp = '%%' + flags + (_str_t(w) if w is not None else '') + ('.' + _str_t(pr) if pr is not None else '') + ('d' if c == 'i' else c)\n");
+    printf("                    out.append(sp %% val); i = j + 1; continue\n");
+    printf("                if c in 'fFeEgG':\n");
+    printf("                    val = _float_t(args[ai]); ai += 1\n");
+    printf("                    sp = '%%' + flags + (_str_t(w) if w is not None else '') + ('.' + _str_t(pr) if pr is not None else '') + c\n");
+    printf("                    out.append(sp %% val); i = j + 1; continue\n");
+    printf("                if c in 'aA':\n");
+    printf("                    val = _float_t(args[ai]); ai += 1\n");
+    printf("                    s = _fmt_hex_fp(val, flags, pr, c == 'A')\n");
+    printf("                    if w is not None and _len(s) < w:\n");
+    printf("                        pad = w - _len(s)\n");
+    printf("                        if '-' in flags: s = s + ' ' * pad\n");
+    printf("                        elif '0' in flags and ('x' in s or 'X' in s):\n");
+    printf("                            ix = s.find('x') if 'x' in s else s.find('X')\n");
+    printf("                            s = s[:ix+1] + '0' * pad + s[ix+1:]\n");
+    printf("                        else: s = ' ' * pad + s\n");
+    printf("                    out.append(s); i = j + 1; continue\n");
+    printf("                if c == 's':\n");
+    printf("                    s = _cstr(args[ai]); ai += 1\n");
+    printf("                    if pr is not None: s = s[:pr]\n");
+    printf("                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)\n");
+    printf("                    out.append(s); i = j + 1; continue\n");
+    printf("                if c == 'c':\n");
+    printf("                    s = _chr(_int(args[ai]) & 255); ai += 1\n");
+    printf("                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)\n");
+    printf("                    out.append(s); i = j + 1; continue\n");
+    printf("        out.append(fmt[i]); i += 1\n");
+    printf("    return ''.join(out).encode('latin1')\n\n");
 }
 
 void emit_runtime() {
@@ -10485,6 +11411,10 @@ int emit_compact_runtime() {
     if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
     if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:_sys.stderr.buffer.write(d);_sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
     if (u_exit) printf("def _exit(c):_flush_out();_sys.exit(_int(c))\n");
+    if (has_fp) {
+        if (!u_fmtsz) printf("_FMTSZ={'b':1,'B':1,'h':2,'H':2,'f':4,'d':8}\n");
+        emit_float_runtime();
+    }
     return u_out;
 }
 
@@ -10506,6 +11436,9 @@ int main(int argc, char **argv) {
     opt_no_asan = 0;
     opt_indent = 4;
     opt_compact = 0;
+    opt_float_eval_double = 0;
+    has_float = 0;
+    has_fp = 0;
     cur_fn_idx = -1;
     out_len = 0;
     n_cg = 0;
@@ -10617,6 +11550,8 @@ int main(int argc, char **argv) {
     fn_rlo = malloc(fn_cap * 4);
     fn_rhi = malloc(fn_cap * 4);
     fn_is_empty = malloc(fn_cap * 4);
+    f32_lit_cap = 64; n_f32_lit = 0;
+    f32_lit_off = malloc(f32_lit_cap * 4);
     td_cap = 128; n_td = 0;
     td_name = malloc(td_cap * 4);
     td_bt = malloc(td_cap * 4);
@@ -10736,9 +11671,9 @@ int main(int argc, char **argv) {
     sw_uid = 0;
     eu_reset();
 
-    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 905, EOF = -1 */
+    /* Predefined dialect macros: __OTCC_PY__ = 8, __OTCC_PY_VERSION__ = 906, EOF = -1 */
     def_mac_cstr("__OTCC_PY__", "8");
-    def_mac_cstr("__OTCC_PY_VERSION__", "905");
+    def_mac_cstr("__OTCC_PY_VERSION__", "906");
     def_mac_cstr("EOF", "-1");
     def_mac_cstr("BITINT_MAXWIDTH", "64");
 
@@ -10771,6 +11706,8 @@ int main(int argc, char **argv) {
                 opt_no_asan = 1;
             } else if (argv[ai][2] == 'n' && argv[ai][3] == 'o' && argv[ai][4] == '-' && argv[ai][5] == 'i') {
                 opt_no_inline = 1;
+            } else if (argv[ai][2] == 'f' && argv[ai][3] == 'l' && argv[ai][4] == 'o' && argv[ai][5] == 'a' && argv[ai][6] == 't' && argv[ai][7] == '-' && argv[ai][8] == 'e' && argv[ai][9] == 'v' && argv[ai][10] == 'a' && argv[ai][11] == 'l' && argv[ai][12] == '=' && argv[ai][13] == 'd') {
+                opt_float_eval_double = 1;
             } else if (argv[ai][2] == 'i' && argv[ai][3] == 'n' && argv[ai][4] == 'd' && argv[ai][5] == 'e' && argv[ai][6] == 'n' && argv[ai][7] == 't' && argv[ai][8] == '=') {
                 int iv = 0;
                 int k = 9;
@@ -10937,6 +11874,7 @@ int main(int argc, char **argv) {
         int ci = 0;
         while (ci < fn_cap) { fn_out_s[ci] = -1; fn_out_e[ci] = -1; fn_live[ci] = 0; ci++; }
     } else {
+        prescan_float_usage();
         if (out_mode == 0) {
             emit_runtime();
         } else {
@@ -10946,6 +11884,7 @@ int main(int argc, char **argv) {
             printf("if _ASAN != %d:\n", opt_no_asan ? 0 : 1);
             printf("    raise _RuntimeError('otcc_rt.py ASan mode mismatch; rebuild otcc_rt.py with matching --no-asan')\n\n");
         }
+        if (has_fp) emit_float_runtime();
         printf("_CFILE = '");
         print_pool(cur_file);
         printf("'\n");
@@ -11096,6 +12035,7 @@ int main(int argc, char **argv) {
     free(fn_called); free(fn_cfile); free(fn_cline);
     free(fn_is_inl); free(fn_inl_pos); free(fn_inl_end); free(fn_inl_np); free(fn_inl_pbase); free(fn_inl_busy);
     free(fn_has_rng); free(fn_rlo); free(fn_rhi); free(fn_is_empty);
+    free(f32_lit_off);
     free(td_name); free(td_bt); free(td_ptr); free(td_dim); free(td_pta);
     free(dim_len); free(dim_stride); free(dim_next); free(iv_buf);
     free(inl_tok); free(inl_num); free(inl_id); free(inl_uns); free(inl_nstr); free(inl_line);
