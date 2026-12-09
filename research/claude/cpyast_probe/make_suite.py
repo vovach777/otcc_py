@@ -130,7 +130,9 @@ diag_case('goto_h_trap_in_auto', 'does not fit', file=P('goto/h_trap_in_auto.c')
 # --- float / double (after goto; NumPy 2 required) -------------------------------
 for n in ['f_arith', 'f_memory', 'f_math', 'sloane_2frames']:
     run_case('float_' + n.replace('f_', ''), file=P('float/' + n + '.c'))
-for n in ['promo', 'fcmp', 'fstruct', 'fprint', 'fdomain', 'flib']:
+# flib (literal args) dropped in v9: gcc folds cbrt(27.0) with MPFR at compile time -> 3, runtime glibc gives
+# 3.0000000000000004; references must come from runtime libm calls (volatile inputs) -> flib_rt
+for n in ['promo', 'fcmp', 'fstruct', 'fprint', 'fdomain', 'flib_rt']:
     run_case('float_h_' + n, file=P('float/' + n + '.c'))
 
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
