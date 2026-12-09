@@ -112,10 +112,12 @@ def one(args):
     cppr = subprocess.run(['gcc', '-E', '-P', '-undef', '-w', '-x', 'c', '-'], input=body,
                           capture_output=True, text=True, encoding='latin-1')
     pp = os.path.join(w, 'pp.c')
-    if cppr.returncode == 0:
+    keep = ''.join(l for l in text.splitlines(True) if re.match(r'\s*#\s*include\s*<(stdint|inttypes)\.h>', l))
+    if cppr.returncode == 0:  # otcc_py has <stdint.h>/<inttypes.h> built in (v8.26): put those lines back
         open(pp, 'w', encoding='latin-1').write(cppr.stdout)
+        open(pp[:-2] + '_otcc.c', 'w', encoding='latin-1').write(keep + cppr.stdout)
     cpy_env = dict(os.environ, PYTHONPATH=os.path.dirname(os.path.abspath(cpy)))
-    jobs = [('otcc', pp if cppr.returncode == 0 else None), ('cpy', src), ('cpyE', pp if cppr.returncode == 0 else None)]
+    jobs = [('otcc', pp[:-2] + '_otcc.c' if cppr.returncode == 0 else None), ('cpy', src), ('cpyE', pp if cppr.returncode == 0 else None)]
     for col, inp in jobs:
         if inp is None:
             row[col], row[col + '_msg'] = 'CERR', 'cpp-fail'
