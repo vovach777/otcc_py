@@ -1,5 +1,15 @@
 # Changelog
 
+## v8.24 — 2026-12-09
+- **Core type chain & multidimensional arrays (TinyCC-style dimension chain)**:
+  - Added a growable dimension-chain arena (`dim_len[]`, `dim_stride[]`, `dim_next[]`, `n_dim`) and `(dim, pta)` metadata on symbols (`loc_dim`/`loc_pta`, `glb_dim`/`glb_pta`, `td_dim`/`td_pta`, `inl_pdim`/`inl_ppta`, `sub_dim`/`sub_pta`) and expressions (`expr_dim`, `expr_pta`), while keeping 1D arrays at `dim = 0` so 1D codegen and `emit_runtime()` remain completely untouched (`palic89_typed.py` and `palic23.py` are byte-identical).
+  - **Flat storage + compile-time strides**: multidimensional arrays (`int a[4][3]`, `int t3[2][3][4]`, `char m[50][9]`, `char Z[82][82], A, B;`) allocate a single flat `_arr(total_elems, fmt)` buffer with ASan bounds checking on the flat buffer (`a[i][0] = 1` with `i = 3` on `int a[3][4]` raises `IndexError`).
+  - **Array decay, indexing & dereference**: indexing/dereferencing an array-of-arrays or pointer-to-array (`a[i]`, `*a`, `*(a + 3)`, `t3[1]`, `p[i]`, `*p`) steps by compile-time element stride via `_padd(base, idx * stride)` without loading memory, peeling one dimension and preserving sub-array `sizeof` (`sizeof(a) = 48`, `sizeof(a[0]) = 12`, `sizeof(t3[1]) = 48`, `sizeof(m) = 450`, `sizeof(*p) = 12`); scalar reads/writes (`a[i][j]`, `(*p)[0]`, `*(*(a + 3) + 1)`, `a[i][j] += v`, `a[i][j]++`, `++a[i][j]`, `&a[i][j]`) happen only at the innermost scalar level.
+  - **Pointer-to-array & array parameters**: supported `int (*p)[3]` (local, global, parameter, `typedef`), `int a[][3]` / `int a[4][3]` / `int t[][3][4]` parameter decay (ANSI and K&R), stride-scaled pointer arithmetic (`p + k`, `p - k`, `p++`, `p--`, `p += k`, `p -= k`), and stride-divided pointer subtraction (`p - a` = `1` for `int (*p)[3]`, `Z[1] - Z[0]` = `82`, `&a[3][0] - &a[0][0]` = `9`).
+  - **Nested brace initializers**: added recursive initializer flattener `parse_init_flat()` using a reusable global buffer `iv_buf` for global, local, and `static` local arrays (full nested `{{1, 2}, {3, 4}, {5, 6}}`, partial zero-fill `{{1}, {3, 4}}`, flat `{10, 20, 30, 40}`, unsized outer dimension `int g[][2]`, and string-row `char m[2][6] = {"hi", "ok!"}`).
+- IOCCC survey (`ioccc-src/winner@46b3a2b`, 366 entries): `OK` **68 → 76 (+8)**, `expected 'X', got 'X'` **185 → 168 (−17)**, 0 regressions, 0 compiler crashes.
+- Bumped `__OTCC_PY_VERSION__` to `905` (`__OTCC_PY__ = 8`). Added `tests/test_core_types.py` to `check.sh`; updated `README.md` and `sandbox/golden.json`.
+
 ## v8.23 — 2026-12-09
 - **Trivial C89 layer (T1–T6, guided by IOCCC survey)**:
   - **T1 (Comma operator)**: `parse_expr()` handles comma expressions as left-to-right tuples `(e1, e2, ...)[-1]` (preserving rightmost type/value and sequence points, while keeping call arguments, ternary 3rd operand, and declarator lists separate; ternary middle operand parses full `parse_expr()`); `emit_expr_stmt_list()` emits statement-level, `for`-init, and `for`-step comma chains as separate Python lines (respecting `continue` in `for`).

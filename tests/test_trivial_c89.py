@@ -46,7 +46,7 @@ def check_all_modes(name: str, c_src: str, expected: str):
 
 def test_reference_probes():
     probes = sorted(TRIVIAL_DIR.glob("*.c"))
-    assert len(probes) == 6, f"expected 6 trivial probes, found {len(probes)}"
+    assert len(probes) >= 6, f"expected at least 6 trivial probes, found {len(probes)}"
     for cfile in probes:
         exp = cfile.with_suffix(".expected").read_text(encoding="utf-8")
         src = cfile.read_text(encoding="utf-8")
