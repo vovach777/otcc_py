@@ -82,7 +82,10 @@ def compare(ref, got):
     n = len(out_r)
     if out_g[:n] != out_r:
         return 'RUN!='
-    if not cut_r and (len(out_g) != n or rc_g != rc_r):
+    if not cut_r and len(out_g) != n:
+        return 'RUN!='
+    # exit status is compared only when gcc's is 0: falling off main() in gnu89 returns garbage
+    if not cut_r and rc_r == 0 and rc_g != 0:
         return 'RUN!='
     return 'RUN=='
 
