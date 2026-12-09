@@ -29,7 +29,9 @@ def gcc_out(rel, args=(), stdin_rel=None):
     return r.stdout, r.returncode
 
 
-def run_case(name, code=None, file=None, args=(), stdin=None, flags=(), standalone=False):
+def run_case(name, code=None, file=None, args=(), stdin=None, flags=(), standalone=False, extra=()):
+    for x in extra:  # files the source #includes by a relative "..." name
+        shutil.copy(x, os.path.join(SRC, os.path.basename(x)))
     rel = put(name, code if code is not None else open(file).read())
     out, rc = gcc_out(rel, args, stdin)
     exp = 'c/' + name + '.out'
@@ -134,6 +136,11 @@ for n in ['f_arith', 'f_memory', 'f_math', 'sloane_2frames']:
 # 3.0000000000000004; references must come from runtime libm calls (volatile inputs) -> flib_rt
 for n in ['promo', 'fcmp', 'fstruct', 'fprint', 'fdomain', 'flib_rt']:
     run_case('float_h_' + n, file=P('float/' + n + '.c'))
+
+# --- preprocessor (v13) -----------------------------------------------------------
+for n in ['pp_multiline_call', 'pp_predef', 'pp_semantics', 'pp_if_char']:
+    run_case(n, file=P('pp/' + n + '.c'))
+run_case('pp_include_forms', file=P('pp/pp_include_forms.c'), extra=[P('pp/pp_local.h')])
 
 # --- palic89 (M1 gate): stream == gcc, standalone -o output too ----------------
 img = os.path.join(OUT, 'img')
