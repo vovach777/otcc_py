@@ -71,7 +71,7 @@ int main(void){ unsigned short a[2]; a[0]=65535; a[0]++; a[1]=a[0]-1; printf("%d
 # --- pointers -------------------------------------------------------------
 run_case('ptr_inc', file=P('ptr.c'))
 run_case('ptr_mixed', file=P('ptr_mixed.c'))          # B6: needs '<' on pointers
-run_case('ptr_rel', file=P('ptr_rel.c'))                # added by Grok (v3)
+run_case('ptr_rel', file=P('ptr_rel.c'))
 diag_case('ptr_cmp_diff', 'pointer comparison of different objects', file=P('ptr_cmp_diff.c'))
 run_case('memset_memcpy', file=P('memset.c'))
 run_case('argv', code='#include <stdio.h>\nint main(int argc, char **argv){ int i; for(i=1;i<argc;i++) printf("%s|", argv[i]); printf("%d\\n", argc); return argc; }\n', args=['a', 'bb'])
