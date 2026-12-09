@@ -197,10 +197,10 @@ int main() {
         assert out == compile_and_run_gcc(c_stk, td, "t_stk_g.c") == "11 3 321\n", out
 
         # Diagnostics show original C name, not renamed Python name
-        c_diag = "int g = 5;\nint main() {\n    { unsigned int g = 1; }\n    return 0;\n}\n"
-        cp_d = subprocess.run([sys.executable, STAGE1, "--src", "diag_scope.c"],
+        c_diag = "int g = 5;\nint main() {\n    { int g = 1; g = g++ + 1; }\n    return 0;\n}\n"
+        cp_d = subprocess.run([sys.executable, STAGE1, "--Werror", "--src", "diag_scope.c"],
                               input=c_diag, capture_output=True, text=True)
-        assert cp_d.returncode != 0 and "unsigned scalar 'g'" in cp_d.stderr, cp_d.stderr
+        assert cp_d.returncode != 0 and "unsequenced modification and access to 'g'" in cp_d.stderr, cp_d.stderr
         print("   shadowed _stk/escaped locals + original C name in diagnostics ok")
 
     print("ALL SCOPE & HYGIENE TESTS PASSED!")

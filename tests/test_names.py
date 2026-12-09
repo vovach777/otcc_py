@@ -144,10 +144,10 @@ int main() {
         print("   Bug 2 (_i0, _i1, _ia0, _neg, _rd, _printf, _stk, _OUT, range, globals, in/v_in, _helper) == gcc ok")
 
         # Diagnostics still report original C names
-        c_diag = "int main() {\n    unsigned int _i0 = 1;\n    return 0;\n}\n"
-        cp_d = subprocess.run([sys.executable, STAGE1, "--src", "diag_names.c"],
+        c_diag = "int main() {\n    int _i0 = 1; _i0 = _i0++ + 1;\n    return _i0;\n}\n"
+        cp_d = subprocess.run([sys.executable, STAGE1, "--Werror", "--src", "diag_names.c"],
                               input=c_diag, capture_output=True, text=True)
-        assert cp_d.returncode != 0 and "unsigned scalar '_i0'" in cp_d.stderr, cp_d.stderr
+        assert cp_d.returncode != 0 and "unsequenced modification and access to '_i0'" in cp_d.stderr, cp_d.stderr
         print("   diagnostics preserve original C identifier names ok")
 
     print("ALL NAMESPACE COLLISION TESTS PASSED!")

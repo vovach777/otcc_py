@@ -1,5 +1,18 @@
 # Changelog
 
+## v8.26 — 2026-12-09
+- **Unsigned scalars enabled**:
+  - Removed the compile-time ban on standard unsigned scalar types (`unsigned`, `unsigned int`, `unsigned char`, `unsigned short`, `unsigned long`) across globals, `static`, locals, parameters, return types, and `typedef`s; `unsigned char`/`unsigned short` promote to `int` in expressions; mixed signed/unsigned comparison warning (`-1 < 1u`) preserved.
+- **Built-in `<stdint.h>` and `<inttypes.h>`**:
+  - Activated only on explicit `#include <stdint.h>` / `#include <inttypes.h>` (programs defining their own `uint8_t` without including `<stdint.h>` are unaffected).
+  - Exact & least types (`int8_t`..`uint64_t`, `int_least*`, `intmax_t`/`uintmax_t`) and CPython-tuned `fast` types (`int_fast8_t`/`int_fast16_t` = `_BitInt(31)`, `uint_fast8_t`/`uint_fast16_t` = `unsigned _BitInt(30)`, `int_fast32_t` = `_BitInt(61)`, `uint_fast32_t` = `unsigned _BitInt(60)`), with matching bound macros (`INTn_MIN/MAX`, `UINTn_MAX`, `INT_LEAST*`, `INT_FAST*`, `INTMAX_*`, `UINTMAX_MAX`, `SIZE_MAX`) and `INTn_C`/`UINTn_C`/`INTMAX_C`/`UINTMAX_C`. (`intptr_t`/`uintptr_t` intentionally omitted.)
+  - `<inttypes.h>` defines `PRId*`, `PRIi*`, `PRIu*`, `PRIx*`, `PRIX*`, `PRIo*` string macros; lexer string-literal concatenation now expands adjacent string-valued macros (`"%" PRId64`).
+  - Fixed 64-bit `wb`/`uwb` literal bit-width computation on literals exceeding 31-bit `tok_num`.
+- **`printf` length modifiers & pointer-to-integer cast diagnostic**:
+  - `_fmt_c` (in default, float, and `--compact` runtimes) now supports length modifiers `hh`, `h`, `l`, `ll`, `j` for `d i u x X o` (masking/sign-extending to 8/16/32/64 bits, so 64-bit `_BitInt` prints via `%lld`/`%llu`/`PRId64`/`PRIu64`/`PRIx64`) and ignores `l` on `c`/`s`.
+  - Casting a pointer to a non-pointer non-`void` type (`(long)p`, `(int)p`) is now a compile-time error with `file:line` instead of a runtime crash.
+- Bumped `__OTCC_PY_VERSION__` to `907` (`__OTCC_PY__ = 8`). Added `tests/unsigned_probe.c`/`.expected`, `tests/stdint_probe.c`/`.expected`, and `tests/test_unsigned_stdint.py` to `check.sh`; updated `tests/test_diag.py`, `README.md`, and `sandbox/golden.json`.
+
 ## v8.25 — 2026-12-09
 - **A1 (Adjacent string literal concatenation & phase-2 line splicing)**:
   - Concatenates adjacent string literals across whitespace, newlines, and comments (`"ab" "cd"`, `"1""2""3"`, `char k[] = "x" "y"` with `sizeof(k) == 3`, `"AB" "CD"[2]`, `*("p" "q" + 1)`), and handles C89 phase-2 `\<LF>` / `\<CR><LF>` backslash-newline splicing inside string literals (required by `2006/sloane`).

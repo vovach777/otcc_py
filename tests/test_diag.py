@@ -15,13 +15,12 @@ GCC_MATCH_TESTS = [
     "unsigned_mem_wrap.c",
     "unsigned_mem_trap.c",
     "u32_arith.c",
+    "unsigned_locals.c",
 ]
 
 COMPILE_ERR_TESTS = [
-    ("unsigned_locals.c", ["unsigned_locals.c:3: error: unsigned scalar 'a'"]),
     ("mixed_compare.c", [
-        "mixed_compare.c:3: error: unsigned scalar 'b'",
-        "mixed_compare.c:5: warning: comparison of integers of different signs",
+        "mixed_compare.c:5: error: comparison of integers of different signs",
     ]),
 ]
 
@@ -58,7 +57,7 @@ with tempfile.TemporaryDirectory() as td:
 
     for name, needles in COMPILE_ERR_TESTS:
         cpath = os.path.join(DIAG, name)
-        cp = subprocess.run([sys.executable, STAGE1, "--src", name],
+        cp = subprocess.run([sys.executable, STAGE1, "--Werror", "--src", name],
                             input=open(cpath).read(), capture_output=True, text=True)
         assert cp.returncode != 0, f"{name}: expected compile error, got rc=0"
         for needle in needles:

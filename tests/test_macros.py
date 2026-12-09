@@ -196,7 +196,7 @@ def test_compile_errors():
         # Call-site line number in diagnostic for error inside macro body (defined line 1, used line 5)
         (
             "callsite_line",
-            "#define BAD_TYPE unsigned int\n"
+            "#define BAD_TYPE long long\n"
             "int main(void) {\n"
             "    int ok = 1;\n"
             "    ok = ok + 1;\n"

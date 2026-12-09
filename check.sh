@@ -190,5 +190,31 @@ python3 tests/test_c89_bugs_v2.py
 python3 tests/test_trivial_c89.py
 python3 tests/test_core_types.py
 python3 tests/test_float.py
+python3 tests/test_unsigned_stdint.py
+
+echo "== 13. generated Python compile() guard & assign_sweep"
+python3 - << 'PYEOF'
+import glob, os, subprocess, sys
+cases = [
+    (["otcc_py.c"], []),
+    (["otcc_py.c"], ["--no-inline"]),
+    (["examples/palic89/palic89_typed.c"], []),
+    (["examples/palic89/palic89_codec.c"], []),
+    (["examples/palic23/palic23.c"], []),
+    (["examples/pyr53/fse4_mini.c"], ["--mod", "fse4_mini", "-I", "examples/pyr53"]),
+    (["examples/pyr53/xf16_scalar.c"], ["--mod", "xf16_scalar", "-I", "examples/pyr53"]),
+    (["examples/pyr53/pyr53_scalar.c"], ["--use-rt", "-I", "examples/pyr53"]),
+]
+for p in sorted(glob.glob("tests/*.c")):
+    cases.append(([p], []))
+for files, flags in cases:
+    src = open(files[0], "rb").read()
+    r = subprocess.run([sys.executable, "otcc_py.py"] + flags, input=src, capture_output=True)
+    assert r.returncode == 0, f"{files[0]} {flags}: {r.stderr.decode('utf-8', 'replace')}"
+    compile(r.stdout.decode("utf-8"), files[0], "exec")
+print(f"   compile() guard: {len(cases)} targets OK")
+PYEOF
+python3 research/claude/assign_sweep.py ./otcc_py.py | grep -q "336 cases 0 bad"
+echo "   assign_sweep: 336 cases 0 bad"
 
 echo "ALL OK"

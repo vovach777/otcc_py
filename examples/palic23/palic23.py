@@ -403,36 +403,63 @@ def _fmt_c(fmt, args):
     out = []
     while i < n:
         if fmt[i] == '%' and i + 1 < n:
-            c = fmt[i + 1]
-            if c == '%':
+            if fmt[i + 1] == '%':
                 out.append('%')
                 i += 2
                 continue
-            if c == 'd' or c == 'i':
-                out.append(_str_t(_int(args[ai])))
-                ai += 1
-                i += 2
-                continue
-            if c == 'u':
-                out.append(_str_t(_int(args[ai]) & 4294967295))
-                ai += 1
-                i += 2
-                continue
-            if c == 'x':
-                out.append(_format(_int(args[ai]) & 4294967295, 'x'))
-                ai += 1
-                i += 2
-                continue
-            if c == 's':
-                out.append(_cstr(args[ai]))
-                ai += 1
-                i += 2
-                continue
-            if c == 'c':
-                out.append(_chr(_int(args[ai]) & 255))
-                ai += 1
-                i += 2
-                continue
+            j = i + 1
+            flags = ''
+            while j < n and fmt[j] in '-+ #0':
+                flags += fmt[j]
+                j += 1
+            w = None
+            if j < n and fmt[j] == '*':
+                w = _int(args[ai]); ai += 1; j += 1
+                if w < 0: flags += '-'; w = -w
+            else:
+                ws = j
+                while j < n and '0' <= fmt[j] <= '9': j += 1
+                if j > ws: w = _int(fmt[ws:j])
+            pr = None
+            if j < n and fmt[j] == '.':
+                j += 1
+                if j < n and fmt[j] == '*':
+                    pr = _int(args[ai]); ai += 1; j += 1
+                    if pr < 0: pr = None
+                else:
+                    ps = j
+                    while j < n and '0' <= fmt[j] <= '9': j += 1
+                    pr = _int(fmt[ps:j]) if j > ps else 0
+            ls = j
+            while j < n and fmt[j] in 'hlLzj': j += 1
+            lm = fmt[ls:j]
+            if j < n:
+                c = fmt[j]
+                if c in 'diuxXo':
+                    val = _int(args[ai]); ai += 1
+                    if lm == 'hh':
+                        val &= 255
+                        if c in 'di' and val >= 128: val -= 256
+                    elif lm == 'h':
+                        val &= 65535
+                        if c in 'di' and val >= 32768: val -= 65536
+                    elif lm == 'll' or lm == 'j':
+                        val &= 18446744073709551615
+                        if c in 'di' and val >= 9223372036854775808: val -= 18446744073709551616
+                    else:
+                        val &= 4294967295
+                        if c in 'di' and val >= 2147483648: val -= 4294967296
+                    sp = '%' + flags + (_str_t(w) if w is not None else '') + ('.' + _str_t(pr) if pr is not None else '') + ('d' if c == 'i' else c)
+                    out.append(sp % val); i = j + 1; continue
+                if c == 's':
+                    s = _cstr(args[ai]); ai += 1
+                    if pr is not None: s = s[:pr]
+                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)
+                    out.append(s); i = j + 1; continue
+                if c == 'c':
+                    s = _chr(_int(args[ai]) & 255); ai += 1
+                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)
+                    out.append(s); i = j + 1; continue
         out.append(fmt[i])
         i += 1
     return ''.join(out).encode('latin1')
