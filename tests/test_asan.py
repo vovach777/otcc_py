@@ -31,7 +31,7 @@ for name, code in [
 for name, code, needle in [
     ("Double free direct", "#include <stdlib.h>\nint main(){\nint *p = malloc(16);\nfree(p);\nfree(p);\nreturn 0;\n}\n", b"[ASan] double free detected at C line 5"),
     ("Double free alias", "#include <stdlib.h>\nint main(){\nint *p = malloc(16);\nunsigned char *b = (unsigned char *)p;\nfree(p);\nfree(b);\nreturn 0;\n}\n", b"[ASan] double free detected at C line 6"),
-    ("Interior free", "#include <stdlib.h>\nint main(){\nint *p = malloc(16);\nfree(p + 1);\nreturn 0;\n}\n", b"[ASan] invalid free of interior pointer (offset 1) at C line 4"),
+    ("Interior free", "#include <stdlib.h>\nint main(){\nint *p = malloc(16);\nfree(p + 1);\nreturn 0;\n}\n", b"[ASan] invalid free of interior pointer (offset 4) at C line 4"),
     ("Negative _Ptr", "#include <stdlib.h>\nint main(){ int *p = malloc(16); int *q = p + 1; return q[-2]; }\n", b"[ASan] negative out-of-bounds"),
 ]:
     r = compile_and_run(code)
@@ -43,7 +43,7 @@ r = compile_and_run("#include <stdlib.h>\nint main(){ int *p = malloc(16); free(
 assert r.returncode == 0 and r.stderr == b""
 leak_c = "#include <stdlib.h>\nint main(){\nint *a = malloc(100);\nint *b = calloc(10, 4);\na[0] = b[0];\nreturn 0;\n}\n"
 r = compile_and_run(leak_c)
-assert r.returncode == 0 and b"[ASan/LSan] leaked 2 block(s), 140 byte(s): line 3 (100 B), line 4 (40 B)" in r.stderr
+assert r.returncode == 1 and b"[ASan/LSan] leaked 2 block(s), 140 byte(s): line 3 (100 B), line 4 (40 B)" in r.stderr
 r_off = compile_and_run(leak_c, env=dict(os.environ, OTCC_LSAN="0"))
 assert r_off.returncode == 0 and r_off.stderr == b""
 print("   Legal free(0) + LeakSanitizer + OTCC_LSAN=0 OK")

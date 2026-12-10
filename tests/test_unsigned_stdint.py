@@ -52,7 +52,7 @@ def test_fast_types_bounds_and_c_macros():
         b'    return 0;\n'
         b'}\n'
     )
-    exp = b"1073741823 -1073741824 0 1152921504606846975 0\n123456789abcdef0 -1234567890123 907\n"
+    exp = b"1073741823 -1073741824 0 1152921504606846975 0\n123456789abcdef0 -1234567890123 910\n"
     for flags in ([], ["--compact"], ["--no-inline"], ["--trap"]):
         _, rr = compile_and_run(src, flags)
         assert rr.returncode == 0, f"fast_bounds {flags}: {rr.stderr.decode('utf-8', 'replace')}"
@@ -123,18 +123,15 @@ def test_header_isolation_and_ptr_cast_error():
     _, rr = compile_and_run(own_src)
     assert rr.returncode == 0 and rr.stdout == b"1000 4\n", rr.stdout
 
-    # intptr_t / uintptr_t must NOT be defined
-    iptr_src = b'#include <stdint.h>\nint main(void) { intptr_t x = 0; return (int)x; }\n'
-    r = subprocess.run([sys.executable, OTCC], input=iptr_src, capture_output=True)
-    assert r.returncode != 0, "intptr_t should not be defined"
+    # v9.0: intptr_t / uintptr_t are defined in <stdint.h> (64-bit)
+    iptr_src = b'#include <stdint.h>\n#include <inttypes.h>\n#include <stdio.h>\nint main(void) { intptr_t x = -5; uintptr_t u = 5; printf("%zu %zu %" PRIdPTR " %" PRIuPTR "\n", sizeof(intptr_t), sizeof(uintptr_t), x, u); return 0; }\n'
+    _, rr = compile_and_run(iptr_src)
+    assert rr.returncode == 0 and rr.stdout == b"8 8 -5 5\n", (rr.returncode, rr.stdout, rr.stderr)
 
-    # (long)p and (int)p must fail at compile time with file:line
-    for cast_t in (b"long", b"int"):
-        csrc = b'int main(void) { int a[2]; int *p = a; return (' + cast_t + b')p; }\n'
-        r = subprocess.run([sys.executable, OTCC, "--src", "pcast.c"], input=csrc, capture_output=True)
-        assert r.returncode != 0, f"({cast_t.decode()})p should fail at compile time"
-        err = r.stderr.decode("utf-8", "replace")
-        assert "pcast.c:1: error: cannot cast pointer" in err, err
+    # v9.0: pointer <-> integer casts (intptr_t/uintptr_t/long/int) succeed and round-trip
+    pcast_src = b'#include <stdint.h>\nint main(void) { int a[2]; a[0] = 77; int *p = a; uintptr_t u = (uintptr_t)p; int *q = (int *)u; return q[0] == 77 ? 0 : 1; }\n'
+    _, rr = compile_and_run(pcast_src)
+    assert rr.returncode == 0, rr.stderr
 
     # (void)p must still work
     vsrc = b'int main(void) { int a[2]; int *p = a; (void)p; return 0; }\n'

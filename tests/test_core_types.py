@@ -53,7 +53,7 @@ def test_reference_probes():
     oob_src = (CORE_DIR / "md_oob.c").read_text(encoding="utf-8")
     for mname, flags in [("default", []), ("no-inline", ["--no-inline"])]:
         rc, _, err = compile_and_run(oob_src, flags)
-        assert rc != 0 and ("out-of-bounds" in err or "IndexError" in err), (
+        assert rc != 0 and ("buffer-overflow" in err or "out-of-bounds" in err or "IndexError" in err), (
             f"md_oob.c [{mname}] expected ASan OOB, got rc={rc}, err={err!r}"
         )
 
@@ -193,7 +193,7 @@ int main() {
 }
 '''
     rc, _, err = compile_and_run(pta_oob, [])
-    assert rc != 0 and ("out-of-bounds" in err or "IndexError" in err), f"expected pta OOB, got rc={rc} err={err!r}"
+    assert rc != 0 and ("buffer-overflow" in err or "out-of-bounds" in err or "IndexError" in err), f"expected pta OOB, got rc={rc} err={err!r}"
 
 
 def test_version_macro():

@@ -61,12 +61,13 @@ def run_modes(c_src, td, name, stdin_bytes=b"", modes=None, stage0_san=None, exp
         with open(py_path, "wb") as f:
             f.write(cp.stdout)
         r = subprocess.run([sys.executable, py_path], input=stdin_bytes, capture_output=True)
-        assert r.returncode == 0, f"{name} ({label}): runtime failed:\n{r.stderr.decode()}"
         if expect_lsan and label != "compact":
+            assert r.returncode == 1, f"{name} ({label}): expected LSan exit 1, got {r.returncode}:\n{r.stderr.decode()}"
             assert "[ASan/LSan] leaked" in r.stderr.decode(), (
                 f"{name} ({label}): expected LSan report, got:\n{r.stderr.decode()}"
             )
         else:
+            assert r.returncode == 0, f"{name} ({label}): runtime failed:\n{r.stderr.decode()}"
             assert r.stderr == b"", f"{name} ({label}): unexpected runtime stderr:\n{r.stderr.decode()}"
         outs[label] = r.stdout.decode("utf-8")
     first = outs[modes[0][0]]

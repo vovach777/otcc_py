@@ -191,6 +191,7 @@ python3 tests/test_trivial_c89.py
 python3 tests/test_core_types.py
 python3 tests/test_float.py
 python3 tests/test_unsigned_stdint.py
+python3 tests/test_pointers.py
 
 echo "== 13. generated Python compile() guard & assign_sweep"
 python3 - << 'PYEOF'

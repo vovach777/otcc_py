@@ -25,7 +25,7 @@ COMPILE_ERR_TESTS = [
 ]
 
 RUNTIME_ERR_TESTS = [
-    ("stack_uar.c", "stack_uar.c:10: in main(): runtime error: use-after-free"),
+    ("stack_uar.c", "stack_uar.c:10: in main(): runtime error: [ASan] stack-use-after-return"),
 ]
 
 TRAP_ERR_TESTS = [

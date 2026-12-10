@@ -456,10 +456,10 @@ int main(void) { return 0; }
 
     # 2. palic89_typed.py eliminated masks
     palic_py = open(os.path.join(ROOT, "examples", "palic89", "palic89_typed.py")).read()
-    assert "sym[i] = bit_width(val[i])\n" in palic_py, "Expected sym[i] mask eliminated in palic89_typed.py"
-    assert "cu[x] = U\n" in palic_py, "Expected cu[x] = U mask eliminated in palic89_typed.py"
-    assert "cu[x if x >= 0 else _neg(cu, x)] = (u + 1280 & 511) - 256\n" in palic_py
-    assert "cv[x if x >= 0 else _neg(cv, x)] = (v + 1280 & 511) - 256\n" in palic_py
+    assert "_wB(sym + i, bit_width(_rH(val + i * 2)))\n" in palic_py, "Expected sym[i] mask eliminated in palic89_typed.py"
+    assert "_wh(cu + x * 2, U)\n" in palic_py, "Expected cu[x] = U mask eliminated in palic89_typed.py"
+    assert "_wh(cu + x * 2, (u + 1280 & 511) - 256)\n" in palic_py
+    assert "_wh(cv + x * 2, (v + 1280 & 511) - 256)\n" in palic_py
     print("   codegen checks: 1 mask in (a+b)*c+d, mask-clear & 255, palic89_typed.py 4 masks eliminated ok")
 
 
