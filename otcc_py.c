@@ -3009,23 +3009,11 @@ void e_f32_const_id(int lit_off) {
 }
 
 void o_f32_zero() {
-    if (opt_float_eval_double) { o_str("0.0"); return; }
-    if (cur_fn_idx >= 0) {
-        int id = f32_intern_cstr("0.0");
-        o_str("_F"); o_int(id);
-    } else {
-        o_str("_f32(0.0)");
-    }
+    o_str("0.0");
 }
 
 void e_f32_one() {
-    if (opt_float_eval_double) { e_s4('1', '.', '0', 0); return; }
-    if (cur_fn_idx >= 0) {
-        int id = f32_intern_cstr("1.0");
-        ech('_'); ech('F'); e_int(id);
-    } else {
-        e_s4('_', 'f', '3', '2'); e_s6('(', '1', '.', '0', ')', 0);
-    }
+    e_s4('1', '.', '0', 0);
 }
 
 /* C23 6.3.1.1: integer promotions apply to standard types < int, NOT to _BitInt or float/double */
@@ -3365,7 +3353,7 @@ int e_conv_to(int e, int prec, int src_bt, int src_dirty, int src_hr, int src_lo
         }
         if (dst_bt == 9) {
             has_fp = 1;
-            if (opt_float_eval_double && src_bt == 8) { expr_prec = prec; return e; }
+            if (src_bt == 8) { expr_prec = prec; return e; }
             int s = epos;
             e_s6('_', 'f', 'l', 'o', 'a', 't'); e_s4('_', 't', '(', 0);
             ecopy(e); ech(')'); eend();
@@ -3471,8 +3459,10 @@ int e_mem_inc(int arr_off, int idx_off, int idx_prec, int pk, int is_inc, int is
     if (ebt == 0 || ebt == 7) ebt = 1;
     if (bt_is_fp(ebt)) {
         int s = epos;
-        if (is_pre) e_s6('_', 'm', 'p', 'r', 'e', '(');
-        else e_s6('_', 'm', 'i', 'n', 'c', '(');
+        if (is_pre) {
+            if (ebt == 8 && !opt_float_eval_double) { e_s6('_', 'm', 'p', 'r', 'e', '_'); e_s4('f', '(', 0, 0); }
+            else e_s6('_', 'm', 'p', 'r', 'e', '(');
+        } else e_s6('_', 'm', 'i', 'n', 'c', '(');
         ech('_'); ech('r'); ech(ch); ech(','); ech(' ');
         ech('_'); ech('w'); ech(ch); ech(','); ech(' ');
         ecopy(addr_e); ech(','); ech(' ');
@@ -3603,14 +3593,15 @@ int e_mem_aug(int arr_off, int arr_var, int idx_off, int idx_prec, int pk, int o
         int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rrprec = expr_prec;
         int raw_e = epos;
         int raw_prec = 100;
-        if (op == 30) { ecopy_p(oe, oprec, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rrprec, 11); raw_prec = 10; }
-        else if (op == 31) { ecopy_p(oe, oprec, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rrprec, 11); raw_prec = 10; }
-        else if (op == 32) { ecopy_p(oe, oprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rrprec, 12); raw_prec = 11; }
+        int w32 = (ubt == 8 && !opt_float_eval_double && ebt != 8) ? 1 : 0;
+        if (op == 30) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(oe, oprec, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rrprec, 11); if (w32) { ech(')'); raw_prec = 100; } else raw_prec = 10; }
+        else if (op == 31) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(oe, oprec, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rrprec, 11); if (w32) { ech(')'); raw_prec = 100; } else raw_prec = 10; }
+        else if (op == 32) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(oe, oprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rrprec, 12); if (w32) { ech(')'); raw_prec = 100; } else raw_prec = 11; }
         else if (op == 33) {
             if (ubt == 9 || opt_float_eval_double) {
                 e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(oe); ech(','); ech(' '); ecopy(re); ech(')'); raw_prec = 100;
             } else {
-                ecopy_p(oe, oprec, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rrprec, 12); raw_prec = 11;
+                e_s6('_', 'f', 'd', 'i', 'v', '3'); e_s4('2', '(', 0, 0); ecopy(oe); ech(','); ech(' '); ecopy(re); ech(')'); raw_prec = 100;
             }
         }
         eend();
@@ -5546,11 +5537,12 @@ int parse_primary() {
                     e_s4(' ', ':', '=', ' '); e_py_ident(name);
                     e_s4(')', ',', ' ', '(');
                     e_py_ident(name); e_s4(' ', ':', '=', ' ');
+                    if (vbt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
                     e_py_ident(name);
                     if (is_inc) e_s4(' ', '+', ' ', 0);
                     else e_s4(' ', '-', ' ', 0);
-                    if (vbt == 8) e_f32_one();
-                    else e_s4('1', '.', '0', 0);
+                    e_s4('1', '.', '0', 0);
+                    if (vbt == 8 && !opt_float_eval_double) ech(')');
                     e_s6(')', ')', '[', '0', ']', 0);
                 } else if (vu) {
                     ech('('); ech('(');
@@ -6446,11 +6438,12 @@ int parse_unary() {
             ech('(');
             e_py_ident(name);
             e_s4(' ', ':', '=', ' ');
+            if (vbt == 8 && !opt_float_eval_double) { e_s4('_', 'f', '3', '2'); ech('('); }
             e_py_ident(name);
             if (is_inc) e_s4(' ', '+', ' ', 0);
             else e_s4(' ', '-', ' ', 0);
-            if (vbt == 8) e_f32_one();
-            else e_s4('1', '.', '0', 0);
+            e_s4('1', '.', '0', 0);
+            if (vbt == 8 && !opt_float_eval_double) ech(')');
             ech(')');
         } else if (opt_trap && vpk == 0) {
             ech('(');
@@ -6536,16 +6529,23 @@ int parse_mul() {
             b = e_conv_to(b, rprec, rbt, rdir, rhr, rlo, rhi, res_bt); rprec = expr_prec;
             int s = epos;
             if (op == '*') {
-                ecopy_p(a, lprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(b, rprec, 12);
-                lprec = 11;
+                if (res_bt == 8 && !opt_float_eval_double) {
+                    e_s4('_', 'f', '3', '2'); ech('(');
+                    ecopy_p(a, lprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(b, rprec, 12);
+                    ech(')'); lprec = 100;
+                } else {
+                    ecopy_p(a, lprec, 11); e_s4(' ', '*', ' ', 0); ecopy_p(b, rprec, 12);
+                    lprec = 11;
+                }
             } else {
                 if (res_bt == 9 || opt_float_eval_double) {
                     e_s6('_', 'f', 'd', 'i', 'v', '(');
                     ecopy(a); ech(','); ech(' '); ecopy(b); ech(')');
                     lprec = 100;
                 } else {
-                    ecopy_p(a, lprec, 11); e_s4(' ', '/', ' ', 0); ecopy_p(b, rprec, 12);
-                    lprec = 11;
+                    e_s6('_', 'f', 'd', 'i', 'v', '3'); e_s4('2', '(', 0, 0);
+                    ecopy(a); ech(','); ech(' '); ecopy(b); ech(')');
+                    lprec = 100;
                 }
             }
             eend();
@@ -6776,10 +6776,17 @@ int parse_add() {
                 a = e_conv_to(a, lprec, lbt, ldir, lhr, llo, lhi, res_bt); lprec = expr_prec;
                 b = e_conv_to(b, rprec, rbt, rdir, rhr, rlo, rhi, res_bt); rprec = expr_prec;
                 int s = epos;
-                ecopy_p(a, lprec, 10); ech(' '); ech(op); ech(' '); ecopy_p(b, rprec, 11);
+                if (res_bt == 8 && !opt_float_eval_double) {
+                    e_s4('_', 'f', '3', '2'); ech('(');
+                    ecopy_p(a, lprec, 10); ech(' '); ech(op); ech(' '); ecopy_p(b, rprec, 11);
+                    ech(')'); lprec = 100;
+                } else {
+                    ecopy_p(a, lprec, 10); ech(' '); ech(op); ech(' '); ecopy_p(b, rprec, 11);
+                    lprec = 10;
+                }
                 eend();
                 a = s; lp = 0; ldim = 0; lpta = 0; lbt = res_bt; lsz = bt_size(res_bt);
-                lprec = 10; lhr = 0; llo = 0; lhi = 0; ldir = 0; ldm = 0; lnn = 0; lc = 0; lcv = 0;
+                lhr = 0; llo = 0; lhi = 0; ldir = 0; ldm = 0; lnn = 0; lc = 0; lcv = 0;
                 expr_is_var = 0;
                 continue;
             }
@@ -7811,21 +7818,18 @@ int parse_assign() {
                 eend();
                 if (lpk == 0 && (bt_is_fp(lbt) || bt_is_fp(rbt)) && (op >= 30 && op <= 33)) {
                     int ubt = bt_uac(lbt, rbt);
-                    int le = lhs_e;
-                    if (lesc && lbt == 8 && !opt_float_eval_double) {
-                        le = epos; e_s4('_', 'f', '3', '2'); ech('('); ecopy(lhs_e); ech(')'); eend();
-                    }
-                    le = e_conv_to(le, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
+                    int le = e_conv_to(lhs_e, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
                     int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rp2 = expr_prec;
                     int raw = epos; int rawp = 10;
-                    if (op == 30) { ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
-                    else if (op == 31) { ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
-                    else if (op == 32) { ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11; }
+                    int w32 = (ubt == 8 && !opt_float_eval_double && !(lesc && lbt == 8)) ? 1 : 0;
+                    if (op == 30) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); if (w32) { ech(')'); rawp = 100; } else rawp = 10; }
+                    else if (op == 31) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); if (w32) { ech(')'); rawp = 100; } else rawp = 10; }
+                    else if (op == 32) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); if (w32) { ech(')'); rawp = 100; } else rawp = 11; }
                     else {
                         if (ubt == 9 || opt_float_eval_double) {
                             e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
                         } else {
-                            ecopy_p(le, lp2, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11;
+                            e_s6('_', 'f', 'd', 'i', 'v', '3'); e_s4('2', '(', 0, 0); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
                         }
                     }
                     eend();
@@ -8240,16 +8244,8 @@ void emit_expr_stmt_body() {
                         if (is_inc) o_str(" + 1) & "); else o_str(" - 1) & ");
                         o_mask(vn);
                     } else if (bt_is_fp(vbt)) {
-                        if (vbt == 8 && !opt_float_eval_double) o_str("_f32(");
                         o_str("_r"); o_ch(ech_c); o_ch('('); print_py_ident(name); o_ch(')');
-                        if (vbt == 8 && !opt_float_eval_double) o_ch(')');
-                        if (is_inc) o_str(" + "); else o_str(" - ");
-                        if (vbt == 8 && !opt_float_eval_double) {
-                            int id = f32_intern_cstr("1.0");
-                            o_str("_F"); o_int(id);
-                        } else {
-                            o_str("1.0");
-                        }
+                        if (is_inc) o_str(" + 1.0"); else o_str(" - 1.0");
                     } else if (do_t) {
                         if (vn == 32) o_str("_chk32("); else o_str("_chks(");
                         o_str("_r"); o_ch(ech_c); o_ch('('); print_py_ident(name); o_ch(')');
@@ -8276,15 +8272,11 @@ void emit_expr_stmt_body() {
                     o_mask(vn);
                 } else if (bt_is_fp(vbt)) {
                     o_str(" = ");
+                    if (vbt == 8 && !opt_float_eval_double) o_str("_f32(");
                     print_py_ident(name);
-                    if (is_inc) o_str(" + ");
-                    else o_str(" - ");
-                    if (vbt == 8 && !opt_float_eval_double) {
-                        int id = f32_intern_cstr("1.0");
-                        o_str("_F"); o_int(id);
-                    } else {
-                        o_str("1.0");
-                    }
+                    if (is_inc) o_str(" + 1.0");
+                    else o_str(" - 1.0");
+                    if (vbt == 8 && !opt_float_eval_double) o_ch(')');
                 } else if (do_t) {
                     if (vn == 32) o_str(" = _chk32(");
                     else o_str(" = _chks(");
@@ -8338,21 +8330,18 @@ void emit_expr_stmt_body() {
                     eend();
                     if (lpk == 0 && (bt_is_fp(lbt) || bt_is_fp(rbt)) && (op >= 30 && op <= 33)) {
                         int ubt = bt_uac(lbt, rbt);
-                        int le = lhs_e;
-                        if (lbt == 8 && !opt_float_eval_double) {
-                            le = epos; e_s4('_', 'f', '3', '2'); ech('('); ecopy(lhs_e); ech(')'); eend();
-                        }
-                        le = e_conv_to(le, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
+                        int le = e_conv_to(lhs_e, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
                         int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rp2 = expr_prec;
                         int raw = epos; int rawp = 10;
-                        if (op == 30) { ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
-                        else if (op == 31) { ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
-                        else if (op == 32) { ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11; }
+                        int w32 = (ubt == 8 && !opt_float_eval_double && lbt != 8) ? 1 : 0;
+                        if (op == 30) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); if (w32) { ech(')'); rawp = 100; } else rawp = 10; }
+                        else if (op == 31) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); if (w32) { ech(')'); rawp = 100; } else rawp = 10; }
+                        else if (op == 32) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); if (w32) { ech(')'); rawp = 100; } else rawp = 11; }
                         else {
                             if (ubt == 9 || opt_float_eval_double) {
                                 e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
                             } else {
-                                ecopy_p(le, lp2, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11;
+                                e_s6('_', 'f', 'd', 'i', 'v', '3'); e_s4('2', '(', 0, 0); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
                             }
                         }
                         eend();
@@ -8432,14 +8421,15 @@ void emit_expr_stmt_body() {
                 le = e_conv_to(le, 100, lbt, 0, 0, 0, 0, ubt); int lp2 = expr_prec;
                 int re = e_conv_to(rhs, rprec, rbt, 0, 0, 0, 0, ubt); int rp2 = expr_prec;
                 int raw = epos; int rawp = 10;
-                if (op == 30) { ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
-                else if (op == 31) { ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); rawp = 10; }
-                else if (op == 32) { ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11; }
+                int w32 = (ubt == 8 && !opt_float_eval_double) ? 1 : 0;
+                if (op == 30) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 10); e_s4(' ', '+', ' ', 0); ecopy_p(re, rp2, 11); if (w32) { ech(')'); rawp = 100; } else rawp = 10; }
+                else if (op == 31) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 10); e_s4(' ', '-', ' ', 0); ecopy_p(re, rp2, 11); if (w32) { ech(')'); rawp = 100; } else rawp = 10; }
+                else if (op == 32) { if (w32) { e_s4('_', 'f', '3', '2'); ech('('); } ecopy_p(le, lp2, 11); e_s4(' ', '*', ' ', 0); ecopy_p(re, rp2, 12); if (w32) { ech(')'); rawp = 100; } else rawp = 11; }
                 else {
                     if (ubt == 9 || opt_float_eval_double) {
                         e_s6('_', 'f', 'd', 'i', 'v', '('); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
                     } else {
-                        ecopy_p(le, lp2, 11); e_s4(' ', '/', ' ', 0); ecopy_p(re, rp2, 12); rawp = 11;
+                        e_s6('_', 'f', 'd', 'i', 'v', '3'); e_s4('2', '(', 0, 0); ecopy(le); ech(','); ech(' '); ecopy(re); ech(')'); rawp = 100;
                     }
                 }
                 eend();
@@ -8985,7 +8975,7 @@ void parse_local_decl() {
                 } else if (init_e >= 0) {
                     sl_str(" = "); sl_ebuf(init_e); sl_ch(10);
                 } else {
-                    if (pk == 0 && bt == 8) sl_str(opt_float_eval_double ? " = 0.0\n" : " = _f32(0.0)\n");
+                    if (pk == 0 && bt == 8) sl_str(" = 0.0\n");
                     else if (pk == 0 && bt == 9) sl_str(" = 0.0\n");
                     else sl_str(" = 0\n");
                 }
@@ -10880,34 +10870,37 @@ void emit_float_runtime() {
     printf("_float_t = float\n");
     printf("_FMTSZ['f'] = 4\n");
     printf("_FMTSZ['d'] = 8\n");
-    if (has_float) {
-        if (!opt_float_eval_double) {
-            printf("try:\n");
-            printf("    import numpy as _np\n");
-            printf("except _Exception:\n");
-            printf("    raise _RuntimeError('numpy (version >= 2) is required to run programs using C float (or compile with --float-eval=double)')\n");
-            printf("_np.seterr(all='ignore')\n");
-            printf("_f32 = _np.float32\n");
-        } else {
-            printf("_f32 = _float_t\n");
-        }
+    printf("_S_f = _struct.Struct('<f'); _pf = _S_f.pack_into; _uf = _S_f.unpack_from; _pkf = _S_f.pack; _upf = _S_f.unpack\n");
+    printf("_S_d = _struct.Struct('<d'); _pd = _S_d.pack_into; _ud = _S_d.unpack_from\n");
+    printf("_INF = _float_t('inf'); _NINF = _float_t('-inf'); _NAN = _float_t('nan')\n");
+    printf("_copysign = _math.copysign; _serr = _struct.error\n");
+    if (has_float && !opt_float_eval_double) {
+        printf("def _f32(x, _pk=_pkf, _up=_upf, _O=_OverflowError, _E=_serr, _I=_INF, _N=_NINF):\n");
+        printf("    try: return _up(_pk(x))[0]\n");
+        printf("    except (_O, _E): return _I if x > 0 else _N\n");
+        printf("def _fdiv32(a, b, _pk=_pkf, _up=_upf, _Z=_ZeroDivisionError, _O=_OverflowError, _E=_serr, _I=_INF, _N=_NAN, _cs=_copysign):\n");
+        printf("    try: return _up(_pk(a / b))[0]\n");
+        printf("    except _Z:\n");
+        printf("        if a == 0.0 or a != a: return _N\n");
+        printf("        return _cs(_I, _cs(1.0, a) * _cs(1.0, b))\n");
+        printf("    except (_O, _E): return _cs(_I, _cs(1.0, a) * _cs(1.0, b))\n");
     } else {
         printf("_f32 = _float_t\n");
     }
-    printf("_S_f = _struct.Struct('<f'); _pf = _S_f.pack_into; _uf = _S_f.unpack_from\n");
-    printf("_S_d = _struct.Struct('<d'); _pd = _S_d.pack_into; _ud = _S_d.unpack_from\n");
     if (!opt_no_asan) {
         printf("def _rf(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
         printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _f32(_uf(b, o)[0])\n");
+        printf("        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _uf(b, o)[0]\n");
         printf("    _mem_err(p, bid, o, 4, 0)\n");
         printf("def _wf(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
         printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pf(b, o, v); return _f32(v)\n");
+        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("            try: _pf(b, o, v); return _uf(b, o)[0]\n");
+        printf("            except (_OverflowError, _serr): v = _INF if v > 0 else _NINF; _pf(b, o, v); return v\n");
         printf("    _mem_err(p, bid, o, 4, 1)\n");
         printf("def _rF(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
@@ -10922,17 +10915,19 @@ void emit_float_runtime() {
         printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7): _pd(b, o, v); return _float_t(v)\n");
         printf("    _mem_err(p, bid, o, 8, 1)\n");
     } else {
-        printf("def _rf(p): return _f32(_uf(_M, p)[0])\n");
-        printf("def _wf(p, v): _pf(_M, p, v); return _f32(v)\n");
+        printf("def _rf(p): return _uf(_M, p)[0]\n");
+        printf("def _wf(p, v):\n");
+        printf("    try: _pf(_M, p, v); return _uf(_M, p)[0]\n");
+        printf("    except (_OverflowError, _serr): v = _INF if v > 0 else _NINF; _pf(_M, p, v); return v\n");
         printf("def _rF(p): return _ud(_M, p)[0]\n");
         printf("def _wF(p, v): _pd(_M, p, v); return _float_t(v)\n");
     }
-    printf("def _fdiv(a, b):\n");
-    printf("    if b == 0.0:\n");
-    printf("        if a == 0.0 or _math.isnan(a):\n");
-    printf("            return _float_t('nan')\n");
-    printf("        return _math.copysign(_float_t('inf'), _math.copysign(1.0, a) * _math.copysign(1.0, b))\n");
-    printf("    return a / b\n");
+    printf("def _mpre_f(r, w, a, d): return w(a, r(a) + d)\n");
+    printf("def _fdiv(a, b, _Z=_ZeroDivisionError, _I=_INF, _N=_NAN, _cs=_copysign):\n");
+    printf("    try: return a / b\n");
+    printf("    except _Z:\n");
+    printf("        if a == 0.0 or a != a: return _N\n");
+    printf("        return _cs(_I, _cs(1.0, a) * _cs(1.0, b))\n");
     printf("def _sqrt(x):\n    try: return _math.sqrt(x)\n    except _ValueError: return _float_t('nan')\n");
     printf("def _sin(x):\n    try: return _math.sin(x)\n    except _ValueError: return _float_t('nan')\n");
     printf("def _cos(x):\n    try: return _math.cos(x)\n    except _ValueError: return _float_t('nan')\n");

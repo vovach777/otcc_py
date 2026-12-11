@@ -83,13 +83,20 @@ def test_float_eval_double_and_numpy_policy():
     assert b"import numpy" not in py_fe
     assert rr.returncode == 0 and len(rr.stdout) == 3691
 
-    # 4. Float program without numpy gives clear RuntimeError mentioning --float-eval=double
-    arith = open(os.path.join(ROOT, "research/claude/c89_probe/float/of_arith.c"), "rb").read()
-    py_ar, rr = compile_and_run(arith, prefix=blocker)
-    assert b"_F0 = _f32(" in py_ar, "expected hoisted float32 literal constant _F0"
-    assert rr.returncode != 0
-    err = rr.stderr.decode("utf-8", "replace")
-    assert "numpy" in err.lower() and "--float-eval=double" in err, err
+    # 4. Float programs work without numpy (struct backend) with zero numpy import
+    for rel in (
+        "research/claude/c89_probe/float/of_arith.c",
+        "research/claude/c89_probe/float/of_memory.c",
+        "research/claude/c89_probe/float/of_math.c",
+        "research/claude/c89_probe/float/sloane_2frames.c",
+    ):
+        p = os.path.join(ROOT, rel)
+        exp = open(p[:-2] + ".expected", "rb").read()
+        src = open(p, "rb").read()
+        py_code, rr = compile_and_run(src, prefix=blocker)
+        assert b"import numpy" not in py_code, f"unexpected numpy import in {rel}"
+        assert rr.returncode == 0, f"{rel} failed without numpy: {rr.stderr.decode('utf-8', 'replace')}"
+        assert rr.stdout == exp, f"{rel} mismatch without numpy" 
 
 
 def test_float_printf_and_uac():
@@ -111,9 +118,50 @@ def test_float_printf_and_uac():
     assert rr.stdout == b"0 1 0x1p+0 0X1.8P+0 1.00000 +0003.50    1.25\nhello puts\n", rr.stdout
 
 
+
+
+def test_ieee_edge_cases_vs_gcc():
+    import tempfile
+    c_src = (
+        b'#include <stdio.h>\n'
+        b'int main(void) {\n'
+        b'    float zf = 0.0f, nzf = -0.0f, pf = 1.0f, nf = -1.0f;\n'
+        b'    double zd = 0.0, nzd = -0.0, pd = 1.0, nd = -1.0;\n'
+        b'    float f1 = pf / zf, f2 = zf / zf, f3 = nf / zf, f4 = pf / nzf;\n'
+        b'    double d1 = pd / zd, d2 = zd / zd, d3 = nd / zd, d4 = pd / nzd;\n'
+        b'    float ov1 = 3e38f * 10.0f, ov2 = -3e38f * 10.0f;\n'
+        b'    float big = 16777216.0f;\n'
+        b'    float big1 = big + 1.0f;\n'
+        b'    float big2 = big; ++big2;\n'
+        b'    float big3 = big; float *bp = &big3; float rpre = ++(*bp);\n'
+        b'    float m01 = 0.1f * 3.0f;\n'
+        b'    float cd = 1.0f; cd /= zf;\n'
+        b'    double cdd = -1.0; cdd /= zd;\n'
+        b'    printf("fdiv: %.1f %d %.1f %.1f\\n", f1, f2 != f2, f3, f4);\n'
+        b'    printf("ddiv: %.1f %d %.1f %.1f\\n", d1, d2 != d2, d3, d4);\n'
+        b'    printf("ov: %.1f %.1f\\n", ov1, ov2);\n'
+        b'    printf("prec: %.1f %.1f %.1f %.1f %.9f\\n", big1, big2, big3, rpre, m01);\n'
+        b'    printf("cdiv: %.1f %.1f\\n", cd, cdd);\n'
+        b'    return 0;\n'
+        b'}\n'
+    )
+    with tempfile.TemporaryDirectory() as td:
+        c_path = os.path.join(td, "edge.c")
+        exe = os.path.join(td, "edge")
+        open(c_path, "wb").write(c_src)
+        subprocess.run(["gcc", "-O2", c_path, "-o", exe], check=True)
+        gcc_out = subprocess.run([exe], capture_output=True, check=True).stdout
+    blocker = b"import sys; sys.modules['numpy'] = None\n"
+    for flags in ([], ["--compact"], ["--no-asan"]):
+        _, rr = compile_and_run(c_src, flags=flags, prefix=blocker)
+        assert rr.returncode == 0, f"edge {flags} rc={rr.returncode}: {rr.stderr.decode()}"
+        assert rr.stdout == gcc_out, f"edge {flags} mismatch: got {rr.stdout!r} exp {gcc_out!r}"
+
+
 if __name__ == "__main__":
     test_probes()
     test_a1_a2_edge_cases()
     test_float_eval_double_and_numpy_policy()
     test_float_printf_and_uac()
+    test_ieee_edge_cases_vs_gcc()
     print("test_float: ALL OK")
