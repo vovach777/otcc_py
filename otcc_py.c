@@ -351,6 +351,7 @@ int opt_strip;
 int opt_no_asan;
 int opt_heap_mb;
 int opt_stack_mb;
+int opt_mem_reserve_mb;
 int opt_indent;
 int opt_compact;
 unsigned char *out_buf;
@@ -11095,13 +11096,57 @@ void emit_runtime() {
     printf("_FILES = [None]\n\n");
     printf("_ASAN = %d\n", opt_no_asan ? 0 : 1);
     printf("_STRS = {}\n");
+    printf("def _mem_avail():\n");
+    printf("    p = _os.environ.get('OTCC_MEMINFO', '/proc/meminfo')\n");
+    printf("    if not p: return -1\n");
+    printf("    try:\n");
+    printf("        with _open(p, 'r') as f:\n");
+    printf("            for line in f:\n");
+    printf("                if line.startswith('MemAvailable:'):\n");
+    printf("                    return _int(line.split()[1]) * 1024\n");
+    printf("    except (_OSError, _ValueError, _IndexError):\n");
+    printf("        pass\n");
+    printf("    return -1\n\n");
     if (!opt_no_asan) {
+        printf("_HEAP_MAX = %d * 1048576\n", opt_heap_mb);
+        printf("_HEAP_USED = [0]\n");
+        printf("_MEM_RES = %d\n", opt_mem_reserve_mb >= 0 ? opt_mem_reserve_mb * 1048576 : -1);
+        printf("_MEM_SINCE = [0]\n");
+        printf("_MEM_AV = [-2]\n");
+        printf("_MEM_AV0 = [-2]\n");
         printf("_STK_SZ = %d * 1048576\n", opt_stack_mb);
         printf("_STK_USED = [0]\n");
         printf("_BLK = [None]\n");
         printf("_BKIND = [0]\n");
         printf("_BINFO = [None]\n");
         printf("_LIVE = {}\n\n");
+        printf("def _asan_mem_chk(sz, kind):\n");
+        printf("    global _MEM_RES\n");
+        printf("    if kind == 1 and _HEAP_MAX and _HEAP_USED[0] + sz > _HEAP_MAX:\n");
+        printf("        av = _HEAP_MAX - _HEAP_USED[0]\n");
+        printf("        raise _RuntimeError(f'out of memory: {(av if av > 0 else 0) // 1048576} MiB available, request {sz}')\n");
+        printf("    if kind not in (1, 2) or sz <= 0:\n");
+        printf("        return\n");
+        printf("    _MEM_SINCE[0] += sz\n");
+        printf("    if _MEM_AV[0] == -1:\n");
+        printf("        return\n");
+        printf("    if _MEM_AV[0] == -2 or _MEM_SINCE[0] >= 262144 or sz >= 262144 or (_MEM_RES >= 0 and _MEM_AV[0] - _MEM_SINCE[0] < _MEM_RES):\n");
+        printf("        av = _mem_avail()\n");
+        printf("        if av < 0:\n");
+        printf("            _MEM_AV[0] = -1\n");
+        printf("            return\n");
+        printf("        if _MEM_AV0[0] == -2:\n");
+        printf("            _MEM_AV0[0] = av\n");
+        printf("        if _MEM_RES < 0:\n");
+        printf("            r = av // 10\n");
+        printf("            _MEM_RES = r if r > 33554432 else 33554432\n");
+        printf("        eff = av - (_HEAP_USED[0] + _STK_USED[0]) if ('OTCC_MEMINFO' in _os.environ and av == _MEM_AV0[0]) else av\n");
+        printf("        _MEM_AV[0] = eff\n");
+        printf("        _MEM_SINCE[0] = 0\n");
+        printf("        if eff - sz < _MEM_RES:\n");
+        printf("            if kind == 2:\n");
+        printf("                raise _RuntimeError('stack overflow')\n");
+        printf("            raise _RuntimeError(f'out of memory: {(eff if eff > 0 else 0) // 1048576} MiB available, request {sz}')\n\n");
 
         printf("def _mem_err(p, bid, off, sz, is_wr):\n");
         printf("    op = 'write' if is_wr else 'read'\n");
@@ -11226,6 +11271,7 @@ void emit_runtime() {
 
         printf("def _alloc(n, kind, ln=0):\n");
         printf("    sz = n if n > 0 else 0\n");
+        printf("    _asan_mem_chk(sz, kind)\n");
         printf("    buf = _bytearray(sz)\n");
         printf("    bid = _len(_BLK)\n");
         printf("    _BLK.append(buf)\n");
@@ -11233,6 +11279,7 @@ void emit_runtime() {
         printf("    _BINFO.append((sz, ln))\n");
         printf("    if kind == 1:\n");
         printf("        _LIVE[bid] = (sz, ln)\n");
+        printf("        _HEAP_USED[0] += sz\n");
         printf("    return (bid << 32) | 2147483648\n\n");
 
         printf("def _galloc(n):\n");
@@ -11273,6 +11320,7 @@ void emit_runtime() {
         printf("    if off != 0:\n");
         printf("        raise _RuntimeError(f'[ASan] invalid free of interior pointer (offset {off}) at C line {_ln}')\n");
         printf("    _LIVE.pop(bid, None)\n");
+        printf("    _HEAP_USED[0] -= _BINFO[bid][0]\n");
         printf("    _BKIND[bid] = -1\n");
         printf("    _BLK[bid] = None\n\n");
 
@@ -11346,7 +11394,10 @@ void emit_runtime() {
         printf("_HEAP_MAX = %d * 1048576\n", opt_heap_mb);
         printf("_STK_SZ = %d * 1048576\n", opt_stack_mb);
         printf("_STK_END = 4096 + _STK_SZ\n");
-        printf("_MEM_MAX = _STK_END + _HEAP_MAX\n");
+        printf("_MEM_MAX = (_STK_END + _HEAP_MAX) if _HEAP_MAX else 0\n");
+        printf("_MEM_RES = %d\n", opt_mem_reserve_mb >= 0 ? opt_mem_reserve_mb * 1048576 : -1);
+        printf("_MEM_NO = [0]\n");
+        printf("_MEM_AV0 = [-2]\n");
         printf("_M = _bytearray(65536)\n");
         printf("_Z256 = _bytes(262144)\n");
         printf("_SP = [4096]\n");
@@ -11360,15 +11411,31 @@ void emit_runtime() {
         printf("\n");
 
         printf("def _grow(need):\n");
-        printf("    if need > _MEM_MAX:\n");
+        printf("    global _MEM_RES\n");
+        printf("    if _MEM_MAX and need > _MEM_MAX:\n");
         printf("        return 0\n");
         printf("    cur = _len(_M)\n");
         printf("    if need <= cur:\n");
         printf("        return 1\n");
         printf("    step = 262144 if cur < 4194304 else 2097152\n");
         printf("    nl = (need + step - 1) & ~(step - 1)\n");
-        printf("    if nl > _MEM_MAX:\n");
+        printf("    if _MEM_MAX and nl > _MEM_MAX:\n");
         printf("        nl = _MEM_MAX\n");
+        printf("    if not _MEM_NO[0]:\n");
+        printf("        av = _mem_avail()\n");
+        printf("        if av < 0:\n");
+        printf("            _MEM_NO[0] = 1\n");
+        printf("        else:\n");
+        printf("            if _MEM_AV0[0] == -2:\n");
+        printf("                _MEM_AV0[0] = av\n");
+        printf("            if _MEM_RES < 0:\n");
+        printf("                r = av // 10\n");
+        printf("                _MEM_RES = r if r > 33554432 else 33554432\n");
+        printf("            eff = av - (cur - 65536) if ('OTCC_MEMINFO' in _os.environ and av == _MEM_AV0[0]) else av\n");
+        printf("            if eff - (nl - cur) < _MEM_RES:\n");
+        printf("                if eff - (need - cur) < _MEM_RES:\n");
+        printf("                    return 0\n");
+        printf("                nl = need\n");
         printf("    rem = nl - cur\n");
         printf("    while rem >= 262144:\n");
         printf("        _M.extend(_Z256)\n");
@@ -11464,7 +11531,7 @@ void emit_runtime() {
         printf("    p = _SP[0]\n");
         printf("    np = p + (((n + 15) & ~15) if n > 0 else 16)\n");
         printf("    if np > _STK_END: raise _RuntimeError('stack overflow')\n");
-        printf("    if np > _len(_M): _grow(np)\n");
+        printf("    if np > _len(_M) and not _grow(np): raise _RuntimeError('stack overflow')\n");
         printf("    _SP[0] = np\n");
         printf("    if n > 0: _M[p:p + n] = _bytes(n)\n");
         printf("    return p\n\n");
@@ -11971,20 +12038,23 @@ void emit_runtime() {
     printf("            msg = 'stack overflow'\n");
     printf("        else:\n");
     printf("            msg = _str_t(e)\n");
-    printf("        _sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n");
+    printf("        if msg.startswith('out of memory:'):\n");
+    printf("            _sys.stderr.write(f'{msg} at {cfile}:{cline}\\n')\n");
+    printf("        else:\n");
+    printf("            _sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\\n')\n");
     printf("        _sys.exit(1)\n");
     printf("    _flush_out()\n");
     printf("    if _isinstance(rc, _int) and rc != 0:\n");
     printf("        _sys.exit(rc)\n");
     if (!opt_no_asan) {
         printf("    _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))\n\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else if (has_heap) {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -12142,20 +12212,20 @@ int emit_compact_runtime() {
 
     printf("#!/usr/bin/env python3\n");
     if (u_mem) {
-        if (u_out || u_argv) printf("import os as _os,struct as _struct,sys as _sys\n");
-        else printf("import struct as _struct,sys as _sys\n");
+        printf("import os as _os,struct as _struct,sys as _sys\n");
     } else {
         if (u_out || u_argv) printf("import os as _os,sys as _sys\n");
         else printf("import sys as _sys\n");
     }
-    printf("_len,_int,_str_t,_bytes,_bytearray,_isinstance,_hasattr,_chr,_ord,_format,_open,_frozenset,_min,_enumerate,_OSError,_BrokenPipeError,_KeyboardInterrupt,_TypeError,_Exception=len,int,str,bytes,bytearray,isinstance,hasattr,chr,ord,format,open,frozenset,min,enumerate,OSError,BrokenPipeError,KeyboardInterrupt,TypeError,Exception\n");
+    printf("_len,_int,_str_t,_bytes,_bytearray,_isinstance,_hasattr,_chr,_ord,_format,_open,_frozenset,_min,_enumerate,_OSError,_ValueError,_IndexError,_BrokenPipeError,_KeyboardInterrupt,_TypeError,_Exception=len,int,str,bytes,bytearray,isinstance,hasattr,chr,ord,format,open,frozenset,min,enumerate,OSError,ValueError,IndexError,BrokenPipeError,KeyboardInterrupt,TypeError,Exception\n");
     { int rlim = opt_stack_mb * 4096; if (rlim < 20000) rlim = 20000; if (rlim > 100000) rlim = 100000; printf("_sys.setrecursionlimit(%d)\n", rlim); }
     if (u_mem) {
         printf("_I32='i';_U32='I';_FMTSZ={'b':1,'B':1,'h':2,'H':2,'i':4,'I':4,'q':8,'Q':8}\n");
         printf("_pb=_struct.Struct('<b').pack_into;_ub=_struct.Struct('<b').unpack_from;_ph=_struct.Struct('<h').pack_into;_uh=_struct.Struct('<h').unpack_from;_pH=_struct.Struct('<H').pack_into;_uH=_struct.Struct('<H').unpack_from;_pi=_struct.Struct('<i').pack_into;_ui=_struct.Struct('<i').unpack_from;_pI=_struct.Struct('<I').pack_into;_uI=_struct.Struct('<I').unpack_from;_pq=_struct.Struct('<q').pack_into;_uq=_struct.Struct('<q').unpack_from;_pQ=_struct.Struct('<Q').pack_into;_uQ=_struct.Struct('<Q').unpack_from\n");
         int u_heap = u_malloc || u_calloc || u_free || u_realloc;
-        printf("_HEAP_MAX=%d*1048576;_STK_SZ=%d*1048576;_STK_END=4096+_STK_SZ;_MEM_MAX=_STK_END+_HEAP_MAX;_M=_bytearray(65536);_Z256=_bytes(262144);_SP=[4096];_BRK=_STK_END;_STRS={}\n", opt_heap_mb, opt_stack_mb);
-        printf("def _grow(nd):\n if nd>_MEM_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n st=262144 if c<4194304 else 2097152;nl=(nd+st-1)&~(st-1)\n if nl>_MEM_MAX:nl=_MEM_MAX\n r=nl-c\n while r>=262144:_M.extend(_Z256);r-=262144\n if r:_M.extend(_bytes(r))\n return 1\n");
+        printf("_HEAP_MAX=%d*1048576;_STK_SZ=%d*1048576;_STK_END=4096+_STK_SZ;_MEM_MAX=(_STK_END+_HEAP_MAX) if _HEAP_MAX else 0;_MEM_RES=%d;_MEM_NO=[0];_MEM_AV0=[-2];_M=_bytearray(65536);_Z256=_bytes(262144);_SP=[4096];_BRK=_STK_END;_STRS={}\n", opt_heap_mb, opt_stack_mb, opt_mem_reserve_mb >= 0 ? opt_mem_reserve_mb * 1048576 : -1);
+        printf("def _mem_avail():\n p=_os.environ.get('OTCC_MEMINFO','/proc/meminfo')\n if not p:return -1\n try:\n  with _open(p,'r') as f:\n   for l in f:\n    if l.startswith('MemAvailable:'):return _int(l.split()[1])*1024\n except (_OSError,_ValueError,_IndexError):pass\n return -1\n");
+        printf("def _grow(nd):\n global _MEM_RES\n if _MEM_MAX and nd>_MEM_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n st=262144 if c<4194304 else 2097152;nl=(nd+st-1)&~(st-1)\n if _MEM_MAX and nl>_MEM_MAX:nl=_MEM_MAX\n if not _MEM_NO[0]:\n  av=_mem_avail()\n  if av<0:_MEM_NO[0]=1\n  else:\n   if _MEM_AV0[0]==-2:_MEM_AV0[0]=av\n   if _MEM_RES<0:r=av//10;_MEM_RES=r if r>33554432 else 33554432\n   ef=av-(c-65536) if ('OTCC_MEMINFO' in _os.environ and av==_MEM_AV0[0]) else av\n   if ef-(nl-c)<_MEM_RES:\n    if ef-(nd-c)<_MEM_RES:return 0\n    nl=nd\n r=nl-c\n while r>=262144:_M.extend(_Z256);r-=262144\n if r:_M.extend(_bytes(r))\n return 1\n");
         if (u_heap) {
             printf("_FB={};_BM=0;_FS={};_FE={}\n");
             printf("def _fbin(sz):\n if sz<256:return(sz>>4)-2\n fl=sz.bit_length()-1;return 14+((fl-8)<<3)+((sz>>(fl-3))&7)\n");
@@ -12164,7 +12234,7 @@ int emit_compact_runtime() {
             printf("def _alloc(n):\n global _BRK,_BM\n tot=((n+15)&~15)+16 if n>0 else 32\n si=(tot>>4)-2 if tot<256 else _fbin(tot+(1<<(tot.bit_length()-4))-1)\n m=_BM>>si\n if m:\n  bi=si+(m&-m).bit_length()-1;b=_FB[bi];blk=b.popitem()[0]\n  if not b:_BM&=~(1<<bi)\n  ftot=_FS.pop(blk);del _FE[blk+ftot];rem=ftot-tot\n  if rem>=32:_fadd(blk+tot,rem);ftot=tot\n  _pq(_M,blk,ftot);return blk+16\n nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
         }
         printf("def _galloc(n):\n global _BRK\n tot=((n+15)&~15)+16 if n>0 else 32;nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
-        if (u_salloc || u_slot) printf("def _salloc(n,_x=None):\n p=_SP[0];np=p+(((n+15)&~15) if n>0 else 16)\n if np>_STK_END:raise _Exception('stack overflow')\n if np>_len(_M):_grow(np)\n _SP[0]=np\n if n>0:_M[p:p+n]=_bytes(n)\n return p\n");
+        if (u_salloc || u_slot) printf("def _salloc(n,_x=None):\n p=_SP[0];np=p+(((n+15)&~15) if n>0 else 16)\n if np>_STK_END:raise _Exception('stack overflow')\n if np>_len(_M) and not _grow(np):raise _Exception('stack overflow')\n _SP[0]=np\n if n>0:_M[p:p+n]=_bytes(n)\n return p\n");
         printf("def _rb(p):v=_M[p];return v-256 if v>127 else v\n");
         printf("def _wb(p,v):_M[p]=v&255;return v\n");
         printf("def _rB(p):return _M[p]\n");
@@ -12252,8 +12322,9 @@ int main(int argc, char **argv) {
     opt_pedantic = 0;
 
     opt_no_asan = 1;
-    opt_heap_mb = 256;
+    opt_heap_mb = 0;
     opt_stack_mb = 8;
+    opt_mem_reserve_mb = -1;
     opt_indent = 4;
     opt_compact = 0;
     opt_float_eval_double = 0;
@@ -12280,6 +12351,13 @@ int main(int argc, char **argv) {
                 int sv = 0; int sk = 8;
                 while (argv[ei][sk] >= '0' && argv[ei][sk] <= '9') { sv = sv * 10 + (argv[ei][sk] - '0'); sk++; }
                 if (sv >= 1 && argv[ei][sk] == 0) opt_stack_mb = sv;
+            }
+            else if (argv[ei][0] == '-' && argv[ei][1] == '-' && argv[ei][2] == 'm' && argv[ei][3] == 'e' && argv[ei][4] == 'm' && argv[ei][5] == '-' && argv[ei][6] == 'r' && argv[ei][7] == 'e' && argv[ei][8] == 's' && argv[ei][9] == 'e' && argv[ei][10] == 'r' && argv[ei][11] == 'v' && argv[ei][12] == 'e' && argv[ei][13] == '=') {
+                int rv = 0; int rk = 14;
+                if (argv[ei][rk] >= '0' && argv[ei][rk] <= '9') {
+                    while (argv[ei][rk] >= '0' && argv[ei][rk] <= '9') { rv = rv * 10 + (argv[ei][rk] - '0'); rk++; }
+                    if (argv[ei][rk] == 0) opt_mem_reserve_mb = rv;
+                }
             }
             ei++;
         }
@@ -12521,9 +12599,25 @@ int main(int argc, char **argv) {
     int ai = 1;
     while (ai < argc) {
         if (argv[ai][0] == '-' && argv[ai][1] == '-') {
-            if (argv[ai][2] == 'm') {
+            if (argv[ai][2] == 'm' && argv[ai][3] == 'o') {
                 out_mode = 1;
                 if (ai + 1 < argc) { ai++; arg_mod_idx = ai; }
+            } else if (argv[ai][2] == 'm' && argv[ai][3] == 'e' && argv[ai][4] == 'm' && argv[ai][5] == '-' && argv[ai][6] == 'r' && argv[ai][7] == 'e' && argv[ai][8] == 's' && argv[ai][9] == 'e' && argv[ai][10] == 'r' && argv[ai][11] == 'v' && argv[ai][12] == 'e' && argv[ai][13] == '=') {
+                int rv = 0;
+                int rk = 14;
+                if (argv[ai][rk] < '0' || argv[ai][rk] > '9') {
+                    fprintf(stderr, "error: invalid --mem-reserve value '%s'\n", argv[ai]);
+                    return 1;
+                }
+                while (argv[ai][rk] >= '0' && argv[ai][rk] <= '9') {
+                    rv = rv * 10 + (argv[ai][rk] - '0');
+                    rk++;
+                }
+                if (argv[ai][rk] != 0) {
+                    fprintf(stderr, "error: invalid --mem-reserve value '%s'\n", argv[ai]);
+                    return 1;
+                }
+                opt_mem_reserve_mb = rv;
             } else if (argv[ai][2] == 'u') {
                 out_mode = 2;
             } else if (argv[ai][2] == 's' && argv[ai][3] == 'r') {

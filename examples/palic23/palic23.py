@@ -29,10 +29,25 @@ _FILES = [None]
 
 _ASAN = 0
 _STRS = {}
-_HEAP_MAX = 256 * 1048576
+def _mem_avail():
+    p = _os.environ.get('OTCC_MEMINFO', '/proc/meminfo')
+    if not p: return -1
+    try:
+        with _open(p, 'r') as f:
+            for line in f:
+                if line.startswith('MemAvailable:'):
+                    return _int(line.split()[1]) * 1024
+    except (_OSError, _ValueError, _IndexError):
+        pass
+    return -1
+
+_HEAP_MAX = 0 * 1048576
 _STK_SZ = 8 * 1048576
 _STK_END = 4096 + _STK_SZ
-_MEM_MAX = _STK_END + _HEAP_MAX
+_MEM_MAX = (_STK_END + _HEAP_MAX) if _HEAP_MAX else 0
+_MEM_RES = -1
+_MEM_NO = [0]
+_MEM_AV0 = [-2]
 _M = _bytearray(65536)
 _Z256 = _bytes(262144)
 _SP = [4096]
@@ -43,15 +58,31 @@ _FS = {}
 _FE = {}
 
 def _grow(need):
-    if need > _MEM_MAX:
+    global _MEM_RES
+    if _MEM_MAX and need > _MEM_MAX:
         return 0
     cur = _len(_M)
     if need <= cur:
         return 1
     step = 262144 if cur < 4194304 else 2097152
     nl = (need + step - 1) & ~(step - 1)
-    if nl > _MEM_MAX:
+    if _MEM_MAX and nl > _MEM_MAX:
         nl = _MEM_MAX
+    if not _MEM_NO[0]:
+        av = _mem_avail()
+        if av < 0:
+            _MEM_NO[0] = 1
+        else:
+            if _MEM_AV0[0] == -2:
+                _MEM_AV0[0] = av
+            if _MEM_RES < 0:
+                r = av // 10
+                _MEM_RES = r if r > 33554432 else 33554432
+            eff = av - (cur - 65536) if ('OTCC_MEMINFO' in _os.environ and av == _MEM_AV0[0]) else av
+            if eff - (nl - cur) < _MEM_RES:
+                if eff - (need - cur) < _MEM_RES:
+                    return 0
+                nl = need
     rem = nl - cur
     while rem >= 262144:
         _M.extend(_Z256)
@@ -145,7 +176,7 @@ def _salloc(n, _x=None):
     p = _SP[0]
     np = p + (((n + 15) & ~15) if n > 0 else 16)
     if np > _STK_END: raise _RuntimeError('stack overflow')
-    if np > _len(_M): _grow(np)
+    if np > _len(_M) and not _grow(np): raise _RuntimeError('stack overflow')
     _SP[0] = np
     if n > 0: _M[p:p + n] = _bytes(n)
     return p
@@ -598,13 +629,16 @@ def _run_main(fn, nparams):
             msg = 'stack overflow'
         else:
             msg = _str_t(e)
-        _sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
+        if msg.startswith('out of memory:'):
+            _sys.stderr.write(f'{msg} at {cfile}:{cline}\n')
+        else:
+            _sys.stderr.write(f'{cfile}:{cline}: in {cfunc}(): runtime error: {msg}\n')
         _sys.exit(1)
     _flush_out()
     if _isinstance(rc, _int) and rc != 0:
         _sys.exit(rc)
 
-__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = _sys._getframe().f_lineno

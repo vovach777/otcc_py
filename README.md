@@ -22,7 +22,7 @@ python3 otcc_py.py --trap --src prog.c < prog.c > prog.py  # trap signed int32 &
 python3 otcc_py.py -DN=1023 -I incdir --pedantic --Werror prog.c > prog.py  # -D/-U/-I, --pedantic, --Werror
 python3 otcc_py.py --strip prog.c > prog.py            # omit _LMAP for cleaner standalone output
 python3 otcc_py.py --asan prog.c > prog.py             # enable ASan/LSan memory checks (alias: -fsanitize=address)
-python3 otcc_py.py --heap=256 --stack=8 prog.c > prog.py  # set heap (default 256 MiB) and stack (default 8 MiB) limits
+python3 otcc_py.py --heap=256 --stack=8 --mem-reserve=32 prog.c > prog.py  # explicit heap/stack limits & OOM reserve (MiB)
 python3 otcc_py.py --no-asan prog.c > prog.py          # silent compatibility alias (fast mode is the default)
 python3 otcc_py.py --no-inline prog.c > prog.py        # emit runtime helper calls & keep inline functions as calls
 python3 otcc_py.py --indent=2 prog.c > prog.py         # custom indentation width (default 4, min 1)
@@ -76,7 +76,7 @@ Not supported: `struct`, `union`, `enum`, `long long`, `goto`, general pointers 
 - **Память и `sizeof` (x86-64 psABI):** округление вверх к контейнеру `memoryview`: `<= 8` → `'b'/'B'` (1 Б), `<= 16` → `'h'/'H'` (2 Б), `<= 32` → `_I32/_U32` (4 Б), `<= 64` → `'q'/'Q'` (8 Б). Например, `sizeof(_BitInt(30)) == 4`, `sizeof(_BitInt(33)) == 8`.
 - **Правила преобразований (C23 6.3.1.1 / 6.3.1.8):** на `_BitInt(N)` integer promotions не действуют (`unsigned _BitInt(8) 200 + 100 == 44`, тогда как `unsigned char` продвигается к `int` → `300`). В смешанных операциях побеждает большая ширина `N`; при равной ширине побеждает беззнаковый; при равной ширине стандартный тип имеет более высокий ранг, чем `_BitInt` (`unsigned _BitInt(32) + int` → `unsigned int`, `_BitInt(40) + unsigned int` → `_BitInt(40)`).
 
-## Модель памяти и два режима (v9.2)
+## Модель памяти и два режима (v9.3)
 
 В `otcc_py` два режима памяти: **быстрый плоский режим по умолчанию** и **санитайзерный режим `--asan`** (алиас `-fsanitize=address`). Рекомендуется проверять и отлаживать программы с `--asan`, а для быстрого прогона использовать режим по умолчанию.
 
@@ -88,9 +88,9 @@ Not supported: `struct`, `union`, `enum`, `long long`, `goto`, general pointers 
 |---|---|---|
 | Страница `NULL` | `[0 .. 4096)` | Защитный зазор; адрес `0` никогда не выдаётся аллокаторами |
 | Стек C (`_SP`) | `[4096 .. 4096 + _STK_SZ)` | Локальные массивы и переменные с взятым `&`; сброс кадра за $O(1)$ в `finally: _SP[0] = _sp0`. По умолчанию **8 МиБ** (как в Linux), задаётся `--stack=МиБ` |
-| Статика и куча TLSF | `[_STK_END .. _STK_END + _HEAP_MAX)` | Глобальные/статические массивы и строковые литералы (`_galloc`), далее динамическая куча TLSF $O(1)$ (объединение смежных свободных блоков, расщепление, сжатие `_BRK`, in-place `realloc`; при нехватке памяти возвращает `NULL`). По умолчанию **256 МиБ**, задаётся `--heap=МиБ` |
+| Статика и куча TLSF | `[_STK_END .. _STK_END + _HEAP_MAX)` | Глобальные/статические массивы и строковые литералы (`_galloc`), далее динамическая куча TLSF $O(1)$ (объединение смежных свободных блоков, расщепление, сжатие `_BRK`, in-place `realloc`; при нехватке памяти возвращает `NULL`). По умолчанию ограничена по `MemAvailable` из `/proc/meminfo` (или без предела, если файла нет); жёсткий лимит задаётся `--heap=МиБ` |
 
-`_M` стартует с 64 КиБ и растёт чанками по мере обращения (не сдвигая адреса). Если программа не вызывает `malloc`/`calloc`/`realloc`/`free`, код аллокатора TLSF в выходной `.py` не эмитится.
+`_M` стартует с 64 КиБ и растёт чанками по мере обращения (не сдвигая адреса). Перед каждым ростом `_M` (включая стек; в `--asan` — не чаще раза на 256 КиБ выделенного) проверяется `MemAvailable` из `/proc/meminfo` (переопределяется переменной `OTCC_MEMINFO`): если после роста остаётся меньше запаса `max(32 МиБ, 10% от MemAvailable на старте)` (переопределяется `--mem-reserve=МиБ`), в выделении отказывается (`malloc`/`calloc`/`realloc` возвращают `NULL`, стек даёт `stack overflow`, а `--asan` завершается с `out of memory: <avail> MiB available, request <n> at file.c:line`). Если `/proc/meminfo` или `MemAvailable` отсутствует, куча не ограничена («резиновая»), пока не задан явный `--heap=МиБ`. Если программа не вызывает `malloc`/`calloc`/`realloc`/`free`, код аллокатора TLSF в выходной `.py` не эмитится.
 
 ### Что проверяет только `--asan` (`-fsanitize=address`), а что проходит молча по умолчанию
 
