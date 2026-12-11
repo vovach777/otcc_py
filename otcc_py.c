@@ -11311,8 +11311,10 @@ void emit_runtime() {
         printf("_HEAP_MAX = %d * 1048576\n", opt_heap_mb);
         printf("_M = _bytearray(_min(65536, _HEAP_MAX))\n");
         printf("_BRK = 4096\n");
-        printf("_FL = {}\n");
-        printf("_FLB = []\n\n");
+        printf("_FB = {}\n");
+        printf("_BM = 0\n");
+        printf("_FS = {}\n");
+        printf("_FE = {}\n\n");
 
         printf("def _grow(need):\n");
         printf("    if need > _HEAP_MAX:\n");
@@ -11344,40 +11346,69 @@ void emit_runtime() {
         printf("def _rQ(p): return _uQ(_M, p)[0]\n");
         printf("def _wQ(p, v): _pQ(_M, p, v & 18446744073709551615); return v\n\n");
 
+        printf("def _fbin(sz):\n");
+        printf("    if sz < 256: return (sz >> 4) - 2\n");
+        printf("    fl = sz.bit_length() - 1\n");
+        printf("    return 14 + ((fl - 8) << 3) + ((sz >> (fl - 3)) & 7)\n\n");
+
+        printf("def _fadd(blk, tot):\n");
+        printf("    global _BM\n");
+        printf("    _FS[blk] = tot\n");
+        printf("    _FE[blk + tot] = blk\n");
+        printf("    i = _fbin(tot)\n");
+        printf("    b = _FB.get(i)\n");
+        printf("    if b is None: _FB[i] = {blk: 1}\n");
+        printf("    else: b[blk] = 1\n");
+        printf("    _BM |= 1 << i\n\n");
+
+        printf("def _fdel(blk, tot):\n");
+        printf("    global _BM\n");
+        printf("    del _FS[blk]\n");
+        printf("    del _FE[blk + tot]\n");
+        printf("    i = _fbin(tot)\n");
+        printf("    b = _FB[i]\n");
+        printf("    del b[blk]\n");
+        printf("    if not b: _BM &= ~(1 << i)\n\n");
+
         printf("def _alloc(n):\n");
-        printf("    global _BRK\n");
-        printf("    if n < 16:\n");
-        printf("        asz = 16\n");
-        printf("    elif n <= 4096:\n");
-        printf("        asz = 16\n");
-        printf("        while asz < n: asz <<= 1\n");
+        printf("    global _BRK, _BM\n");
+        printf("    tot = ((n + 15) & ~15) + 16 if n > 0 else 32\n");
+        printf("    if tot < 256:\n");
+        printf("        si = (tot >> 4) - 2\n");
         printf("    else:\n");
-        printf("        asz = (n + 15) & ~15\n");
-        printf("    if asz <= 4096:\n");
-        printf("        fl = _FL.get(asz)\n");
-        printf("        if fl: return fl.pop()\n");
-        printf("    else:\n");
-        printf("        for i, (bsz, bp) in _enumerate(_FLB):\n");
-        printf("            if bsz >= asz:\n");
-        printf("                _FLB.pop(i)\n");
-        printf("                return bp\n");
-        printf("    need = _BRK + 16 + asz\n");
+        printf("        fl = tot.bit_length() - 1\n");
+        printf("        si = _fbin(tot + (1 << (fl - 3)) - 1)\n");
+        printf("    m = _BM >> si\n");
+        printf("    if m:\n");
+        printf("        bi = si + (m & -m).bit_length() - 1\n");
+        printf("        b = _FB[bi]\n");
+        printf("        blk = b.popitem()[0]\n");
+        printf("        if not b: _BM &= ~(1 << bi)\n");
+        printf("        ftot = _FS.pop(blk)\n");
+        printf("        del _FE[blk + ftot]\n");
+        printf("        rem = ftot - tot\n");
+        printf("        if rem >= 32:\n");
+        printf("            _fadd(blk + tot, rem)\n");
+        printf("            ftot = tot\n");
+        printf("        _pq(_M, blk, ftot)\n");
+        printf("        return blk + 16\n");
+        printf("    need = _BRK + tot\n");
         printf("    if not _grow(need):\n");
         printf("        return 0\n");
-        printf("    p = _BRK + 16\n");
-        printf("    _pq(_M, _BRK, asz)\n");
+        printf("    blk = _BRK\n");
+        printf("    _pq(_M, blk, tot)\n");
         printf("    _BRK = need\n");
-        printf("    return p\n\n");
+        printf("    return blk + 16\n\n");
 
         printf("def _galloc(n):\n");
         printf("    global _BRK\n");
-        printf("    asz = (n + 15) & ~15 if n > 0 else 16\n");
-        printf("    need = _BRK + 16 + asz\n");
+        printf("    tot = ((n + 15) & ~15) + 16 if n > 0 else 32\n");
+        printf("    need = _BRK + tot\n");
         printf("    if not _grow(need): return 0\n");
-        printf("    p = _BRK + 16\n");
-        printf("    _pq(_M, _BRK, asz)\n");
+        printf("    blk = _BRK\n");
+        printf("    _pq(_M, blk, tot)\n");
         printf("    _BRK = need\n");
-        printf("    return p\n\n");
+        printf("    return blk + 16\n\n");
 
         printf("def _salloc(n, _x=None):\n");
         printf("    p = _alloc(n)\n");
@@ -11392,23 +11423,60 @@ void emit_runtime() {
         printf("    return p\n\n");
 
         printf("def _free(p, _ln=0):\n");
+        printf("    global _BRK\n");
         printf("    if p == 0: return\n");
-        printf("    asz = _uq(_M, p - 16)[0]\n");
-        printf("    if asz <= 4096:\n");
-        printf("        fl = _FL.get(asz)\n");
-        printf("        if fl is None: _FL[asz] = [p]\n");
-        printf("        else: fl.append(p)\n");
+        printf("    blk = p - 16\n");
+        printf("    tot = _uq(_M, blk)[0]\n");
+        printf("    pb = _FE.get(blk)\n");
+        printf("    if pb is not None:\n");
+        printf("        pt = _FS[pb]\n");
+        printf("        _fdel(pb, pt)\n");
+        printf("        blk = pb\n");
+        printf("        tot += pt\n");
+        printf("    nb = blk + tot\n");
+        printf("    nt = _FS.get(nb)\n");
+        printf("    if nt is not None:\n");
+        printf("        _fdel(nb, nt)\n");
+        printf("        tot += nt\n");
+        printf("    if blk + tot == _BRK:\n");
+        printf("        _BRK = blk\n");
         printf("    else:\n");
-        printf("        _FLB.append((asz, p))\n\n");
+        printf("        _fadd(blk, tot)\n\n");
 
         printf("def _realloc(p, n, _ln=0):\n");
+        printf("    global _BRK\n");
         printf("    if p == 0: return _alloc(n)\n");
         printf("    if n <= 0: _free(p); return 0\n");
-        printf("    old_asz = _uq(_M, p - 16)[0]\n");
-        printf("    if n <= old_asz: return p\n");
+        printf("    blk = p - 16\n");
+        printf("    otot = _uq(_M, blk)[0]\n");
+        printf("    ntot = ((n + 15) & ~15) + 16\n");
+        printf("    if ntot <= otot:\n");
+        printf("        rem = otot - ntot\n");
+        printf("        if rem >= 32:\n");
+        printf("            _pq(_M, blk, ntot)\n");
+        printf("            _pq(_M, blk + ntot, rem)\n");
+        printf("            _free(blk + ntot + 16)\n");
+        printf("        return p\n");
+        printf("    end = blk + otot\n");
+        printf("    nt = _FS.get(end)\n");
+        printf("    if nt is not None and otot + nt >= ntot:\n");
+        printf("        _fdel(end, nt)\n");
+        printf("        ctot = otot + nt\n");
+        printf("        rem = ctot - ntot\n");
+        printf("        if rem >= 32:\n");
+        printf("            _fadd(blk + ntot, rem)\n");
+        printf("            ctot = ntot\n");
+        printf("        _pq(_M, blk, ctot)\n");
+        printf("        return p\n");
+        printf("    if end == _BRK:\n");
+        printf("        nd = blk + ntot\n");
+        printf("        if _grow(nd):\n");
+        printf("            _BRK = nd\n");
+        printf("            _pq(_M, blk, ntot)\n");
+        printf("            return p\n");
         printf("    np = _alloc(n)\n");
         printf("    if np == 0: return 0\n");
-        printf("    _M[np:np + old_asz] = _M[p:p + old_asz]\n");
+        printf("    _M[np:np + otot - 16] = _M[p:p + otot - 16]\n");
         printf("    _free(p)\n");
         printf("    return np\n\n");
 
@@ -11851,7 +11919,7 @@ void emit_runtime() {
         printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_M','_BRK','_FL','_FLB','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_M','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -12020,10 +12088,13 @@ int emit_compact_runtime() {
     if (u_mem) {
         printf("_I32='i';_U32='I';_FMTSZ={'b':1,'B':1,'h':2,'H':2,'i':4,'I':4,'q':8,'Q':8}\n");
         printf("_pb=_struct.Struct('<b').pack_into;_ub=_struct.Struct('<b').unpack_from;_ph=_struct.Struct('<h').pack_into;_uh=_struct.Struct('<h').unpack_from;_pH=_struct.Struct('<H').pack_into;_uH=_struct.Struct('<H').unpack_from;_pi=_struct.Struct('<i').pack_into;_ui=_struct.Struct('<i').unpack_from;_pI=_struct.Struct('<I').pack_into;_uI=_struct.Struct('<I').unpack_from;_pq=_struct.Struct('<q').pack_into;_uq=_struct.Struct('<q').unpack_from;_pQ=_struct.Struct('<Q').pack_into;_uQ=_struct.Struct('<Q').unpack_from\n");
-        printf("_HEAP_MAX=%d*1048576;_M=_bytearray(_min(65536,_HEAP_MAX));_BRK=4096;_FL={};_FLB=[];_STRS={}\n", opt_heap_mb);
+        printf("_HEAP_MAX=%d*1048576;_M=_bytearray(_min(65536,_HEAP_MAX));_BRK=4096;_FB={};_BM=0;_FS={};_FE={};_STRS={}\n", opt_heap_mb);
         printf("def _grow(nd):\n if nd>_HEAP_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n st=262144 if c<4194304 else 2097152;nl=(nd+st-1)&~(st-1)\n if nl>_HEAP_MAX:nl=_HEAP_MAX\n _M.extend(_bytes(nl-c));return 1\n");
-        printf("def _alloc(n):\n global _BRK\n if n<16:a=16\n elif n<=4096:\n  a=16\n  while a<n:a<<=1\n else:a=(n+15)&~15\n if a<=4096:\n  fl=_FL.get(a)\n  if fl:return fl.pop()\n else:\n  for i,(bs,bp) in _enumerate(_FLB):\n   if bs>=a:_FLB.pop(i);return bp\n nd=_BRK+16+a\n if not _grow(nd):return 0\n p=_BRK+16;_pq(_M,_BRK,a);_BRK=nd;return p\n");
-        printf("def _galloc(n):\n global _BRK\n a=(n+15)&~15 if n>0 else 16;nd=_BRK+16+a\n if not _grow(nd):return 0\n p=_BRK+16;_pq(_M,_BRK,a);_BRK=nd;return p\n");
+        printf("def _fbin(sz):\n if sz<256:return(sz>>4)-2\n fl=sz.bit_length()-1;return 14+((fl-8)<<3)+((sz>>(fl-3))&7)\n");
+        printf("def _fadd(blk,tot):\n global _BM\n _FS[blk]=tot;_FE[blk+tot]=blk;i=_fbin(tot);b=_FB.get(i)\n if b is None:_FB[i]={blk:1}\n else:b[blk]=1\n _BM|=1<<i\n");
+        printf("def _fdel(blk,tot):\n global _BM\n del _FS[blk];del _FE[blk+tot];i=_fbin(tot);b=_FB[i];del b[blk]\n if not b:_BM&=~(1<<i)\n");
+        printf("def _alloc(n):\n global _BRK,_BM\n tot=((n+15)&~15)+16 if n>0 else 32\n si=(tot>>4)-2 if tot<256 else _fbin(tot+(1<<(tot.bit_length()-4))-1)\n m=_BM>>si\n if m:\n  bi=si+(m&-m).bit_length()-1;b=_FB[bi];blk=b.popitem()[0]\n  if not b:_BM&=~(1<<bi)\n  ftot=_FS.pop(blk);del _FE[blk+ftot];rem=ftot-tot\n  if rem>=32:_fadd(blk+tot,rem);ftot=tot\n  _pq(_M,blk,ftot);return blk+16\n nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
+        printf("def _galloc(n):\n global _BRK\n tot=((n+15)&~15)+16 if n>0 else 32;nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
         printf("def _salloc(n,_x=None):\n p=_alloc(n)\n if p and n>0:_M[p:p+n]=_bytes(n)\n return p\n");
         printf("def _rb(p):v=_M[p];return v-256 if v>127 else v\n");
         printf("def _wb(p,v):_M[p]=v&255;return v\n");
@@ -12065,8 +12136,8 @@ int emit_compact_runtime() {
     if (u_mpre_s) printf("def _mpre_s(r,w,a,d,m,s):v=((r(a)+d)&m^s)-s;w(a,v);return v\n");
     if (u_malloc || u_calloc) printf("def _malloc(n,_ln=0):return _alloc(n)\n");
     if (u_calloc) printf("def _calloc(n,s,_ln=0):\n t=n*s;p=_alloc(t)\n if p and t>0:_M[p:p+t]=_bytes(t)\n return p\n");
-    if (u_free || u_realloc) printf("def _free(p,_ln=0):\n if p==0:return\n a=_uq(_M,p-16)[0]\n if a<=4096:\n  fl=_FL.get(a)\n  if fl is None:_FL[a]=[p]\n  else:fl.append(p)\n else:_FLB.append((a,p))\n");
-    if (u_realloc) printf("def _realloc(p,n,_ln=0):\n if p==0:return _alloc(n)\n if n<=0:_free(p);return 0\n oa=_uq(_M,p-16)[0]\n if n<=oa:return p\n np=_alloc(n)\n if np==0:return 0\n _M[np:np+oa]=_M[p:p+oa];_free(p);return np\n");
+    if (u_free || u_realloc) printf("def _free(p,_ln=0):\n global _BRK\n if p==0:return\n blk=p-16;tot=_uq(_M,blk)[0];pb=_FE.get(blk)\n if pb is not None:pt=_FS[pb];_fdel(pb,pt);blk=pb;tot+=pt\n nb=blk+tot;nt=_FS.get(nb)\n if nt is not None:_fdel(nb,nt);tot+=nt\n if blk+tot==_BRK:_BRK=blk\n else:_fadd(blk,tot)\n");
+    if (u_realloc) printf("def _realloc(p,n,_ln=0):\n global _BRK\n if p==0:return _alloc(n)\n if n<=0:_free(p);return 0\n blk=p-16;otot=_uq(_M,blk)[0];ntot=((n+15)&~15)+16\n if ntot<=otot:\n  rem=otot-ntot\n  if rem>=32:_pq(_M,blk,ntot);_pq(_M,blk+ntot,rem);_free(blk+ntot+16)\n  return p\n end=blk+otot;nt=_FS.get(end)\n if nt is not None and otot+nt>=ntot:\n  _fdel(end,nt);ctot=otot+nt;rem=ctot-ntot\n  if rem>=32:_fadd(blk+ntot,rem);ctot=ntot\n  _pq(_M,blk,ctot);return p\n if end==_BRK:\n  nd=blk+ntot\n  if _grow(nd):_BRK=nd;_pq(_M,blk,ntot);return p\n np=_alloc(n)\n if np==0:return 0\n _M[np:np+otot-16]=_M[p:p+otot-16];_free(p);return np\n");
     if (u_memcpy) printf("def _memcpy(d,s,n):\n if n>0:_M[d:d+n]=_M[s:s+n]\n return d\n");
     if (u_memmove) printf("def _memmove(d,s,n):\n if n>0:_M[d:d+n]=_bytes(_M[s:s+n])\n return d\n");
     if (u_memset) printf("def _memset(d,c,n):\n if n>0:_M[d:d+n]=_bytes([c&255])*n\n return d\n");

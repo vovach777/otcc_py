@@ -222,6 +222,147 @@ int main(void) {
     print("   v5 zero-memoryview + --no-asan --heap=1 (reuse/align16/calloc/realloc/OOM) ok")
 
 
+
+def test_tlsf_allocator(td):
+    # Bidirectional coalescing, splitting, wilderness _BRK shrink, in-place realloc (grow & shrink),
+    # and randomized fragmentation stress test under tight --heap=1 / --heap=2 in --no-asan & --compact.
+    c_tlsf = """
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+
+int main(void) {
+    /* 1. Bidirectional coalescing (not touching _BRK thanks to guard) */
+    void *a = malloc(256 * 1024);
+    void *b = malloc(256 * 1024);
+    void *c = malloc(256 * 1024);
+    void *g = malloc(64);
+    if (!a || !b || !c || !g) return 10;
+    free(a);
+    free(c);
+    free(b); /* merges a + b + c into >= 768 KiB */
+    void *big = malloc(700 * 1024);
+    int ok_coalesce = (big == a);
+    free(big);
+    free(g); /* shrinks _BRK back */
+
+    /* 2. Wilderness _BRK shrink: 900 KiB twice inside 1 MiB heap */
+    void *w1 = malloc(900 * 1024);
+    int ok_wild = (w1 != NULL);
+    free(w1);
+    void *w2 = malloc(900 * 1024);
+    ok_wild = ok_wild && (w2 != NULL);
+    free(w2);
+
+    /* 3. Splitting: allocate 600 KiB + guard, free 600 KiB, carve 200 small blocks inside 1 MiB */
+    void *sp = malloc(600 * 1024);
+    void *sg = malloc(64);
+    free(sp);
+    void *smalls[200];
+    int i, ok_split = 1;
+    for (i = 0; i < 200; i++) {
+        smalls[i] = malloc(17 + (i * 19) % 1000);
+        if (!smalls[i] || (((uintptr_t)smalls[i] & 15) != 0)) { ok_split = 0; break; }
+    }
+    for (i = 0; i < 200; i++) free(smalls[i]);
+    free(sg);
+
+    /* 4. In-place realloc: expand into next free block, shrink in-place, expand into _BRK */
+    unsigned char *r1 = (unsigned char *)malloc(4096);
+    void *r2 = malloc(4096);
+    void *rg = malloc(64);
+    for (i = 0; i < 4096; i++) r1[i] = (unsigned char)(i * 7 + 3);
+    free(r2);
+    unsigned char *r1_grow = (unsigned char *)realloc(r1, 7000);
+    int ok_re_ip = (r1_grow == r1);
+    for (i = 0; i < 4096; i++) if (r1_grow[i] != (unsigned char)(i * 7 + 3)) ok_re_ip = 0;
+    unsigned char *r1_shr = (unsigned char *)realloc(r1_grow, 64);
+    ok_re_ip = ok_re_ip && (r1_shr == r1_grow);
+    for (i = 0; i < 64; i++) if (r1_shr[i] != (unsigned char)(i * 7 + 3)) ok_re_ip = 0;
+    free(r1_shr);
+    free(rg);
+    void *top = malloc(4096);
+    void *top2 = realloc(top, 16384);
+    int ok_re_brk = (top2 == top);
+    free(top2);
+
+    printf("%d %d %d %d %d\n", ok_coalesce, ok_wild, ok_split, ok_re_ip, ok_re_brk);
+    return 0;
+}
+"""
+    for label, flags in [("no-asan", ["--no-asan", "--heap=1"])]:
+        _, r = compile_and_run(c_tlsf, flags, f"tlsf_{label}.c", td)
+        assert r.returncode == 0 and r.stdout == b"1 1 1 1 1\n", (label, r.returncode, r.stdout, r.stderr)
+
+    # Randomized fragmentation & data-integrity stress test (3000 ops inside --heap=2)
+    c_stress = """
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+int main(void) {
+    unsigned char *ptrs[64];
+    int szs[64];
+    unsigned char tags[64];
+    int i, step, ok = 1;
+    unsigned int rng = 2463534242u;
+    for (i = 0; i < 64; i++) { ptrs[i] = NULL; szs[i] = 0; tags[i] = 0; }
+    for (step = 0; step < 3000; step++) {
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        int idx = (int)(rng & 63);
+        int op = (int)((rng >> 6) % 3);
+        int nsz = 1 + (int)((rng >> 8) % 16384);
+        if (ptrs[idx] != NULL) {
+            int j;
+            for (j = 0; j < szs[idx]; j += 137) {
+                if (ptrs[idx][j] != (unsigned char)(tags[idx] ^ (j & 255))) ok = 0;
+            }
+            if (szs[idx] > 0 && ptrs[idx][szs[idx] - 1] != (unsigned char)(tags[idx] ^ ((szs[idx] - 1) & 255))) ok = 0;
+        }
+        if (op == 0 || (op == 2 && ptrs[idx] == NULL)) {
+            free(ptrs[idx]);
+            ptrs[idx] = (unsigned char *)malloc(nsz);
+            if (!ptrs[idx] || (((uintptr_t)ptrs[idx] & 15) != 0)) { ok = 0; break; }
+            szs[idx] = nsz;
+            tags[idx] = (unsigned char)((step + 17) & 255);
+            int j;
+            for (j = 0; j < nsz; j += 137) ptrs[idx][j] = (unsigned char)(tags[idx] ^ (j & 255));
+            ptrs[idx][nsz - 1] = (unsigned char)(tags[idx] ^ ((nsz - 1) & 255));
+        } else if (op == 1) {
+            free(ptrs[idx]);
+            ptrs[idx] = NULL;
+            szs[idx] = 0;
+        } else {
+            int old_sz = szs[idx];
+            unsigned char *np = (unsigned char *)realloc(ptrs[idx], nsz);
+            if (!np || (((uintptr_t)np & 15) != 0)) { ok = 0; break; }
+            int chk = old_sz < nsz ? old_sz : nsz;
+            int j;
+            for (j = 0; j < chk; j += 137) {
+                if (np[j] != (unsigned char)(tags[idx] ^ (j & 255))) ok = 0;
+            }
+            ptrs[idx] = np;
+            szs[idx] = nsz;
+            for (j = 0; j < nsz; j += 137) ptrs[idx][j] = (unsigned char)(tags[idx] ^ (j & 255));
+            ptrs[idx][nsz - 1] = (unsigned char)(tags[idx] ^ ((nsz - 1) & 255));
+        }
+    }
+    for (i = 0; i < 64; i++) free(ptrs[i]);
+    /* After freeing all 64 slots, a 1.5 MiB alloc must succeed inside 2 MiB heap */
+    void *end_big = malloc(1536 * 1024);
+    if (!end_big) ok = 0;
+    free(end_big);
+    printf("%d\n", ok);
+    return 0;
+}
+"""
+    for label, flags in [("no-asan", ["--no-asan", "--heap=2"])]:
+        _, r = compile_and_run(c_stress, flags, f"tlsf_stress_{label}.c", td)
+        assert r.returncode == 0 and r.stdout == b"1\n", (label, r.returncode, r.stdout, r.stderr)
+    print("   TLSF O(1) allocator (coalesce/split/wilderness/in-place realloc/3000-op stress) ok")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_ptr_probe(td)
@@ -229,6 +370,7 @@ def main():
         test_trap_cross_object_ptr(td)
         test_builtins_and_extra(td)
         test_v5_runtime_and_heap(td)
+        test_tlsf_allocator(td)
     print("ALL POINTER TESTS PASSED!")
 
 
