@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as td:
     for name, needle in RUNTIME_ERR_TESTS:
         cpath = os.path.join(DIAG, name)
         pypath = os.path.join(td, name + ".py")
-        cp = subprocess.run([sys.executable, STAGE1, "--src", name],
+        cp = subprocess.run([sys.executable, STAGE1, "--asan", "--src", name],
                             input=open(cpath).read(), capture_output=True, text=True)
         assert cp.returncode == 0, f"{name} compile failed: {cp.stderr}"
         open(pypath, "w").write(cp.stdout)

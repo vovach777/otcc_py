@@ -27,235 +27,194 @@ _OUT = _bytearray()
 _LINEBUF = -1
 _FILES = [None]
 
-_ASAN = 1
+_ASAN = 0
 _STRS = {}
-_BLK = [None]
-_BKIND = [0]
-_BINFO = [None]
-_LIVE = {}
+_HEAP_MAX = 256 * 1048576
+_STK_SZ = 65536 if _HEAP_MAX <= 2097152 else 1048576
+_STK_END = 4096 + _STK_SZ
+_M = _bytearray(_min(65536, _HEAP_MAX))
+_SP = [4096]
+_BRK = _STK_END
+_FB = {}
+_BM = 0
+_FS = {}
+_FE = {}
 
-def _mem_err(p, bid, off, sz, is_wr):
-    op = 'write' if is_wr else 'read'
-    if p == 0:
-        raise _RuntimeError(f'[ASan] null pointer dereference ({op})')
-    if bid <= 0 or bid >= _len(_BLK):
-        raise _RuntimeError(f'[ASan] wild pointer dereference ({op})')
-    k = _BKIND[bid]
-    if k == -1:
-        raise _RuntimeError(f'[ASan] heap-use-after-free ({op}, released memoryview)')
-    if k == -2:
-        raise _RuntimeError(f'[ASan] stack-use-after-return ({op}, released memoryview)')
-    if is_wr and k == 4:
-        raise _RuntimeError('[ASan] write to read-only string literal')
-    kn = ('', 'heap', 'stack', 'global', 'global')[k]
-    if off < 0:
-        raise _IndexError(f'[ASan] negative out-of-bounds ({kn}-buffer-overflow, {op}, offset {off})')
-    if off + sz > _len(_BLK[bid]):
-        raise _IndexError(f'[ASan] {kn}-buffer-overflow ({op} of size {sz} at offset {off}, block size {_len(_BLK[bid])})')
-    if sz > 1 and (off & (sz - 1)):
-        raise _RuntimeError(f'[ASan] misaligned {sz}-byte {op} at offset {off}')
-    raise _RuntimeError(f'[ASan] invalid memory {op}')
+def _grow(need):
+    if need > _HEAP_MAX:
+        return 0
+    cur = _len(_M)
+    if need <= cur:
+        return 1
+    step = 262144 if cur < 4194304 else 2097152
+    nl = (need + step - 1) & ~(step - 1)
+    if nl > _HEAP_MAX:
+        nl = _HEAP_MAX
+    _M.extend(_bytes(nl - cur))
+    return 1
 
-def _rb(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o < _len(b):
-            v = b[o]; return v - 256 if v > 127 else v
-    _mem_err(p, bid, o, 1, 0)
-def _wb(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o < _len(b): b[o] = v & 255; return v
-    _mem_err(p, bid, o, 1, 1)
-def _rB(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o < _len(b): return b[o]
-    _mem_err(p, bid, o, 1, 0)
-def _wB(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o < _len(b): b[o] = v & 255; return v
-    _mem_err(p, bid, o, 1, 1)
-def _rh(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1): return _uh(b, o)[0]
-    _mem_err(p, bid, o, 2, 0)
-def _wh(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1): _ph(b, o, v); return v
-    _mem_err(p, bid, o, 2, 1)
-def _rH(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1): return _uH(b, o)[0]
-    _mem_err(p, bid, o, 2, 0)
-def _wH(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1): _pH(b, o, v); return v
-    _mem_err(p, bid, o, 2, 1)
-def _ri(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _ui(b, o)[0]
-    _mem_err(p, bid, o, 4, 0)
-def _wi(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pi(b, o, v); return v
-    _mem_err(p, bid, o, 4, 1)
-def _rI(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _uI(b, o)[0]
-    _mem_err(p, bid, o, 4, 0)
-def _wI(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pI(b, o, v); return v
-    _mem_err(p, bid, o, 4, 1)
-def _rq(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _uq(b, o)[0]
-    _mem_err(p, bid, o, 8, 0)
-def _wq(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7):
-            _pq(b, o, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808 if v > 9223372036854775807 else v); return v
-    _mem_err(p, bid, o, 8, 1)
-def _rQ(p):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _uQ(b, o)[0]
-    _mem_err(p, bid, o, 8, 0)
-def _wQ(p, v):
-    bid = p >> 32; o = (p & 4294967295) - 2147483648
-    if 0 < bid < _len(_BLK):
-        b = _BLK[bid]
-        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7): _pQ(b, o, v & 18446744073709551615); return v
-    _mem_err(p, bid, o, 8, 1)
+def _rb(p): v = _M[p]; return v - 256 if v > 127 else v
+def _wb(p, v): _M[p] = v & 255; return v
+def _rB(p): return _M[p]
+def _wB(p, v): _M[p] = v & 255; return v
+def _rh(p): return _uh(_M, p)[0]
+def _wh(p, v): _ph(_M, p, v); return v
+def _rH(p): return _uH(_M, p)[0]
+def _wH(p, v): _pH(_M, p, v); return v
+def _ri(p): return _ui(_M, p)[0]
+def _wi(p, v): _pi(_M, p, v); return v
+def _rI(p): return _uI(_M, p)[0]
+def _wI(p, v): _pI(_M, p, v); return v
+def _rq(p): return _uq(_M, p)[0]
+def _wq(p, v): _pq(_M, p, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808 if v > 9223372036854775807 else v); return v
+def _rQ(p): return _uQ(_M, p)[0]
+def _wQ(p, v): _pQ(_M, p, v & 18446744073709551615); return v
 
-def _alloc(n, kind, ln=0):
-    sz = n if n > 0 else 0
-    buf = _bytearray(sz)
-    bid = _len(_BLK)
-    _BLK.append(buf)
-    _BKIND.append(kind)
-    _BINFO.append((sz, ln))
-    if kind == 1:
-        _LIVE[bid] = (sz, ln)
-    return (bid << 32) | 2147483648
+def _fbin(sz):
+    if sz < 256: return (sz >> 4) - 2
+    fl = sz.bit_length() - 1
+    return 14 + ((fl - 8) << 3) + ((sz >> (fl - 3)) & 7)
+
+def _fadd(blk, tot):
+    global _BM
+    _FS[blk] = tot
+    _FE[blk + tot] = blk
+    i = _fbin(tot)
+    b = _FB.get(i)
+    if b is None: _FB[i] = {blk: 1}
+    else: b[blk] = 1
+    _BM |= 1 << i
+
+def _fdel(blk, tot):
+    global _BM
+    del _FS[blk]
+    del _FE[blk + tot]
+    i = _fbin(tot)
+    b = _FB[i]
+    del b[blk]
+    if not b: _BM &= ~(1 << i)
+
+def _alloc(n):
+    global _BRK, _BM
+    tot = ((n + 15) & ~15) + 16 if n > 0 else 32
+    if tot < 256:
+        si = (tot >> 4) - 2
+    else:
+        fl = tot.bit_length() - 1
+        si = _fbin(tot + (1 << (fl - 3)) - 1)
+    m = _BM >> si
+    if m:
+        bi = si + (m & -m).bit_length() - 1
+        b = _FB[bi]
+        blk = b.popitem()[0]
+        if not b: _BM &= ~(1 << bi)
+        ftot = _FS.pop(blk)
+        del _FE[blk + ftot]
+        rem = ftot - tot
+        if rem >= 32:
+            _fadd(blk + tot, rem)
+            ftot = tot
+        _pq(_M, blk, ftot)
+        return blk + 16
+    need = _BRK + tot
+    if not _grow(need):
+        return 0
+    blk = _BRK
+    _pq(_M, blk, tot)
+    _BRK = need
+    return blk + 16
 
 def _galloc(n):
-    return _alloc(n, 3, 0)
+    global _BRK
+    tot = ((n + 15) & ~15) + 16 if n > 0 else 32
+    need = _BRK + tot
+    if not _grow(need): return 0
+    blk = _BRK
+    _pq(_M, blk, tot)
+    _BRK = need
+    return blk + 16
 
-def _salloc(n, stk=None):
-    p = _alloc(n, 2, 0)
-    if stk is not None: stk.append(p >> 32)
+def _salloc(n, _x=None):
+    p = _SP[0]
+    np = p + (((n + 15) & ~15) if n > 0 else 16)
+    if np > _STK_END: raise _RuntimeError('stack overflow')
+    if np > _len(_M): _grow(np)
+    _SP[0] = np
+    if n > 0: _M[p:p + n] = _bytes(n)
     return p
 
-def _sfree(stk):
-    for bid in stk:
-        _BKIND[bid] = -2
-        _BLK[bid] = None
-
-def _malloc(n, _ln=0):
-    return _alloc(n, 1, _ln)
-
+def _malloc(n, _ln=0): return _alloc(n)
 def _calloc(n, sz, _ln=0):
-    return _alloc(n * sz, 1, _ln)
+    tot = n * sz
+    p = _alloc(tot)
+    if p and tot > 0: _M[p:p + tot] = _bytes(tot)
+    return p
 
 def _free(p, _ln=0):
-    if p == 0:
-        return
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or bid >= _len(_BLK):
-        raise _RuntimeError(f'[ASan] invalid free of non-pointer at C line {_ln}')
-    k = _BKIND[bid]
-    if k == -1:
-        raise _RuntimeError(f'[ASan] double free detected at C line {_ln}')
-    if k != 1:
-        raise _RuntimeError(f'[ASan] invalid free of non-heap pointer at C line {_ln}')
-    if off != 0:
-        raise _RuntimeError(f'[ASan] invalid free of interior pointer (offset {off}) at C line {_ln}')
-    _LIVE.pop(bid, None)
-    _BKIND[bid] = -1
-    _BLK[bid] = None
+    global _BRK
+    if p == 0: return
+    blk = p - 16
+    tot = _uq(_M, blk)[0]
+    pb = _FE.get(blk)
+    if pb is not None:
+        pt = _FS[pb]
+        _fdel(pb, pt)
+        blk = pb
+        tot += pt
+    nb = blk + tot
+    nt = _FS.get(nb)
+    if nt is not None:
+        _fdel(nb, nt)
+        tot += nt
+    if blk + tot == _BRK:
+        _BRK = blk
+    else:
+        _fadd(blk, tot)
 
 def _realloc(p, n, _ln=0):
-    if p == 0:
-        return _alloc(n, 1, _ln)
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or bid >= _len(_BLK) or _BKIND[bid] != 1 or off != 0:
-        _free(p, _ln)
-        return 0
-    old_buf = _BLK[bid]
-    if n <= 0:
-        _free(p, _ln)
-        return 0
-    np = _alloc(n, 1, _ln)
-    cp = _min(_len(old_buf), n)
-    if cp > 0:
-        _BLK[np >> 32][:cp] = old_buf[:cp]
-    _free(p, _ln)
+    global _BRK
+    if p == 0: return _alloc(n)
+    if n <= 0: _free(p); return 0
+    blk = p - 16
+    otot = _uq(_M, blk)[0]
+    ntot = ((n + 15) & ~15) + 16
+    if ntot <= otot:
+        rem = otot - ntot
+        if rem >= 32:
+            _pq(_M, blk, ntot)
+            _pq(_M, blk + ntot, rem)
+            _free(blk + ntot + 16)
+        return p
+    end = blk + otot
+    nt = _FS.get(end)
+    if nt is not None and otot + nt >= ntot:
+        _fdel(end, nt)
+        ctot = otot + nt
+        rem = ctot - ntot
+        if rem >= 32:
+            _fadd(blk + ntot, rem)
+            ctot = ntot
+        _pq(_M, blk, ctot)
+        return p
+    if end == _BRK:
+        nd = blk + ntot
+        if _grow(nd):
+            _BRK = nd
+            _pq(_M, blk, ntot)
+            return p
+    np = _alloc(n)
+    if np == 0: return 0
+    _M[np:np + otot - 16] = _M[p:p + otot - 16]
+    _free(p)
     return np
-
-def _check_leaks(cfile='<unknown>'):
-    if not _LIVE or _os.environ.get('OTCC_LSAN') == '0':
-        return
-    items = _list(_LIVE.values())
-    tot = _sum(e[0] for e in items)
-    parts = [f'line {e[1]} ({e[0]} B)' for e in items[:16]]
-    if _len(items) > 16:
-        parts.append(f'... +{_len(items) - 16} more')
-    _sys.stderr.write(f'{cfile}:{items[0][1]}: [ASan/LSan] leaked {_len(items)} block(s), {tot} byte(s): ' + ', '.join(parts) + '\n')
-    _sys.exit(1)
-
-def _pchk2(a, b):
-    if (a >> 32) != (b >> 32) or (a >> 32) <= 0:
-        raise _RuntimeError('[ASan] pointer comparison/subtraction across different objects')
-def _plt(a, b): _pchk2(a, b); return 1 if a < b else 0
-def _ple(a, b): _pchk2(a, b); return 1 if a <= b else 0
-def _pgt(a, b): _pchk2(a, b); return 1 if a > b else 0
-def _pge(a, b): _pchk2(a, b); return 1 if a >= b else 0
-def _pdiff_t(a, b, s): _pchk2(a, b); return _cdiv(a - b, s)
-
-def _bchk(p, n, is_wr):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or bid >= _len(_BLK) or _BLK[bid] is None or (is_wr and _BKIND[bid] == 4) or off < 0 or off + n > _len(_BLK[bid]):
-        _mem_err(p, bid, off, n, is_wr)
-    return _BLK[bid], off
 
 def _str(b):
     p = _STRS.get(b)
-    if p is not None:
-        return p
+    if p is not None: return p
     buf = b + b'\x00'
-    bid = _len(_BLK)
-    _BLK.append(buf)
-    _BKIND.append(4)
-    _BINFO.append((_len(buf), 0))
-    p = (bid << 32) | 2147483648
+    n = _len(buf)
+    p = _galloc(n)
+    _M[p:p + n] = buf
     _STRS[b] = p
     return p
 
@@ -265,11 +224,11 @@ def _init_argv():
     for i, a in _enumerate(_sys.argv):
         bs = _os.fsencode(a) + b'\x00'
         sp = _galloc(_len(bs))
-        _BLK[sp >> 32][:] = bs
+        _M[sp:sp + _len(bs)] = bs
         _wq(ap + i * 8, sp)
     return n, ap
 def _slot(fmt, v=0, _s=None):
-    p = _salloc(_FMTSZ[fmt], _s) if _s is not None else _galloc(_FMTSZ[fmt])
+    p = _salloc(_FMTSZ[fmt]) if _s is not None else _galloc(_FMTSZ[fmt])
     if v:
         if fmt == 'b': _wb(p, v)
         elif fmt == 'B': _wB(p, v)
@@ -381,23 +340,15 @@ def _mpre_t(r, w, a, d, n):
     v = _chks(r(a) + d, n); w(a, v); return v
 
 def _memcpy(dst, src, n):
-    if n > 0:
-        db, do = _bchk(dst, n, 1)
-        sb, so = _bchk(src, n, 0)
-        db[do:do + n] = sb[so:so + n]
+    if n > 0: _M[dst:dst + n] = _M[src:src + n]
     return dst
 
 def _memmove(dst, src, n):
-    if n > 0:
-        db, do = _bchk(dst, n, 1)
-        sb, so = _bchk(src, n, 0)
-        db[do:do + n] = _bytes(sb[so:so + n])
+    if n > 0: _M[dst:dst + n] = _bytes(_M[src:src + n])
     return dst
 
 def _memset(dst, c, n):
-    if n > 0:
-        db, do = _bchk(dst, n, 1)
-        db[do:do + n] = _bytes([c & 255]) * n
+    if n > 0: _M[dst:dst + n] = _bytes([c & 255]) * n
     return dst
 
 def _getchar():
@@ -418,14 +369,9 @@ def _getchar():
 def _cstr(p):
     if _isinstance(p, _str_t):
         return p
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or bid >= _len(_BLK) or _BLK[bid] is None or off < 0 or off >= _len(_BLK[bid]):
-        _mem_err(p, bid, off, 1, 0)
-    buf = _BLK[bid]
-    z = buf.find(0, off)
-    if z < 0:
-        _mem_err(p, bid, _len(buf), 1, 0)
-    return _bytes(buf[off:z]).decode('latin1')
+    z = _M.find(0, p)
+    if z < 0: z = _len(_M)
+    return _bytes(_M[p:z]).decode('latin1')
 
 def _atoi(p):
     s = _cstr(p)
@@ -441,13 +387,9 @@ def _atoi(p):
     return sg * v
 
 def ___fopen_r(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or bid >= _len(_BLK) or _BLK[bid] is None or off < 0 or off >= _len(_BLK[bid]):
-        _mem_err(p, bid, off, 1, 0)
-    buf = _BLK[bid]
-    z = buf.find(0, off)
-    if z < 0: z = _len(buf)
-    raw = _bytes(buf[off:z])
+    z = _M.find(0, p)
+    if z < 0: z = _len(_M)
+    raw = _bytes(_M[p:z])
     try:
         f = _open(raw, 'rb')
         fid = _len(_FILES)
@@ -587,8 +529,6 @@ def _fprintf(stream, fmt, *args):
 
 def _exit(code):
     _flush_out()
-    if _int(code) == 0:
-        _check_leaks()
     _sys.exit(_int(code))
 
 def _link(mod, name, cfile, cline):
@@ -649,9 +589,8 @@ def _run_main(fn, nparams):
     _flush_out()
     if _isinstance(rc, _int) and rc != 0:
         _sys.exit(rc)
-    _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))
 
-__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_M','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = _sys._getframe().f_lineno
@@ -671,7 +610,7 @@ def bw_init():
     global BWT
     v = 0
     n = 0
-    BWT = _malloc(8192 * 1, 61)
+    BWT = _malloc(8192 * 1)
     _wB(BWT + 0, 0)
     v = 1
     n = 1
@@ -777,11 +716,11 @@ def encode_plane(zz, n, split):
     start = 0
     x = 0
     j = 0
-    val = _malloc(W * 2 & 0xffffffffffffffff, 190)
-    sym = _malloc(W * 1 & 0xffffffffffffffff, 191)
-    spl = _malloc(W * 2 & 0xffffffffffffffff, 192)
-    freq = _malloc(16 * 2, 193)
-    start = _malloc(16 * 2, 194)
+    val = _malloc(W * 2 & 0xffffffffffffffff)
+    sym = _malloc(W * 1 & 0xffffffffffffffff)
+    spl = _malloc(W * 2 & 0xffffffffffffffff)
+    freq = _malloc(16 * 2)
+    start = _malloc(16 * 2)
     rs = RANS_L
     nwin = _cdiv(n + W - 1, W)
     win = nwin - 1
@@ -826,11 +765,11 @@ def encode_plane(zz, n, split):
     enc_emit(x >> 8 & 255)
     enc_emit(x >> 16 & 255)
     enc_emit(x >> 24)
-    _free(val, 247)
-    _free(sym, 248)
-    _free(spl, 249)
-    _free(freq, 250)
-    _free(start, 251)
+    _free(val)
+    _free(sym)
+    _free(spl)
+    _free(freq)
+    _free(start)
 
 def rd():
     global ipos
@@ -928,8 +867,8 @@ def decode_plane(n, zz, split):
     i = 0
     freq = 0
     start = 0
-    freq = _malloc(16 * 2, 355)
-    start = _malloc(16 * 2, 356)
+    freq = _malloc(16 * 2)
+    start = _malloc(16 * 2)
     rs = rd() << 24
     rs = rs | rd() << 16
     rs = rs | rd() << 8
@@ -943,8 +882,8 @@ def decode_plane(n, zz, split):
             dec_value(freq, start, zz, split, win * W + i)
             i = i + 1
         win = win + 1
-    _free(freq, 372)
-    _free(start, 373)
+    _free(freq)
+    _free(start)
 
 def seg_pos(y, x0, width, height):
     ty = 0
@@ -994,14 +933,14 @@ def read_all():
     c = 0
     nb = 0
     cap = 1 << 16
-    inb = _malloc(cap, 438)
+    inb = _malloc(cap)
     inlen = 0
     c = _getchar()
     while c != -1:
         if inlen == cap:
-            nb = _malloc(cap * 2, 443)
+            nb = _malloc(cap * 2)
             _memcpy(nb, inb, cap)
-            _free(inb, 445)
+            _free(inb)
             inb = nb
             cap = cap * 2
         _wB(inb + inlen, c & 255)
@@ -1101,18 +1040,18 @@ def compress():
         _printf("palic89: truncated PPM\n")
         return 1
     npad = n + W
-    S = _malloc(npad * 2 & 0xffffffffffffffff, 567)
-    ZU = _malloc(npad * 2 & 0xffffffffffffffff, 568)
-    ZY = _malloc(npad * 2 & 0xffffffffffffffff, 569)
-    zu = _malloc(width * 2 & 0xffffffffffffffff, 570)
-    zv = _malloc(width * 2 & 0xffffffffffffffff, 571)
-    zl = _malloc(width * 1 & 0xffffffffffffffff, 572)
-    cu = _malloc(width * 2 & 0xffffffffffffffff, 573)
-    cv = _malloc(width * 2 & 0xffffffffffffffff, 574)
-    cy = _malloc(width * 1 & 0xffffffffffffffff, 575)
-    pu = _malloc(width * 2 & 0xffffffffffffffff, 576)
-    pv = _malloc(width * 2 & 0xffffffffffffffff, 577)
-    py = _malloc(width * 1 & 0xffffffffffffffff, 578)
+    S = _malloc(npad * 2 & 0xffffffffffffffff)
+    ZU = _malloc(npad * 2 & 0xffffffffffffffff)
+    ZY = _malloc(npad * 2 & 0xffffffffffffffff)
+    zu = _malloc(width * 2 & 0xffffffffffffffff)
+    zv = _malloc(width * 2 & 0xffffffffffffffff)
+    zl = _malloc(width * 1 & 0xffffffffffffffff)
+    cu = _malloc(width * 2 & 0xffffffffffffffff)
+    cv = _malloc(width * 2 & 0xffffffffffffffff)
+    cy = _malloc(width * 1 & 0xffffffffffffffff)
+    pu = _malloc(width * 2 & 0xffffffffffffffff)
+    pv = _malloc(width * 2 & 0xffffffffffffffff)
+    py = _malloc(width * 1 & 0xffffffffffffffff)
     y = 0
     while y < height:
         x = 0
@@ -1169,13 +1108,13 @@ def compress():
         py = tmpb
         y = y + 1
     cap = 5 * npad + 64 * (_cdiv(npad, W) + 1) + 64
-    obuf = _malloc(cap, 643)
+    obuf = _malloc(cap)
     opos = cap
     encode_plane(S, n, ZU)
     clen = cap - opos
     cstart = opos
     cbytes = obuf
-    obuf = _malloc(cap, 649)
+    obuf = _malloc(cap)
     opos = cap
     encode_plane(ZY, n, 0)
     _putchar(80)
@@ -1235,9 +1174,9 @@ def decompress():
     clen = get_le(8, 4)
     n = width * height
     npad = n + W
-    S = _malloc(npad * 2 & 0xffffffffffffffff, 712)
-    ZU = _malloc(npad * 2 & 0xffffffffffffffff, 713)
-    ZY = _malloc(npad * 2 & 0xffffffffffffffff, 714)
+    S = _malloc(npad * 2 & 0xffffffffffffffff)
+    ZU = _malloc(npad * 2 & 0xffffffffffffffff)
+    ZY = _malloc(npad * 2 & 0xffffffffffffffff)
     ibuf = inb
     ipos = 12
     iend = 12 + clen
@@ -1245,12 +1184,12 @@ def decompress():
     ipos = 12 + clen
     iend = inlen
     decode_plane(n, ZY, 0)
-    cu = _malloc(width * 2 & 0xffffffffffffffff, 724)
-    cv = _malloc(width * 2 & 0xffffffffffffffff, 725)
-    cy = _malloc(width * 1 & 0xffffffffffffffff, 726)
-    pu = _malloc(width * 2 & 0xffffffffffffffff, 727)
-    pv = _malloc(width * 2 & 0xffffffffffffffff, 728)
-    py = _malloc(width * 1 & 0xffffffffffffffff, 729)
+    cu = _malloc(width * 2 & 0xffffffffffffffff)
+    cv = _malloc(width * 2 & 0xffffffffffffffff)
+    cy = _malloc(width * 1 & 0xffffffffffffffff)
+    pu = _malloc(width * 2 & 0xffffffffffffffff)
+    pv = _malloc(width * 2 & 0xffffffffffffffff)
+    py = _malloc(width * 1 & 0xffffffffffffffff)
     _printf("P6\n%d %d\n255\n", width, height)
     y = 0
     while y < height:

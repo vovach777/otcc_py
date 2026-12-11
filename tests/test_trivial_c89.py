@@ -93,7 +93,7 @@ int main() {
     return (-1)[a];
 }
 '''
-    rc, _, err = compile_and_run(neg_src, [])
+    rc, _, err = compile_and_run(neg_src, ["--asan"])
     assert rc != 0 and ("out-of-bounds" in err or "IndexError" in err or "ASan" in err), f"expected ASan on (-1)[a], got rc={rc} err={err}"
 
 
@@ -235,7 +235,7 @@ int main() {
     return *loc[2];
 }
 '''
-    rc, _, err = compile_and_run(oob_pos, [])
+    rc, _, err = compile_and_run(oob_pos, ["--asan"])
     assert rc != 0 and ("out-of-bounds" in err or "IndexError" in err or "ASan" in err), f"expected OOB error, got rc={rc} err={err}"
 
     # ASan negative OOB on pointer array
@@ -249,7 +249,7 @@ int main() {
     return 0;
 }
 '''
-    rc, _, err = compile_and_run(oob_neg, [])
+    rc, _, err = compile_and_run(oob_neg, ["--asan"])
     assert rc != 0 and ("out-of-bounds" in err or "IndexError" in err or "ASan" in err), f"expected neg OOB error, got rc={rc} err={err}"
 
     # ASan stack UAF on local pointer array
@@ -263,7 +263,7 @@ int main() {
     return p[0];
 }
 '''
-    rc, _, err = compile_and_run(uaf_src, [])
+    rc, _, err = compile_and_run(uaf_src, ["--asan"])
     assert rc != 0 and ("out-of-bounds" in err or "IndexError" in err or "ASan" in err), f"expected stack UAF error, got rc={rc} err={err}"
 
 

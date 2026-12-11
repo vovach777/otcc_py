@@ -255,7 +255,7 @@ int main(void) {
 }
 """
     for idx, code in enumerate((code1, code2, code3), 1):
-        c_res = compile_py(code, src_name=f"neg_mac_{idx}.c")
+        c_res = compile_py(code, extra_args=["--asan"], src_name=f"neg_mac_{idx}.c")
         assert c_res.returncode == 0, f"case {idx} compile failed: {c_res.stderr.decode()}"
         py_path = os.path.join(tmpdir, f"neg_mac_{idx}.py")
         with open(py_path, "wb") as f:

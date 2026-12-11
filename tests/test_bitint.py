@@ -359,7 +359,7 @@ int main() {
         exp_mem = "g12=904 a=904 4095 1 100 sum=1004\nb=-100 536870911 sz=8 8\nu64=12345678:9abcdef0 ffffffff:ffffffff s40=2:540be400\n"
         assert out == exp_mem, f"mem mismatch:\ngot={out!r}\nexp={exp_mem!r}"
         # Check typed memory accessors: _wH/_rH for u12, _wi/_ri for s30, _wQ/_rQ for u64
-        assert "_salloc(8, _stk)" in py_mem and "_wH(" in py_mem, "expected _wH backing for unsigned _BitInt(12) a[4]"
+        assert "_salloc(8)" in py_mem and "_wH(" in py_mem, "expected _wH backing for unsigned _BitInt(12) a[4]"
         assert "_wi(" in py_mem, "expected _wi backing for _BitInt(30) b[2]"
         assert "_malloc(" in py_mem and "_wQ(" in py_mem, "expected _wQ backing for unsigned _BitInt(64)*"
         if c23_cc:

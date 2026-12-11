@@ -34,6 +34,8 @@ def valid_c_builtin_names():
 
 
 def run_modes(c_src, td, name, stdin_bytes=b"", modes=None, stage0_san=None, expect_lsan=False):
+    if expect_lsan and modes is None:
+        modes = [("--asan", ["--asan"]), ("--asan --no-inline", ["--asan", "--no-inline"])]
     modes = modes or [
         ("default", []),
         ("no-inline", ["--no-inline"]),
@@ -180,6 +182,7 @@ int main() {{
         sample_c = b'int main() { printf("%d\\n", 1); return 0; }\n'
         for lbl, flags, skip in [
             ("default", [], 9),
+            ("--asan", ["--asan"], 9),
             ("--no-asan", ["--no-asan"], 9),
             ("--compact", ["--compact"], 4),
             ("--emit-rt", ["--emit-rt"], 9),

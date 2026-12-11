@@ -100,7 +100,7 @@ int main() {
 """),
         ]
         for name, src in cases:
-            _, res = build_and_run(td, name, src)
+            _, res = build_and_run(td, name, src, ["--asan"])
             assert res.returncode == 1 and b"[ASan] negative out-of-bounds" in res.stderr, (name, res.returncode, res.stderr)
 
         # 2. Valid interior pointer p = buf + 4; p[-1] MUST still succeed
@@ -153,7 +153,7 @@ int main() {
             f.write(m_ok)
         res = subprocess.run([sys.executable, os.path.join(md, "main_ok.py")], cwd=md, input=b"", capture_output=True)
         assert res.returncode == 0 and res.stdout == b"42\n" and res.stderr == b"", (res.returncode, res.stdout, res.stderr)
-        m_bad = subprocess.run([sys.executable, OTCC, "--use-rt"], input=no_asan_prog.encode(), capture_output=True, check=True).stdout
+        m_bad = subprocess.run([sys.executable, OTCC, "--use-rt", "--asan"], input=no_asan_prog.encode(), capture_output=True, check=True).stdout
         with open(os.path.join(md, "main_bad.py"), "wb") as f:
             f.write(m_bad)
         res_bad = subprocess.run([sys.executable, os.path.join(md, "main_bad.py")], cwd=md, input=b"", capture_output=True)

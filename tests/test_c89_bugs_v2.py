@@ -175,7 +175,7 @@ int main(void) {
     return x;
 }
 """
-    _, err = compile_and_run_py(oob_src, flags=(), expect_run_err=True)
+    _, err = compile_and_run_py(oob_src, flags=("--asan",), expect_run_err=True)
     assert "negative out-of-bounds" in err, f"expected ASan negative OOB, got:\n{err}"
     print("   B2 (ptr ++/--/+=/=- via _padd, _pdiff, free(p++), ASan negative OOB) ok")
 

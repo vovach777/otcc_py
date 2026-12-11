@@ -83,12 +83,12 @@ with tempfile.TemporaryDirectory() as td:
                              cwd=td, capture_output=True, check=True).stdout
 
     # 2. Modular otcc_py v6 build sharing otcc_rt.py
-    rt = subprocess.run([sys.executable, STAGE1, "--emit-rt"], cwd=td, capture_output=True, check=True).stdout
+    rt = subprocess.run([sys.executable, STAGE1, "--emit-rt", "--asan"], cwd=td, capture_output=True, check=True).stdout
     open(os.path.join(td, "otcc_rt.py"), "wb").write(rt)
-    mod_py = subprocess.run([sys.executable, STAGE1, "--mod", "mod_a"],
+    mod_py = subprocess.run([sys.executable, STAGE1, "--asan", "--mod", "mod_a"],
                             input=MOD_C.encode(), cwd=td, capture_output=True, check=True).stdout
     open(os.path.join(td, "mod_a.py"), "wb").write(mod_py)
-    main_py = subprocess.run([sys.executable, STAGE1, "--use-rt"],
+    main_py = subprocess.run([sys.executable, STAGE1, "--use-rt", "--asan"],
                              input=MAIN_C.encode(), cwd=td, capture_output=True, check=True).stdout
     open(os.path.join(td, "main_mod.py"), "wb").write(main_py)
 
@@ -97,7 +97,7 @@ with tempfile.TemporaryDirectory() as td:
     assert r.stderr == b"", f"Unexpected stderr/leaks: {r.stderr!r}"
 
     # 3. Cross-module UAF caught via shared otcc_rt._LIVE
-    uaf_py = subprocess.run([sys.executable, STAGE1, "--use-rt"],
+    uaf_py = subprocess.run([sys.executable, STAGE1, "--use-rt", "--asan"],
                             input=UAF_C.encode(), cwd=td, capture_output=True, check=True).stdout
     open(os.path.join(td, "main_uaf.py"), "wb").write(uaf_py)
     r_uaf = subprocess.run([sys.executable, "main_uaf.py"], cwd=td, capture_output=True)

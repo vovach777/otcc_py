@@ -183,6 +183,7 @@ int opt_no_inline;
 int opt_float_eval_double;
 int has_float;
 int has_fp;
+int has_heap;
 int inc_stdint;
 int inc_inttypes;
 int *f32_lit_off;
@@ -9067,13 +9068,13 @@ void parse_local_decl() {
                 if (pk == 0) o_conv_to(init, iprec, ibt, idir, ihr, ilo, ihi, bt);
                 else { init = e_mat(init, iprec, ibt, idir); print_ebuf(init); }
                 if (!opt_no_asan) o_str(", _stk)");
-                else o_ch(')');
+                else o_str(", 1)");
                 nl();
             } else {
                 o_str(" = _slot(");
                 if (pk != 0) o_str("'q'"); else print_fmt_tok(bt);
                 if (!opt_no_asan) o_str(", 0, _stk)");
-                else o_str(", 0)");
+                else o_str(", 0, 1)");
                 nl();
             }
         } else if (tok == '=') {
@@ -10423,8 +10424,13 @@ void parse_program() {
             indent = 1;
             emit_globals_decl(pnames, nparams);
             int use_stk = (has_stk && !opt_no_asan) ? 1 : 0;
+            int use_sp = (has_stk && opt_no_asan) ? 1 : 0;
             if (use_stk) {
                 emit_indent(); o_str("_stk = []"); nl();
+                emit_indent(); o_str("try:"); nl();
+                indent++;
+            } else if (use_sp) {
+                emit_indent(); o_str("_sp0 = _SP[0]"); nl();
                 emit_indent(); o_str("try:"); nl();
                 indent++;
             }
@@ -10477,7 +10483,7 @@ void parse_program() {
                         o_str(", ");
                         print_py_ident(pnames[i]);
                         if (use_stk) { o_str(", _stk)"); nl(); }
-                        else { o_ch(')'); nl(); }
+                        else { o_str(", 1)"); nl(); }
                     }
                     i++;
                 }
@@ -10506,6 +10512,13 @@ void parse_program() {
                 o_str("finally:"); nl();
                 indent++;
                 emit_indent(); o_str("_sfree(_stk)"); nl();
+                indent--;
+            } else if (use_sp) {
+                indent--;
+                emit_indent();
+                o_str("finally:"); nl();
+                indent++;
+                emit_indent(); o_str("_SP[0] = _sp0"); nl();
                 indent--;
             }
             indent = 0;
@@ -10787,6 +10800,14 @@ int prescan_is_fp_id(int s_off, int len) {
     return 0;
 }
 
+int prescan_is_heap_id(int st, int ln) {
+    if (ln == 4 && src[st]=='f' && src[st+1]=='r' && src[st+2]=='e' && src[st+3]=='e') return 1;
+    if (ln == 6 && src[st]=='m' && src[st+1]=='a' && src[st+2]=='l' && src[st+3]=='l' && src[st+4]=='o' && src[st+5]=='c') return 1;
+    if (ln == 6 && src[st]=='c' && src[st+1]=='a' && src[st+2]=='l' && src[st+3]=='l' && src[st+4]=='o' && src[st+5]=='c') return 1;
+    if (ln == 7 && src[st]=='r' && src[st+1]=='e' && src[st+2]=='a' && src[st+3]=='l' && src[st+4]=='l' && src[st+5]=='o' && src[st+6]=='c') return 1;
+    return 0;
+}
+
 void prescan_float_usage() {
     int p = src_pos;
     while (p < src_len) {
@@ -10816,6 +10837,12 @@ void prescan_float_usage() {
             int r = prescan_is_fp_id(st, p - st);
             if (r == 2) { has_float = 1; has_fp = 1; }
             else if (r == 1) { has_fp = 1; }
+            if (prescan_is_heap_id(st, p - st)) has_heap = 1;
+            if (p - st == 7 && src[st]=='i' && src[st+1]=='n' && src[st+2]=='c' && src[st+3]=='l' && src[st+4]=='u' && src[st+5]=='d' && src[st+6]=='e') {
+                int q = p;
+                while (q < src_len && (src[q] == ' ' || src[q] == '\t')) q++;
+                if (q < src_len && src[q] == '"') has_heap = 1;
+            }
             continue;
         }
         if (ch_cls[c & 255] == 2 || (c == '.' && p + 1 < src_len && ch_cls[src[p + 1] & 255] == 2)) {
@@ -11309,12 +11336,18 @@ void emit_runtime() {
         printf("    return n, ap\n");
     } else {
         printf("_HEAP_MAX = %d * 1048576\n", opt_heap_mb);
+        printf("_STK_SZ = 65536 if _HEAP_MAX <= 2097152 else 1048576\n");
+        printf("_STK_END = 4096 + _STK_SZ\n");
         printf("_M = _bytearray(_min(65536, _HEAP_MAX))\n");
-        printf("_BRK = 4096\n");
-        printf("_FB = {}\n");
-        printf("_BM = 0\n");
-        printf("_FS = {}\n");
-        printf("_FE = {}\n\n");
+        printf("_SP = [4096]\n");
+        printf("_BRK = _STK_END\n");
+        if (has_heap) {
+            printf("_FB = {}\n");
+            printf("_BM = 0\n");
+            printf("_FS = {}\n");
+            printf("_FE = {}\n");
+        }
+        printf("\n");
 
         printf("def _grow(need):\n");
         printf("    if need > _HEAP_MAX:\n");
@@ -11346,6 +11379,7 @@ void emit_runtime() {
         printf("def _rQ(p): return _uQ(_M, p)[0]\n");
         printf("def _wQ(p, v): _pQ(_M, p, v & 18446744073709551615); return v\n\n");
 
+        if (has_heap) {
         printf("def _fbin(sz):\n");
         printf("    if sz < 256: return (sz >> 4) - 2\n");
         printf("    fl = sz.bit_length() - 1\n");
@@ -11400,6 +11434,7 @@ void emit_runtime() {
         printf("    _BRK = need\n");
         printf("    return blk + 16\n\n");
 
+        }
         printf("def _galloc(n):\n");
         printf("    global _BRK\n");
         printf("    tot = ((n + 15) & ~15) + 16 if n > 0 else 32\n");
@@ -11411,10 +11446,15 @@ void emit_runtime() {
         printf("    return blk + 16\n\n");
 
         printf("def _salloc(n, _x=None):\n");
-        printf("    p = _alloc(n)\n");
-        printf("    if p and n > 0: _M[p:p + n] = _bytes(n)\n");
+        printf("    p = _SP[0]\n");
+        printf("    np = p + (((n + 15) & ~15) if n > 0 else 16)\n");
+        printf("    if np > _STK_END: raise _RuntimeError('stack overflow')\n");
+        printf("    if np > _len(_M): _grow(np)\n");
+        printf("    _SP[0] = np\n");
+        printf("    if n > 0: _M[p:p + n] = _bytes(n)\n");
         printf("    return p\n\n");
 
+        if (has_heap) {
         printf("def _malloc(n, _ln=0): return _alloc(n)\n");
         printf("def _calloc(n, sz, _ln=0):\n");
         printf("    tot = n * sz\n");
@@ -11479,6 +11519,7 @@ void emit_runtime() {
         printf("    _M[np:np + otot - 16] = _M[p:p + otot - 16]\n");
         printf("    _free(p)\n");
         printf("    return np\n\n");
+        }
 
         printf("def _str(b):\n");
         printf("    p = _STRS.get(b)\n");
@@ -11505,7 +11546,7 @@ void emit_runtime() {
     if (!opt_no_asan) {
         printf("    p = _salloc(_FMTSZ[fmt], _s) if _s is not None else _galloc(_FMTSZ[fmt])\n");
     } else {
-        printf("    p = _salloc(_FMTSZ[fmt])\n");
+        printf("    p = _salloc(_FMTSZ[fmt]) if _s is not None else _galloc(_FMTSZ[fmt])\n");
     }
     printf("    if v:\n");
     printf("        if fmt == 'b': _wb(p, v)\n");
@@ -11917,9 +11958,12 @@ void emit_runtime() {
     if (!opt_no_asan) {
         printf("    _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))\n\n");
         printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+    } else if (has_heap) {
+        printf("\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_M','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_M','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_M','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -12088,14 +12132,18 @@ int emit_compact_runtime() {
     if (u_mem) {
         printf("_I32='i';_U32='I';_FMTSZ={'b':1,'B':1,'h':2,'H':2,'i':4,'I':4,'q':8,'Q':8}\n");
         printf("_pb=_struct.Struct('<b').pack_into;_ub=_struct.Struct('<b').unpack_from;_ph=_struct.Struct('<h').pack_into;_uh=_struct.Struct('<h').unpack_from;_pH=_struct.Struct('<H').pack_into;_uH=_struct.Struct('<H').unpack_from;_pi=_struct.Struct('<i').pack_into;_ui=_struct.Struct('<i').unpack_from;_pI=_struct.Struct('<I').pack_into;_uI=_struct.Struct('<I').unpack_from;_pq=_struct.Struct('<q').pack_into;_uq=_struct.Struct('<q').unpack_from;_pQ=_struct.Struct('<Q').pack_into;_uQ=_struct.Struct('<Q').unpack_from\n");
-        printf("_HEAP_MAX=%d*1048576;_M=_bytearray(_min(65536,_HEAP_MAX));_BRK=4096;_FB={};_BM=0;_FS={};_FE={};_STRS={}\n", opt_heap_mb);
+        int u_heap = u_malloc || u_calloc || u_free || u_realloc;
+        printf("_HEAP_MAX=%d*1048576;_STK_SZ=65536 if _HEAP_MAX<=2097152 else 1048576;_STK_END=4096+_STK_SZ;_M=_bytearray(_min(65536,_HEAP_MAX));_SP=[4096];_BRK=_STK_END;_STRS={}\n", opt_heap_mb);
         printf("def _grow(nd):\n if nd>_HEAP_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n st=262144 if c<4194304 else 2097152;nl=(nd+st-1)&~(st-1)\n if nl>_HEAP_MAX:nl=_HEAP_MAX\n _M.extend(_bytes(nl-c));return 1\n");
-        printf("def _fbin(sz):\n if sz<256:return(sz>>4)-2\n fl=sz.bit_length()-1;return 14+((fl-8)<<3)+((sz>>(fl-3))&7)\n");
-        printf("def _fadd(blk,tot):\n global _BM\n _FS[blk]=tot;_FE[blk+tot]=blk;i=_fbin(tot);b=_FB.get(i)\n if b is None:_FB[i]={blk:1}\n else:b[blk]=1\n _BM|=1<<i\n");
-        printf("def _fdel(blk,tot):\n global _BM\n del _FS[blk];del _FE[blk+tot];i=_fbin(tot);b=_FB[i];del b[blk]\n if not b:_BM&=~(1<<i)\n");
-        printf("def _alloc(n):\n global _BRK,_BM\n tot=((n+15)&~15)+16 if n>0 else 32\n si=(tot>>4)-2 if tot<256 else _fbin(tot+(1<<(tot.bit_length()-4))-1)\n m=_BM>>si\n if m:\n  bi=si+(m&-m).bit_length()-1;b=_FB[bi];blk=b.popitem()[0]\n  if not b:_BM&=~(1<<bi)\n  ftot=_FS.pop(blk);del _FE[blk+ftot];rem=ftot-tot\n  if rem>=32:_fadd(blk+tot,rem);ftot=tot\n  _pq(_M,blk,ftot);return blk+16\n nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
+        if (u_heap) {
+            printf("_FB={};_BM=0;_FS={};_FE={}\n");
+            printf("def _fbin(sz):\n if sz<256:return(sz>>4)-2\n fl=sz.bit_length()-1;return 14+((fl-8)<<3)+((sz>>(fl-3))&7)\n");
+            printf("def _fadd(blk,tot):\n global _BM\n _FS[blk]=tot;_FE[blk+tot]=blk;i=_fbin(tot);b=_FB.get(i)\n if b is None:_FB[i]={blk:1}\n else:b[blk]=1\n _BM|=1<<i\n");
+            printf("def _fdel(blk,tot):\n global _BM\n del _FS[blk];del _FE[blk+tot];i=_fbin(tot);b=_FB[i];del b[blk]\n if not b:_BM&=~(1<<i)\n");
+            printf("def _alloc(n):\n global _BRK,_BM\n tot=((n+15)&~15)+16 if n>0 else 32\n si=(tot>>4)-2 if tot<256 else _fbin(tot+(1<<(tot.bit_length()-4))-1)\n m=_BM>>si\n if m:\n  bi=si+(m&-m).bit_length()-1;b=_FB[bi];blk=b.popitem()[0]\n  if not b:_BM&=~(1<<bi)\n  ftot=_FS.pop(blk);del _FE[blk+ftot];rem=ftot-tot\n  if rem>=32:_fadd(blk+tot,rem);ftot=tot\n  _pq(_M,blk,ftot);return blk+16\n nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
+        }
         printf("def _galloc(n):\n global _BRK\n tot=((n+15)&~15)+16 if n>0 else 32;nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
-        printf("def _salloc(n,_x=None):\n p=_alloc(n)\n if p and n>0:_M[p:p+n]=_bytes(n)\n return p\n");
+        if (u_salloc || u_slot) printf("def _salloc(n,_x=None):\n p=_SP[0];np=p+(((n+15)&~15) if n>0 else 16)\n if np>_STK_END:raise _Exception('stack overflow')\n if np>_len(_M):_grow(np)\n _SP[0]=np\n if n>0:_M[p:p+n]=_bytes(n)\n return p\n");
         printf("def _rb(p):v=_M[p];return v-256 if v>127 else v\n");
         printf("def _wb(p,v):_M[p]=v&255;return v\n");
         printf("def _rB(p):return _M[p]\n");
@@ -12120,7 +12168,7 @@ int emit_compact_runtime() {
     if (u_fopen || u_fgetc || u_fclose) printf("_FILES=[None]\n");
     if (u_argv) printf("def _init_argv():\n n=_len(_sys.argv);ap=_galloc((n+1)*8)\n for i,a in _enumerate(_sys.argv):bs=_os.fsencode(a)+b'\\x00';sp=_galloc(_len(bs));_M[sp:sp+_len(bs)]=bs;_wq(ap+i*8,sp)\n return n,ap\n_ARGC,_ARGV=_init_argv()\n");
     if (u_str) printf("def _str(b):\n p=_STRS.get(b)\n if p is not None:return p\n buf=b+b'\\x00';n=_len(buf);p=_galloc(n);_M[p:p+n]=buf;_STRS[b]=p;return p\n");
-    if (u_slot) printf("def _slot(f,v=0,_s=None):\n p=_salloc(_FMTSZ[f])\n if v:\n  if f=='b':_wb(p,v)\n  elif f=='B':_wB(p,v)\n  elif f=='h':_wh(p,v)\n  elif f=='H':_wH(p,v)\n  elif f=='i':_wi(p,v)\n  elif f=='I':_wI(p,v)\n  elif f=='q':_wq(p,v)\n  elif f=='Q':_wQ(p,v)\n  elif f=='f':_wf(p,v)\n  elif f=='d':_wF(p,v)\n return p\n");
+    if (u_slot) printf("def _slot(f,v=0,_s=None):\n p=_salloc(_FMTSZ[f]) if _s is not None else _galloc(_FMTSZ[f])\n if v:\n  if f=='b':_wb(p,v)\n  elif f=='B':_wB(p,v)\n  elif f=='h':_wh(p,v)\n  elif f=='H':_wH(p,v)\n  elif f=='i':_wi(p,v)\n  elif f=='I':_wI(p,v)\n  elif f=='q':_wq(p,v)\n  elif f=='Q':_wQ(p,v)\n  elif f=='f':_wf(p,v)\n  elif f=='d':_wF(p,v)\n return p\n");
     if (u_i8) printf("def _i8(v):return((v&255)^128)-128\n");
     if (u_u32) printf("def _u32(v):return v&4294967295\n");
     if (u_i32) printf("def _i32(v):return((v&4294967295)^2147483648)-2147483648\n");
@@ -12182,7 +12230,7 @@ int main(int argc, char **argv) {
     opt_werror = 0;
     opt_pedantic = 0;
 
-    opt_no_asan = 0;
+    opt_no_asan = 1;
     opt_heap_mb = 256;
     opt_indent = 4;
     opt_compact = 0;
@@ -12190,13 +12238,17 @@ int main(int argc, char **argv) {
     has_float = 0;
     inc_stdint = 0; inc_inttypes = 0;
     has_fp = 0;
+    has_heap = 0;
     cur_fn_idx = -1;
     out_len = 0;
     n_cg = 0;
     if (argc >= 2 && argv[1][0] == '-' && argv[1][1] == '-' && argv[1][2] == 'e') {
         int ei = 2;
+        has_heap = 1;
         while (ei < argc) {
             if (argv[ei][0] == '-' && argv[ei][1] == '-' && argv[ei][2] == 'n') opt_no_asan = 1;
+            else if (argv[ei][0] == '-' && argv[ei][1] == '-' && argv[ei][2] == 'a' && argv[ei][3] == 's' && argv[ei][4] == 'a' && argv[ei][5] == 'n' && argv[ei][6] == 0) opt_no_asan = 0;
+            else if (argv[ei][0] == '-' && argv[ei][1] == 'f' && argv[ei][2] == 's' && argv[ei][3] == 'a' && argv[ei][4] == 'n' && argv[ei][5] == 'i' && argv[ei][6] == 't' && argv[ei][7] == 'i' && argv[ei][8] == 'z' && argv[ei][9] == 'e' && argv[ei][10] == '=' && argv[ei][11] == 'a') opt_no_asan = 0;
             else if (argv[ei][0] == '-' && argv[ei][1] == '-' && argv[ei][2] == 'h' && argv[ei][3] == 'e' && argv[ei][4] == 'a' && argv[ei][5] == 'p' && argv[ei][6] == '=') {
                 int hv = 0; int hk = 7;
                 while (argv[ei][hk] >= '0' && argv[ei][hk] <= '9') { hv = hv * 10 + (argv[ei][hk] - '0'); hk++; }
@@ -12461,6 +12513,8 @@ int main(int argc, char **argv) {
                 opt_linebuf = 1;   /* --line-buffered: stdout flushed at each newline */
             } else if (argv[ai][2] == 'c' && argv[ai][3] == 'o') {
                 opt_compact = 1;
+            } else if (argv[ai][2] == 'a' && argv[ai][3] == 's' && argv[ai][4] == 'a' && argv[ai][5] == 'n' && argv[ai][6] == 0) {
+                opt_no_asan = 0;
             } else if (argv[ai][2] == 'n' && argv[ai][3] == 'o' && argv[ai][4] == '-' && argv[ai][5] == 'a') {
                 opt_no_asan = 1;
             } else if (argv[ai][2] == 'n' && argv[ai][3] == 'o' && argv[ai][4] == '-' && argv[ai][5] == 'i') {
@@ -12505,7 +12559,9 @@ int main(int argc, char **argv) {
             }
         } else if (argv[ai][0] == '-' && argv[ai][1] != 0) {
             int opt = argv[ai][1];
-            if (opt == 'D' || opt == 'U' || opt == 'I') {
+            if (opt == 'f' && argv[ai][2] == 's' && argv[ai][3] == 'a' && argv[ai][4] == 'n' && argv[ai][5] == 'i' && argv[ai][6] == 't' && argv[ai][7] == 'i' && argv[ai][8] == 'z' && argv[ai][9] == 'e' && argv[ai][10] == '=' && argv[ai][11] == 'a' && argv[ai][12] == 'd' && argv[ai][13] == 'd' && argv[ai][14] == 'r' && argv[ai][15] == 'e' && argv[ai][16] == 's' && argv[ai][17] == 's' && argv[ai][18] == 0) {
+                opt_no_asan = 0;
+            } else if (opt == 'D' || opt == 'U' || opt == 'I') {
                 int arg_i = ai;
                 int off = 2;
                 if (argv[ai][2] == 0) {
@@ -12637,6 +12693,7 @@ int main(int argc, char **argv) {
         opt_strip = 1;
         opt_no_asan = 1;
         opt_trap = 0;
+        opt_no_asan = 1;
         opt_indent = 1;
         out_cap = 1048576;
         out_buf = malloc(out_cap);
@@ -12657,7 +12714,7 @@ int main(int argc, char **argv) {
             printf("import sys as _sys\n");
             printf("from otcc_rt import *\n");
             printf("if _ASAN != %d:\n", opt_no_asan ? 0 : 1);
-            printf("    raise _RuntimeError('otcc_rt.py ASan mode mismatch; rebuild otcc_rt.py with matching --no-asan')\n\n");
+            printf("    raise _RuntimeError('otcc_rt.py ASan mode mismatch; rebuild otcc_rt.py with matching --asan')\n\n");
         }
         if (has_fp) emit_float_runtime();
         printf("_CFILE = '");

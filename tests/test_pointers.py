@@ -52,6 +52,8 @@ def test_ptr_probe(td):
     exp = open(os.path.join(PTR_DIR, "ptr_probe.expected"), "rb").read()
     for label, flags in [
         ("default", []),
+        ("asan", ["--asan"]),
+        ("fsanitize=address", ["-fsanitize=address"]),
         ("no-inline", ["--no-inline"]),
         ("compact", ["--compact"]),
         ("trap", ["--trap"]),
@@ -68,7 +70,7 @@ def test_ub_probes(td):
     for fn, kw in UB_EXPECTED:
         path = os.path.join(UB_DIR, fn)
         src = open(path, "r", encoding="utf-8").read()
-        for label, flags in [("default", []), ("no-inline", ["--no-inline"])]:
+        for label, flags in [("asan", ["--asan"]), ("asan+no-inline", ["--asan", "--no-inline"])]:
             _, r = compile_and_run(src, flags, fn, td)
             err = r.stderr.decode("utf-8", "replace")
             assert r.returncode == 1, f"ub/{fn} [{label}] expected rc=1, got {r.returncode}: {err!r}"
@@ -96,7 +98,7 @@ int main(void) {{
     return r;
 }}
 """
-        _, r = compile_and_run(c_src, ["--trap"], f"trap_ptr_{op_name}.c", td)
+        _, r = compile_and_run(c_src, ["--asan", "--trap"], f"trap_ptr_{op_name}.c", td)
         err = r.stderr.decode("utf-8", "replace")
         assert r.returncode == 1, f"trap cross-obj {op_name}: expected rc=1, got {r.returncode}"
         assert f"trap_ptr_{op_name}.c:" in err and "different objects" in err, err
@@ -114,7 +116,7 @@ int main(void) {
     return 0;
 }
 """
-    _, r = compile_and_run(c_ok, ["--trap"], "trap_ptr_same.c", td)
+    _, r = compile_and_run(c_ok, ["--asan", "--trap"], "trap_ptr_same.c", td)
     assert r.returncode == 0 and r.stdout == b"1 1 1 1 2\n", (r.returncode, r.stdout, r.stderr)
     print("   --trap cross-object pointer < <= > >= - trapped, same-object ok")
 

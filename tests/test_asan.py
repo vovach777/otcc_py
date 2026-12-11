@@ -3,7 +3,7 @@
 import os, subprocess, sys
 
 def compile_and_run(c_code, env=None, stdin=b""):
-    py = subprocess.run([sys.executable, "otcc_py.py"], input=c_code.encode(), capture_output=True, check=True).stdout
+    py = subprocess.run([sys.executable, "otcc_py.py", "--asan"], input=c_code.encode(), capture_output=True, check=True).stdout
     open("_asan_tmp.py", "wb").write(py)
     r = subprocess.run([sys.executable, "_asan_tmp.py"], input=stdin, capture_output=True, env=env)
     os.remove("_asan_tmp.py")
