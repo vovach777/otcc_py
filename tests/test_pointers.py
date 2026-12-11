@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """v9.0 pointer test suite: ptr_probe.c, 14 ub/*.c probes, --trap cross-object ptr,
-builtins (NULL/size_t/ptrdiff_t), stdint/inttypes PTR types, T**/T***, realloc, type punning."""
+builtins (NULL/size_t/ptrdiff_t), stdint/inttypes PTR types, T**/T***, realloc, type punning,
+v5 zero-memoryview runtime & --no-asan allocator/OOM."""
 import os
 import subprocess
 import sys
@@ -167,12 +168,67 @@ int main(void) {
     print("   builtins (NULL/size_t/ptrdiff_t), T***, static ptr[], non-escaped scalar, overrides ok")
 
 
+def test_v5_runtime_and_heap(td):
+    # 1. Zero memoryview() / .cast() calls in generated runtime (default, --no-asan, --compact)
+    c_mv = """
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    int *a = (int *)malloc(16);
+    double *d = (double *)malloc(16);
+    a[0] = 123456;
+    d[0] = 3.5;
+    printf("%d %.1f\\n", a[0], d[0]);
+    free(a);
+    free(d);
+    return 0;
+}
+"""
+    for label, flags in [("default", []), ("no-asan", ["--no-asan"]), ("compact", ["--compact"])]:
+        py_src, r = compile_and_run(c_mv, flags, f"v5_nomv_{label}.c", td)
+        assert r.returncode == 0 and r.stdout == b"123456 3.5\n", (label, r.returncode, r.stdout, r.stderr)
+        assert "memoryview(" not in py_src, f"{label} still calls memoryview()"
+        assert ".cast(" not in py_src, f"{label} still calls .cast()"
+
+    # 2. --no-asan --heap=1: allocator reuse, 16-byte alignment, OOM -> NULL, calloc/realloc
+    c_heap = """
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+int main(void) {
+    int i, ok_align = 1, ok_reuse = 1;
+    for (i = 0; i < 600; i++) {
+        void *p = malloc(4096);
+        if (!p) { ok_reuse = 0; break; }
+        if (((uintptr_t)p & 15) != 0 || (uintptr_t)p < 4096) ok_align = 0;
+        ((int *)p)[0] = i;
+        free(p);
+    }
+    int *c = (int *)calloc(8, sizeof(int));
+    int ok_zero = (c != NULL && c[0] == 0 && c[7] == 0);
+    if (c) {
+        c[0] = 77; c[7] = 88;
+        c = (int *)realloc(c, 32 * sizeof(int));
+    }
+    int ok_realloc = (c != NULL && c[0] == 77 && c[7] == 88);
+    free(c);
+    void *big = malloc(2 * 1024 * 1024);
+    printf("%d %d %d %d %d\\n", ok_reuse, ok_align, ok_zero, ok_realloc, big == NULL);
+    return 0;
+}
+"""
+    _, rh = compile_and_run(c_heap, ["--no-asan", "--heap=1"], "v5_heap1.c", td)
+    assert rh.returncode == 0 and rh.stdout == b"1 1 1 1 1\n", (rh.returncode, rh.stdout, rh.stderr)
+    print("   v5 zero-memoryview + --no-asan --heap=1 (reuse/align16/calloc/realloc/OOM) ok")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_ptr_probe(td)
         test_ub_probes(td)
         test_trap_cross_object_ptr(td)
         test_builtins_and_extra(td)
+        test_v5_runtime_and_heap(td)
     print("ALL POINTER TESTS PASSED!")
 
 

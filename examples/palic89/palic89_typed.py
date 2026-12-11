@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
-import bisect as _bisect, os as _os, sys as _sys
-_len,_int,_str_t,_bytes,_bytearray,_mv = len,int,str,bytes,bytearray,memoryview
+import bisect as _bisect, os as _os, struct as _struct, sys as _sys
+_len,_int,_str_t,_bytes,_bytearray = len,int,str,bytes,bytearray
 _isinstance,_hasattr,_getattr,_id,_list,_sum,_min = isinstance,hasattr,getattr,id,list,sum,min
 _chr,_ord,_format,_open,_reversed,_frozenset,_enumerate = chr,ord,format,open,reversed,frozenset,enumerate
 _BaseException,_SystemExit,_KeyboardInterrupt = BaseException,SystemExit,KeyboardInterrupt
 _IndexError,_OverflowError,_RuntimeError,_OSError,_TypeError = IndexError,OverflowError,RuntimeError,OSError,TypeError
 _ZeroDivisionError,_ValueError,_BrokenPipeError,_Exception = ZeroDivisionError,ValueError,BrokenPipeError,Exception
 _sys.setrecursionlimit(20000)
-_I32 = 'i' if _mv(_bytearray(4)).cast('i').itemsize == 4 else 'l'
-_U32 = 'I' if _mv(_bytearray(4)).cast('I').itemsize == 4 else 'L'
-_FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, _I32: 4, _U32: 4, 'q': 8, 'Q': 8}
+_I32 = 'i'
+_U32 = 'I'
+_FMTSZ = {'b': 1, 'B': 1, 'h': 2, 'H': 2, 'i': 4, 'I': 4, 'q': 8, 'Q': 8}
+_S_b = _struct.Struct('<b'); _pb = _S_b.pack_into; _ub = _S_b.unpack_from
+_S_h = _struct.Struct('<h'); _ph = _S_h.pack_into; _uh = _S_h.unpack_from
+_S_H = _struct.Struct('<H'); _pH = _S_H.pack_into; _uH = _S_H.unpack_from
+_S_i = _struct.Struct('<i'); _pi = _S_i.pack_into; _ui = _S_i.unpack_from
+_S_I = _struct.Struct('<I'); _pI = _S_I.pack_into; _uI = _S_I.unpack_from
+_S_q = _struct.Struct('<q'); _pq = _S_q.pack_into; _uq = _S_q.unpack_from
+_S_Q = _struct.Struct('<Q'); _pQ = _S_Q.pack_into; _uQ = _S_Q.unpack_from
 stdout = 1
 stderr = 2
 
@@ -21,11 +28,8 @@ _LINEBUF = -1
 _FILES = [None]
 
 _ASAN = 1
-_BLK = [None]
-_Vb = [None]; _Vh = [None]; _VH = [None]
-_Vi = [None]; _VI = [None]; _Vq = [None]; _VQ = [None]
-_Vf = [None]; _VF = [None]
 _STRS = {}
+_BLK = [None]
 _BKIND = [0]
 _BINFO = [None]
 _LIVE = {}
@@ -52,116 +56,110 @@ def _mem_err(p, bid, off, sz, is_wr):
         raise _RuntimeError(f'[ASan] misaligned {sz}-byte {op} at offset {off}')
     raise _RuntimeError(f'[ASan] invalid memory {op}')
 
-def _r_slow(p, bid, off, vs, fmt, sz, sh):
-    if bid >= _len(_BLK) or _BLK[bid] is None or off + sz > _len(_BLK[bid]):
-        _mem_err(p, bid, off, sz, 0)
-    v = vs[bid]
-    if v is None:
-        buf = _BLK[bid]
-        v = _mv(buf)[:_len(buf) & ~(sz - 1)].cast(fmt)
-        vs[bid] = v
-    return v[off >> sh]
-
-def _w_slow(p, bid, off, vs, fmt, sz, sh, val):
-    if bid >= _len(_BLK) or _BLK[bid] is None or _BKIND[bid] == 4 or off + sz > _len(_BLK[bid]):
-        _mem_err(p, bid, off, sz, 1)
-    v = vs[bid]
-    if v is None:
-        buf = _BLK[bid]
-        v = _mv(buf)[:_len(buf) & ~(sz - 1)].cast(fmt)
-        vs[bid] = v
-    v[off >> sh] = val
-    return val
-
 def _rb(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0: _mem_err(p, bid, off, 1, 0)
-    try: return _Vb[bid][off]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _Vb, 'b', 1, 0)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o < _len(b):
+            v = b[o]; return v - 256 if v > 127 else v
+    _mem_err(p, bid, o, 1, 0)
 def _wb(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0: _mem_err(p, bid, off, 1, 1)
-    try: _Vb[bid][off] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _Vb, 'b', 1, 0, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o < _len(b): b[o] = v & 255; return v
+    _mem_err(p, bid, o, 1, 1)
 def _rB(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0: _mem_err(p, bid, off, 1, 0)
-    try: return _BLK[bid][off]
-    except (_IndexError, _TypeError): _mem_err(p, bid, off, 1, 0)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o < _len(b): return b[o]
+    _mem_err(p, bid, o, 1, 0)
 def _wB(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0: _mem_err(p, bid, off, 1, 1)
-    try: _BLK[bid][off] = v; return v
-    except (_IndexError, _TypeError): _mem_err(p, bid, off, 1, 1)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o < _len(b): b[o] = v & 255; return v
+    _mem_err(p, bid, o, 1, 1)
 def _rh(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 1): _mem_err(p, bid, off, 2, 0)
-    try: return _Vh[bid][off >> 1]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _Vh, 'h', 2, 1)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1): return _uh(b, o)[0]
+    _mem_err(p, bid, o, 2, 0)
 def _wh(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 1): _mem_err(p, bid, off, 2, 1)
-    try: _Vh[bid][off >> 1] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _Vh, 'h', 2, 1, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1): _ph(b, o, v); return v
+    _mem_err(p, bid, o, 2, 1)
 def _rH(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 1): _mem_err(p, bid, off, 2, 0)
-    try: return _VH[bid][off >> 1]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _VH, 'H', 2, 1)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1): return _uH(b, o)[0]
+    _mem_err(p, bid, o, 2, 0)
 def _wH(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 1): _mem_err(p, bid, off, 2, 1)
-    try: _VH[bid][off >> 1] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _VH, 'H', 2, 1, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1): _pH(b, o, v); return v
+    _mem_err(p, bid, o, 2, 1)
 def _ri(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 3): _mem_err(p, bid, off, 4, 0)
-    try: return _Vi[bid][off >> 2]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _Vi, _I32, 4, 2)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _ui(b, o)[0]
+    _mem_err(p, bid, o, 4, 0)
 def _wi(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 3): _mem_err(p, bid, off, 4, 1)
-    try: _Vi[bid][off >> 2] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _Vi, _I32, 4, 2, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pi(b, o, v); return v
+    _mem_err(p, bid, o, 4, 1)
 def _rI(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 3): _mem_err(p, bid, off, 4, 0)
-    try: return _VI[bid][off >> 2]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _VI, _U32, 4, 2)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _uI(b, o)[0]
+    _mem_err(p, bid, o, 4, 0)
 def _wI(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 3): _mem_err(p, bid, off, 4, 1)
-    try: _VI[bid][off >> 2] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _VI, _U32, 4, 2, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pI(b, o, v); return v
+    _mem_err(p, bid, o, 4, 1)
 def _rq(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 7): _mem_err(p, bid, off, 8, 0)
-    try: return _Vq[bid][off >> 3]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _Vq, 'q', 8, 3)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _uq(b, o)[0]
+    _mem_err(p, bid, o, 8, 0)
 def _wq(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 7): _mem_err(p, bid, off, 8, 1)
-    try: _Vq[bid][off >> 3] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _Vq, 'q', 8, 3, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7):
+            _pq(b, o, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808 if v > 9223372036854775807 else v); return v
+    _mem_err(p, bid, o, 8, 1)
 def _rQ(p):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 7): _mem_err(p, bid, off, 8, 0)
-    try: return _VQ[bid][off >> 3]
-    except (_IndexError, _TypeError): return _r_slow(p, bid, off, _VQ, 'Q', 8, 3)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _uQ(b, o)[0]
+    _mem_err(p, bid, o, 8, 0)
 def _wQ(p, v):
-    bid = p >> 32; off = (p & 4294967295) - 2147483648
-    if bid <= 0 or off < 0 or (off & 7): _mem_err(p, bid, off, 8, 1)
-    try: _VQ[bid][off >> 3] = v; return v
-    except (_IndexError, _TypeError): return _w_slow(p, bid, off, _VQ, 'Q', 8, 3, v)
+    bid = p >> 32; o = (p & 4294967295) - 2147483648
+    if 0 < bid < _len(_BLK):
+        b = _BLK[bid]
+        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7): _pQ(b, o, v & 18446744073709551615); return v
+    _mem_err(p, bid, o, 8, 1)
 
 def _alloc(n, kind, ln=0):
     sz = n if n > 0 else 0
     buf = _bytearray(sz)
     bid = _len(_BLK)
     _BLK.append(buf)
-    _Vb.append(None); _Vh.append(None); _VH.append(None)
-    _Vi.append(None); _VI.append(None); _Vq.append(None); _VQ.append(None)
-    _Vf.append(None); _VF.append(None)
     _BKIND.append(kind)
     _BINFO.append((sz, ln))
     if kind == 1:
@@ -179,7 +177,7 @@ def _salloc(n, stk=None):
 def _sfree(stk):
     for bid in stk:
         _BKIND[bid] = -2
-        _BLK[bid] = _Vb[bid] = _Vh[bid] = _VH[bid] = _Vi[bid] = _VI[bid] = _Vq[bid] = _VQ[bid] = _Vf[bid] = _VF[bid] = None
+        _BLK[bid] = None
 
 def _malloc(n, _ln=0):
     return _alloc(n, 1, _ln)
@@ -202,7 +200,7 @@ def _free(p, _ln=0):
         raise _RuntimeError(f'[ASan] invalid free of interior pointer (offset {off}) at C line {_ln}')
     _LIVE.pop(bid, None)
     _BKIND[bid] = -1
-    _BLK[bid] = _Vb[bid] = _Vh[bid] = _VH[bid] = _Vi[bid] = _VI[bid] = _Vq[bid] = _VQ[bid] = _Vf[bid] = _VF[bid] = None
+    _BLK[bid] = None
 
 def _realloc(p, n, _ln=0):
     if p == 0:
@@ -242,7 +240,7 @@ def _pgt(a, b): _pchk2(a, b); return 1 if a > b else 0
 def _pge(a, b): _pchk2(a, b); return 1 if a >= b else 0
 def _pdiff_t(a, b, s): _pchk2(a, b); return _cdiv(a - b, s)
 
-def _bview(p, n, is_wr):
+def _bchk(p, n, is_wr):
     bid = p >> 32; off = (p & 4294967295) - 2147483648
     if bid <= 0 or bid >= _len(_BLK) or _BLK[bid] is None or (is_wr and _BKIND[bid] == 4) or off < 0 or off + n > _len(_BLK[bid]):
         _mem_err(p, bid, off, n, is_wr)
@@ -255,28 +253,10 @@ def _str(b):
     buf = b + b'\x00'
     bid = _len(_BLK)
     _BLK.append(buf)
-    _Vb.append(None); _Vh.append(None); _VH.append(None)
-    _Vi.append(None); _VI.append(None); _Vq.append(None); _VQ.append(None)
-    _Vf.append(None); _VF.append(None)
     _BKIND.append(4)
     _BINFO.append((_len(buf), 0))
     p = (bid << 32) | 2147483648
     _STRS[b] = p
-    return p
-
-def _slot(fmt, v=0, _s=None):
-    p = _salloc(_FMTSZ[fmt], _s) if _s is not None else _galloc(_FMTSZ[fmt])
-    if v:
-        if fmt == 'b': _wb(p, v)
-        elif fmt == 'B': _wB(p, v)
-        elif fmt == 'h': _wh(p, v)
-        elif fmt == 'H': _wH(p, v)
-        elif fmt == _I32: _wi(p, v)
-        elif fmt == _U32: _wI(p, v)
-        elif fmt == 'q': _wq(p, v)
-        elif fmt == 'Q': _wQ(p, v)
-        elif fmt == 'f': _wf(p, v)
-        elif fmt == 'd': _wF(p, v)
     return p
 
 def _init_argv():
@@ -288,6 +268,21 @@ def _init_argv():
         _BLK[sp >> 32][:] = bs
         _wq(ap + i * 8, sp)
     return n, ap
+def _slot(fmt, v=0, _s=None):
+    p = _salloc(_FMTSZ[fmt], _s) if _s is not None else _galloc(_FMTSZ[fmt])
+    if v:
+        if fmt == 'b': _wb(p, v)
+        elif fmt == 'B': _wB(p, v)
+        elif fmt == 'h': _wh(p, v)
+        elif fmt == 'H': _wH(p, v)
+        elif fmt == 'i': _wi(p, v)
+        elif fmt == 'I': _wI(p, v)
+        elif fmt == 'q': _wq(p, v)
+        elif fmt == 'Q': _wQ(p, v)
+        elif fmt == 'f': _wf(p, v)
+        elif fmt == 'd': _wF(p, v)
+    return p
+
 _ARGC, _ARGV = _init_argv()
 
 def _i8(v):
@@ -387,21 +382,21 @@ def _mpre_t(r, w, a, d, n):
 
 def _memcpy(dst, src, n):
     if n > 0:
-        db, do = _bview(dst, n, 1)
-        sb, so = _bview(src, n, 0)
+        db, do = _bchk(dst, n, 1)
+        sb, so = _bchk(src, n, 0)
         db[do:do + n] = sb[so:so + n]
     return dst
 
 def _memmove(dst, src, n):
     if n > 0:
-        db, do = _bview(dst, n, 1)
-        sb, so = _bview(src, n, 0)
+        db, do = _bchk(dst, n, 1)
+        sb, so = _bchk(src, n, 0)
         db[do:do + n] = _bytes(sb[so:so + n])
     return dst
 
 def _memset(dst, c, n):
     if n > 0:
-        db, do = _bview(dst, n, 1)
+        db, do = _bchk(dst, n, 1)
         db[do:do + n] = _bytes([c & 255]) * n
     return dst
 
@@ -452,8 +447,9 @@ def ___fopen_r(p):
     buf = _BLK[bid]
     z = buf.find(0, off)
     if z < 0: z = _len(buf)
+    raw = _bytes(buf[off:z])
     try:
-        f = _open(_bytes(buf[off:z]), 'rb')
+        f = _open(raw, 'rb')
         fid = _len(_FILES)
         _FILES.append(f)
         return fid
@@ -655,7 +651,7 @@ def _run_main(fn, nparams):
         _sys.exit(rc)
     _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))
 
-__all__ = ['_bisect','_os','_sys','_len','_int','_str_t','_bytes','_bytearray','_mv','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_BLK','_Vb','_Vh','_VH','_Vi','_VI','_Vq','_VQ','_Vf','_VF','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_r_slow','_w_slow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bview','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = _sys._getframe().f_lineno
