@@ -365,6 +365,89 @@ int main(void) {
     print("   TLSF O(1) allocator (coalesce/split/wilderness/in-place realloc/3000-op stress) ok")
 
 
+
+
+def test_stack_limit_and_parity(td):
+    print("7. Testing 8 MiB default stack, --stack=MiB, and default/--asan parity...")
+    c_big = """
+#include <stdio.h>
+int main(void) {
+    int a[600000];
+    int *p = a;
+    int i;
+    for (i = 0; i < 600000; i++) p[i] = i;
+    printf("%d\n", p[599999]);
+    return 0;
+}
+"""
+    c_depth400 = """
+#include <stdio.h>
+int depth(int n) {
+    int a[1000];
+    int *p = a;
+    p[0] = n;
+    if (n == 0) return 1;
+    return depth(n - 1) + p[0] - n;
+}
+int main(void) {
+    printf("%d\n", depth(400));
+    return 0;
+}
+"""
+    c_overflow_8m = """
+#include <stdio.h>
+int depth(int n) {
+    int a[1000];
+    int *p = a;
+    p[0] = n;
+    if (n == 0) return 1;
+    return depth(n - 1) + p[0] - n;
+}
+int main(void) {
+    printf("%d\n", depth(2500));
+    return 0;
+}
+"""
+    c_overflow_scalar = """
+#include <stdio.h>
+int inf(int n) {
+    return 1 + inf(n + 1);
+}
+int main(void) {
+    printf("%d\n", inf(0));
+    return 0;
+}
+"""
+    for mode, flags in [("default", []), ("asan", ["--asan"])]:
+        _, r = compile_and_run(c_big, flags, f"stk_big_{mode}.c", td)
+        assert r.returncode == 0 and r.stdout == b"599999\n", (mode, r.returncode, r.stdout, r.stderr)
+
+        _, r = compile_and_run(c_depth400, flags, f"stk_d400_{mode}.c", td)
+        assert r.returncode == 0 and r.stdout == b"1\n", (mode, r.returncode, r.stdout, r.stderr)
+
+        _, r = compile_and_run(c_overflow_8m, flags, f"stk_ovf8_{mode}.c", td)
+        err = r.stderr.decode("utf-8", "replace")
+        assert r.returncode != 0 and "stack overflow" in err and f"stk_ovf8_{mode}.c:" in err, (mode, r.returncode, err)
+
+        _, r = compile_and_run(c_depth400, flags + ["--stack=1"], f"stk_ovf1_{mode}.c", td)
+        err = r.stderr.decode("utf-8", "replace")
+        assert r.returncode != 0 and "stack overflow" in err and f"stk_ovf1_{mode}.c:" in err, (mode, r.returncode, err)
+
+        _, r = compile_and_run(c_overflow_scalar, flags, f"stk_inf_{mode}.c", td)
+        err = r.stderr.decode("utf-8", "replace")
+        assert r.returncode != 0 and "stack overflow" in err and "RecursionError" not in err and f"stk_inf_{mode}.c:" in err, (mode, r.returncode, err)
+
+    # CLI validation for --stack
+    c_min = "int main(void) { return 0; }\n"
+    cpath = os.path.join(td, "stk_cli.c")
+    with open(cpath, "w") as f:
+        f.write(c_min)
+    for bad in ["--stack=0", "--stack=abc", "--stack=-1"]:
+        r = subprocess.run([sys.executable, OTCC, bad, cpath], capture_output=True, text=True)
+        assert r.returncode != 0, (bad, r.returncode, r.stdout, r.stderr)
+    print("   8 MiB default stack, --stack=MiB, overflow diagnostics & default/--asan parity ok")
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         test_ptr_probe(td)
@@ -373,6 +456,7 @@ def main():
         test_builtins_and_extra(td)
         test_v5_runtime_and_heap(td)
         test_tlsf_allocator(td)
+        test_stack_limit_and_parity(td)
     print("ALL POINTER TESTS PASSED!")
 
 

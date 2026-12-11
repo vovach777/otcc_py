@@ -21,7 +21,9 @@ python3 otcc_py.py --src prog.c < prog.c > prog.py     # attach C filename for d
 python3 otcc_py.py --trap --src prog.c < prog.c > prog.py  # trap signed int32 & shift UB (-ftrapv)
 python3 otcc_py.py -DN=1023 -I incdir --pedantic --Werror prog.c > prog.py  # -D/-U/-I, --pedantic, --Werror
 python3 otcc_py.py --strip prog.c > prog.py            # omit _LMAP for cleaner standalone output
-python3 otcc_py.py --no-asan prog.c > prog.py          # disable ASan/LSan memory checks (faster)
+python3 otcc_py.py --asan prog.c > prog.py             # enable ASan/LSan memory checks (alias: -fsanitize=address)
+python3 otcc_py.py --heap=256 --stack=8 prog.c > prog.py  # set heap (default 256 MiB) and stack (default 8 MiB) limits
+python3 otcc_py.py --no-asan prog.c > prog.py          # silent compatibility alias (fast mode is the default)
 python3 otcc_py.py --no-inline prog.c > prog.py        # emit runtime helper calls & keep inline functions as calls
 python3 otcc_py.py --indent=2 prog.c > prog.py         # custom indentation width (default 4, min 1)
 python3 otcc_py.py --compact prog.c > prog.py          # minimal release build (strip + no-asan + tree-shake + indent=1)
@@ -73,6 +75,35 @@ Not supported: `struct`, `union`, `enum`, `long long`, `goto`, general pointers 
 - **Знаковые `(s, N)`:** в арифметике остаются обычным Python `int` без масок (переполнение = UB). Под `--trap` проверяется диапазон `[-2^(N-1), 2^(N-1))` и сдвиги `< 0` или `>= N` (беззнаковый wrap под `--trap` не падает). При сужении (присваивание, каст, передача параметра, `return`, запись в память из более широкого типа) выполняется маскирование и знаковое расширение.
 - **Память и `sizeof` (x86-64 psABI):** округление вверх к контейнеру `memoryview`: `<= 8` → `'b'/'B'` (1 Б), `<= 16` → `'h'/'H'` (2 Б), `<= 32` → `_I32/_U32` (4 Б), `<= 64` → `'q'/'Q'` (8 Б). Например, `sizeof(_BitInt(30)) == 4`, `sizeof(_BitInt(33)) == 8`.
 - **Правила преобразований (C23 6.3.1.1 / 6.3.1.8):** на `_BitInt(N)` integer promotions не действуют (`unsigned _BitInt(8) 200 + 100 == 44`, тогда как `unsigned char` продвигается к `int` → `300`). В смешанных операциях побеждает большая ширина `N`; при равной ширине побеждает беззнаковый; при равной ширине стандартный тип имеет более высокий ранг, чем `_BitInt` (`unsigned _BitInt(32) + int` → `unsigned int`, `_BitInt(40) + unsigned int` → `_BitInt(40)`).
+
+## Модель памяти и два режима (v9.2)
+
+В `otcc_py` два режима памяти: **быстрый плоский режим по умолчанию** и **санитайзерный режим `--asan`** (алиас `-fsanitize=address`). Рекомендуется проверять и отлаживать программы с `--asan`, а для быстрого прогона использовать режим по умолчанию.
+
+### Раскладка плоской памяти `_M` (по умолчанию)
+
+Все байты программы лежат в одном растущем `bytearray` `_M` (без `memoryview`/`.cast()`, чтение и запись через предкомпилированные `struct.Struct` bound-методы):
+
+| Регион | Диапазон адресов | Назначение |
+|---|---|---|
+| Страница `NULL` | `[0 .. 4096)` | Защитный зазор; адрес `0` никогда не выдаётся аллокаторами |
+| Стек C (`_SP`) | `[4096 .. 4096 + _STK_SZ)` | Локальные массивы и переменные с взятым `&`; сброс кадра за $O(1)$ в `finally: _SP[0] = _sp0`. По умолчанию **8 МиБ** (как в Linux), задаётся `--stack=МиБ` |
+| Статика и куча TLSF | `[_STK_END .. _STK_END + _HEAP_MAX)` | Глобальные/статические массивы и строковые литералы (`_galloc`), далее динамическая куча TLSF $O(1)$ (объединение смежных свободных блоков, расщепление, сжатие `_BRK`, in-place `realloc`; при нехватке памяти возвращает `NULL`). По умолчанию **256 МиБ**, задаётся `--heap=МиБ` |
+
+`_M` стартует с 64 КиБ и растёт чанками по мере обращения (не сдвигая адреса). Если программа не вызывает `malloc`/`calloc`/`realloc`/`free`, код аллокатора TLSF в выходной `.py` не эмитится.
+
+### Что проверяет только `--asan` (`-fsanitize=address`), а что проходит молча по умолчанию
+
+| Ситуация | По умолчанию (быстрый режим) | `--asan` / `-fsanitize=address` |
+|---|---|---|
+| Разыменование `NULL` (`*p` при `p == 0`) | Проходит молча (читает/пишет нулевую страницу `_M[0..4095]`) | Ошибка `[ASan] null pointer dereference` (`file:line`, exit 1) |
+| Use-after-free / stack-use-after-return | Проходит молча (переиспользованная или старая память `_M`) | Ошибка `[ASan] heap-use-after-free` / `stack-use-after-return` |
+| Двойной `free`, `free` не-heap или внутреннего указателя | Не ловится (может повредить структуры кучи) | Ошибка `[ASan] double free` / `invalid free` |
+| Запись в строковый литерал (`"abc"[0] = 'x'`) | Проходит молча | Ошибка `[ASan] write to read-only string literal` |
+| Чужой/дикий указатель, выход за границы объекта (включая отрицательный индекс) | Проходит молча внутри `_M` (за пределами `_M` — `IndexError`) | Ошибка `[ASan] wild pointer` / `out-of-bounds` / `negative out-of-bounds` |
+| Невыровненный доступ (`int *` по нечётному адресу) | Работает как на x86-64 (без ошибки) | Ошибка `[ASan] unaligned access` |
+| Утечки памяти (`malloc` без `free`) | Не проверяются | Отчёт `[ASan/LSan] leaked ...` в `stderr` (`OTCC_LSAN=0` отключает) |
+| Переполнение стека (массив или глубокая рекурсия > `--stack`) | Ошибка `file:line: in fn(): runtime error: stack overflow` (exit 1) | Та же ошибка `file:line: in fn(): runtime error: stack overflow` (exit 1) |
 
 ## Semantics and error checking
 
