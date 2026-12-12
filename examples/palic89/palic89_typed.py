@@ -572,7 +572,7 @@ def _fmt_c(fmt, args):
                     elif lm == 'h':
                         val &= 65535
                         if c in 'di' and val >= 32768: val -= 65536
-                    elif lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':
+                    elif lm == 'l' or lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':
                         val &= 18446744073709551615
                         if c in 'di' and val >= 9223372036854775808: val -= 18446744073709551616
                     else:

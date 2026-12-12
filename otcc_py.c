@@ -12070,7 +12070,7 @@ void emit_runtime() {
     printf("                    elif lm == 'h':\n");
     printf("                        val &= 65535\n");
     printf("                        if c in 'di' and val >= 32768: val -= 65536\n");
-    printf("                    elif lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':\n");
+    printf("                    elif lm == 'l' or lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':\n");
     printf("                        val &= 18446744073709551615\n");
     printf("                        if c in 'di' and val >= 9223372036854775808: val -= 18446744073709551616\n");
     printf("                    else:\n");
