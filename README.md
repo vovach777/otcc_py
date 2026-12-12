@@ -51,6 +51,39 @@ python3 s1.py < otcc_py.c > s2.py
 cmp s1.py s2.py                          # identical, and equal to otcc_py.py
 ```
 
+## CLI Options
+
+Syntax: `python3 otcc_py.py [options] file.c [-o out.py] [-- program args]` (or stdin / `-`).
+Fast mode (no memory sanitizer, `-O0`) is the default. Unknown options print an error with `--help` hint and exit with code `2`.
+
+| Option | Description | Aliases |
+|---|---|---|
+| `file.c` / `-` | Input C source file; `-` or no file reads from `stdin` | — |
+| `-o FILE` | Write generated Python to `FILE` (default: `stdout`) | `-oFILE` |
+| `--run` | Compile and run immediately (program args after `--`) | — |
+| `-E` | Preprocess only (not supported in single-pass `otcc_py`; exits with error) | — |
+| `--src NAME` | Filename for diagnostics when reading `stdin` | — |
+| `-fsanitize=address` | Enable ASan/LSan memory checks (default: OFF) | `--asan` |
+| `--no-asan` | Disable memory checks (default, compatibility) | — |
+| `-ftrapv` | Trap signed integer overflow and invalid shifts | `--trap` |
+| `-O0`, `-O1`, `-O2` | Accepted for CLI compatibility (`otcc_py` is single-pass) | `-O` |
+| `--no-inline` | Disable `static inline` expansion and emit runtime helper calls | — |
+| `--float-eval=float\|double` | Floating-point evaluation precision (default: `float`) | — |
+| `-mlong=64` | Size of C `long` in bits (`64` accepted; `32` exits with error) | — |
+| `--heap=MiB`, `--stack=MiB`, `--mem-reserve=MiB` | Heap/stack limits and `/proc/meminfo` OOM reserve (MiB) | — |
+| `-D NAME[=V]`, `-U NAME`, `-I DIR` | Preprocessor macro/include controls (attached or separated) | — |
+| `-Wall`, `--pedantic`, `-Werror` | Diagnostics & warnings-as-errors | `--Werror` |
+| `--standalone` | Standalone `.py` with embedded runtime (default) | — |
+| `--strip` | Omit `_LMAP` source map for cleaner standalone output | — |
+| `--indent=N` | Indentation width in spaces (default `4`, min `1`) | — |
+| `--compact` | Minimal release build (`--strip --no-asan --indent=1` + tree-shake) | — |
+| `--line-buffered` | Flush `stdout` at each newline | — |
+| `-c` | Compile as importable module without `main()` (module name from file or `--mod`) | `--mod NAME` |
+| `--emit-rt` | Emit shared `otcc_rt.py` runtime for modular builds | — |
+| `--use-rt` | Import shared `otcc_rt.py` instead of embedding runtime | — |
+| `-h` | Show help and exit | `--help` |
+| `--version` | Show version and ABI triplet (`any-cpython-any-f64`) | — |
+
 Everything at once — fixpoint, tests against gcc, ASan/LSan, palic89 (typed + unmodified), modular build, pyr53 (`-a 12/-a 14`), diagnostics, `--trap`: `sh check.sh`.
 
 ## The dialect (v8.26)

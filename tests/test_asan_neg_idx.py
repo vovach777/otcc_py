@@ -166,7 +166,7 @@ int main() {
         code2, res2 = build_and_run(td, "ind2", c_ind, ["--indent=2"])
         assert res2.returncode == 0 and "\n  x = 1\n" in code2 and "\n    return 0\n" in code2
         bad_ind = subprocess.run([sys.executable, OTCC, "--indent=0"], input=c_ind.encode(), capture_output=True)
-        assert bad_ind.returncode == 1
+        assert bad_ind.returncode == 2
 
     print("asan_neg_idx + --no-asan + --indent: all checks passed")
 

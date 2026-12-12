@@ -3,9 +3,57 @@
 #include <string.h>
 
 #ifndef __OTCC_PY__
+#include <unistd.h>
+#include <sys/wait.h>
 int *__fopen_r(unsigned char *path) { return (int *)fopen((const char *)path, "rb"); }
 int __fgetc(int *f) { return fgetc((FILE *)f); }
 void __fclose(int *f) { fclose((FILE *)f); }
+int __out_to(unsigned char *path) {
+    fflush(stdout);
+    return freopen((const char *)path, "wb", stdout) != NULL ? 1 : 0;
+}
+static int _otcc_saved_fd1 = -1;
+static char _otcc_tmp_path[128];
+int __run_bg(void) {
+    fflush(stdout);
+    _otcc_saved_fd1 = dup(1);
+    if (_otcc_saved_fd1 < 0) return 0;
+    snprintf(_otcc_tmp_path, sizeof(_otcc_tmp_path), "/tmp/otcc_run_%d.py", (int)getpid());
+    return freopen(_otcc_tmp_path, "wb", stdout) != NULL ? 1 : 0;
+}
+int __run_go(int argc, char **argv, int first_arg, int do_exec) {
+    int i, n, st;
+    char **av;
+    pid_t pid;
+    fflush(stdout);
+    if (_otcc_saved_fd1 >= 0) {
+        dup2(_otcc_saved_fd1, 1);
+        close(_otcc_saved_fd1);
+        _otcc_saved_fd1 = -1;
+    }
+    if (!do_exec) {
+        unlink(_otcc_tmp_path);
+        return 1;
+    }
+    n = (first_arg >= 0 && first_arg <= argc) ? (argc - first_arg) : 0;
+    av = (char **)malloc((size_t)(n + 3) * sizeof(char *));
+    if (!av) { unlink(_otcc_tmp_path); return 1; }
+    av[0] = "python3";
+    av[1] = _otcc_tmp_path;
+    for (i = 0; i < n; i++) av[2 + i] = argv[first_arg + i];
+    av[2 + n] = NULL;
+    pid = fork();
+    if (pid == 0) {
+        execvp("python3", av);
+        _exit(127);
+    }
+    free(av);
+    st = 0;
+    if (pid > 0) waitpid(pid, &st, 0);
+    unlink(_otcc_tmp_path);
+    if (pid <= 0) return 1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+}
 #endif
 
 /*
@@ -4818,6 +4866,9 @@ int is_builtin_fn(int name_off) {
     if (pool_eq_lit(name_off, '_', '_', 'f', 'g', 'e', 't', 'c', 0)) return 1;
     if (pool_eq_lit(name_off, '_', '_', 'f', 'c', 'l', 'o', 's', 'e')) return 1;
     if (pool[name_off] == '_' && pool[name_off + 1] == '_' && pool[name_off + 2] == 'f' && pool[name_off + 3] == 'o' && pool[name_off + 4] == 'p' && pool[name_off + 5] == 'e' && pool[name_off + 6] == 'n' && pool[name_off + 7] == '_' && pool[name_off + 8] == 'r' && pool[name_off + 9] == 0) return 1;
+    if (pool_eq_lit(name_off, '_', '_', 'o', 'u', 't', '_', 't', 'o')) return 1;
+    if (pool_eq_lit(name_off, '_', '_', 'r', 'u', 'n', '_', 'b', 'g')) return 1;
+    if (pool_eq_lit(name_off, '_', '_', 'r', 'u', 'n', '_', 'g', 'o')) return 1;
     if (math_fn_ret(name_off) != 0) return 1;
     return 0;
 }
@@ -11844,6 +11895,62 @@ void emit_runtime() {
     printf("def ___fclose(f):\n");
     printf("    _FILES[f].close()\n");
     printf("    _FILES[f] = None\n\n");
+    printf("_RUN_FD1 = -1\n");
+    printf("_RUN_TMP = ''\n\n");
+    printf("def ___out_to(p):\n");
+    printf("    _flush_out()\n");
+    if (!opt_no_asan) {
+        printf("    bid = p >> 32; off = (p & 4294967295) - 2147483648\n");
+        printf("    if bid <= 0 or bid >= _len(_BLK) or _BLK[bid] is None or off < 0 or off >= _len(_BLK[bid]):\n");
+        printf("        _mem_err(p, bid, off, 1, 0)\n");
+        printf("    buf = _BLK[bid]\n");
+        printf("    z = buf.find(0, off)\n");
+        printf("    if z < 0: z = _len(buf)\n");
+        printf("    raw = _bytes(buf[off:z])\n");
+    } else {
+        printf("    z = _M.find(0, p)\n");
+        printf("    if z < 0: z = _len(_M)\n");
+        printf("    raw = _bytes(_M[p:z])\n");
+    }
+    printf("    try:\n");
+    printf("        fd = _os.open(raw, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 438)\n");
+    printf("        _os.dup2(fd, 1)\n");
+    printf("        _os.close(fd)\n");
+    printf("        return 1\n");
+    printf("    except _OSError:\n");
+    printf("        return 0\n\n");
+    printf("def ___run_bg():\n");
+    printf("    global _RUN_FD1, _RUN_TMP\n");
+    printf("    _flush_out()\n");
+    printf("    try:\n");
+    printf("        _RUN_FD1 = _os.dup(1)\n");
+    printf("        _RUN_TMP = '/tmp/otcc_run_' + _str_t(_os.getpid()) + '.py'\n");
+    printf("        fd = _os.open(_RUN_TMP, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 384)\n");
+    printf("        _os.dup2(fd, 1)\n");
+    printf("        _os.close(fd)\n");
+    printf("        return 1\n");
+    printf("    except _OSError:\n");
+    printf("        return 0\n\n");
+    printf("def ___run_go(argc, argv, first_arg, do_exec):\n");
+    printf("    global _RUN_FD1, _RUN_TMP\n");
+    printf("    _flush_out()\n");
+    printf("    if _RUN_FD1 >= 0:\n");
+    printf("        _os.dup2(_RUN_FD1, 1)\n");
+    printf("        _os.close(_RUN_FD1)\n");
+    printf("        _RUN_FD1 = -1\n");
+    printf("    if not do_exec:\n");
+    printf("        try: _os.unlink(_RUN_TMP)\n");
+    printf("        except _OSError: pass\n");
+    printf("        return 1\n");
+    printf("    import subprocess as _sp\n");
+    printf("    prog_args = _sys.argv[first_arg:] if first_arg >= 0 else []\n");
+    printf("    try:\n");
+    printf("        r = _sp.run([_sys.executable, _RUN_TMP] + prog_args)\n");
+    printf("        rc = r.returncode\n");
+    printf("    finally:\n");
+    printf("        try: _os.unlink(_RUN_TMP)\n");
+    printf("        except _OSError: pass\n");
+    printf("    return rc\n\n");
 
     printf("def _linebuf_on():\n");
     printf("    global _LINEBUF\n");
@@ -12043,13 +12150,13 @@ void emit_runtime() {
     printf("        _sys.exit(rc)\n");
     if (!opt_no_asan) {
         printf("    _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))\n\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else if (has_heap) {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -12299,6 +12406,51 @@ int emit_compact_runtime() {
         emit_float_runtime();
     }
     return u_out;
+}
+
+void print_otcc_help(void) {
+    printf("usage: otcc_py [options] [file.c | -] [-o out.py] [-- program args]\n\n");
+    printf("Input / output:\n");
+    printf("  file.c | -                Input C source file (default or '-': stdin)\n");
+    printf("  -o FILE                   Write generated Python to FILE (default: stdout)\n");
+    printf("  --run                     Compile and run immediately (pass args after '--')\n");
+    printf("  -E                        Preprocess only (not supported in single-pass otcc_py)\n");
+    printf("  --src NAME                Source filename for diagnostics when reading stdin\n\n");
+    printf("Safety / sanitizer modes (default: fast mode, memory checks OFF):\n");
+    printf("  -fsanitize=address        Enable ASan/LSan memory checks (alias: --asan)\n");
+    printf("  --asan                    Alias for -fsanitize=address\n");
+    printf("  --no-asan                 Disable memory checks (default, compatibility)\n");
+    printf("  -ftrapv                   Trap signed integer overflow and invalid shifts (alias: --trap)\n");
+    printf("  --trap                    Alias for -ftrapv\n\n");
+    printf("Optimization (default: -O0):\n");
+    printf("  -O0, -O, -O1, -O2         Optimization level (accepted; single-pass codegen)\n");
+    printf("  --no-inline               Disable static-inline expansion\n\n");
+    printf("Target & memory options:\n");
+    printf("  --float-eval=float|double Floating-point evaluation precision (default: float)\n");
+    printf("  -mlong=64                 Size of C 'long' in bits (64 only in otcc_py)\n");
+    printf("  --heap=MiB                Fixed heap cap in MiB (default: dynamic with OOM guard)\n");
+    printf("  --stack=MiB               Stack size in MiB (default: 8)\n");
+    printf("  --mem-reserve=MiB         RAM reserve in MiB before OOM (default: auto)\n\n");
+    printf("Preprocessor & diagnostics:\n");
+    printf("  -D NAME[=VAL]             Define preprocessor macro (attached or separated)\n");
+    printf("  -U NAME                   Undefine preprocessor macro\n");
+    printf("  -I DIR                    Add include search directory\n");
+    printf("  --pedantic                Strict dialect checks\n");
+    printf("  -Werror, --Werror         Treat warnings as errors\n");
+    printf("  -Wall                     Accepted for compatibility\n\n");
+    printf("Output style & modules:\n");
+    printf("  --strip                   Omit _LMAP line-number table\n");
+    printf("  --indent=N                Indentation width in spaces (default: 4)\n");
+    printf("  --compact                 Compact minified output\n");
+    printf("  --line-buffered           Flush stdout on every newline\n");
+    printf("  --standalone              Standalone executable Python (default)\n");
+    printf("  -c                        Compile module without main (alias: --mod NAME)\n");
+    printf("  --mod NAME                Compile named module without main\n");
+    printf("  --emit-rt                 Emit shared otcc_rt.py runtime\n");
+    printf("  --use-rt                  Import shared otcc_rt.py runtime\n\n");
+    printf("Info:\n");
+    printf("  -h, --help                Show this help and exit\n");
+    printf("  --version                 Show version and ABI triplet (any-cpython-any-f64)\n");
 }
 
 int main(int argc, char **argv) {
@@ -12590,11 +12742,28 @@ int main(int argc, char **argv) {
 
     int arg_src_idx = -1;
     int arg_file_idx = -1;
+    int n_files = 0;
     int arg_mod_idx = -1;
+    int arg_out_idx = -1;
+    int arg_out_off = 0;
+    int opt_run = 0;
+    int run_argv_idx = -1;
     int ai = 1;
     while (ai < argc) {
+        if (argv[ai][0] == '-' && argv[ai][1] == '-' && argv[ai][2] == 0) {
+            run_argv_idx = ai + 1;
+            break;
+        }
         if (argv[ai][0] == '-' && argv[ai][1] == '-') {
-            if (argv[ai][2] == 'm' && argv[ai][3] == 'o') {
+            if (argv[ai][2] == 'h' && argv[ai][3] == 'e' && argv[ai][4] == 'l' && argv[ai][5] == 'p' && argv[ai][6] == 0) {
+                print_otcc_help();
+                return 0;
+            } else if (argv[ai][2] == 'v' && argv[ai][3] == 'e' && argv[ai][4] == 'r' && argv[ai][5] == 's' && argv[ai][6] == 'i' && argv[ai][7] == 'o' && argv[ai][8] == 'n' && argv[ai][9] == 0) {
+                printf("otcc_py 9.10 (ABI: any-cpython-any-f64)\n");
+                return 0;
+            } else if (argv[ai][2] == 'r' && argv[ai][3] == 'u' && argv[ai][4] == 'n' && argv[ai][5] == 0) {
+                opt_run = 1;
+            } else if (argv[ai][2] == 'm' && argv[ai][3] == 'o') {
                 out_mode = 1;
                 if (ai + 1 < argc) { ai++; arg_mod_idx = ai; }
             } else if (argv[ai][2] == 'm' && argv[ai][3] == 'e' && argv[ai][4] == 'm' && argv[ai][5] == '-' && argv[ai][6] == 'r' && argv[ai][7] == 'e' && argv[ai][8] == 's' && argv[ai][9] == 'e' && argv[ai][10] == 'r' && argv[ai][11] == 'v' && argv[ai][12] == 'e' && argv[ai][13] == '=') {
@@ -12602,7 +12771,7 @@ int main(int argc, char **argv) {
                 int rk = 14;
                 if (argv[ai][rk] < '0' || argv[ai][rk] > '9') {
                     fprintf(stderr, "error: invalid --mem-reserve value '%s'\n", argv[ai]);
-                    return 1;
+                    return 2;
                 }
                 while (argv[ai][rk] >= '0' && argv[ai][rk] <= '9') {
                     rv = rv * 10 + (argv[ai][rk] - '0');
@@ -12610,7 +12779,7 @@ int main(int argc, char **argv) {
                 }
                 if (argv[ai][rk] != 0) {
                     fprintf(stderr, "error: invalid --mem-reserve value '%s'\n", argv[ai]);
-                    return 1;
+                    return 2;
                 }
                 opt_mem_reserve_mb = rv;
             } else if (argv[ai][2] == 'u') {
@@ -12619,7 +12788,9 @@ int main(int argc, char **argv) {
                 if (ai + 1 < argc) { ai++; arg_src_idx = ai; }
             } else if (argv[ai][2] == 's' && argv[ai][3] == 't' && argv[ai][4] == 'r') {
                 opt_strip = 1;
-            } else if (argv[ai][2] == 't') {
+            } else if (argv[ai][2] == 's' && argv[ai][3] == 't' && argv[ai][4] == 'a' && argv[ai][5] == 'n' && argv[ai][6] == 'd' && argv[ai][7] == 'a' && argv[ai][8] == 'l' && argv[ai][9] == 'o' && argv[ai][10] == 'n' && argv[ai][11] == 'e' && argv[ai][12] == 0) {
+                /* default standalone mode */
+            } else if (argv[ai][2] == 't' && argv[ai][3] == 'r' && argv[ai][4] == 'a' && argv[ai][5] == 'p' && argv[ai][6] == 0) {
                 opt_trap = 1;
             } else if (argv[ai][2] == 'W') {
                 opt_werror = 1;
@@ -12635,14 +12806,21 @@ int main(int argc, char **argv) {
                 opt_no_asan = 1;
             } else if (argv[ai][2] == 'n' && argv[ai][3] == 'o' && argv[ai][4] == '-' && argv[ai][5] == 'i') {
                 opt_no_inline = 1;
-            } else if (argv[ai][2] == 'f' && argv[ai][3] == 'l' && argv[ai][4] == 'o' && argv[ai][5] == 'a' && argv[ai][6] == 't' && argv[ai][7] == '-' && argv[ai][8] == 'e' && argv[ai][9] == 'v' && argv[ai][10] == 'a' && argv[ai][11] == 'l' && argv[ai][12] == '=' && argv[ai][13] == 'd') {
-                opt_float_eval_double = 1;
+            } else if (argv[ai][2] == 'f' && argv[ai][3] == 'l' && argv[ai][4] == 'o' && argv[ai][5] == 'a' && argv[ai][6] == 't' && argv[ai][7] == '-' && argv[ai][8] == 'e' && argv[ai][9] == 'v' && argv[ai][10] == 'a' && argv[ai][11] == 'l' && argv[ai][12] == '=') {
+                if (argv[ai][13] == 'd' && argv[ai][14] == 'o' && argv[ai][15] == 'u' && argv[ai][16] == 'b' && argv[ai][17] == 'l' && argv[ai][18] == 'e' && argv[ai][19] == 0) {
+                    opt_float_eval_double = 1;
+                } else if (argv[ai][13] == 'f' && argv[ai][14] == 'l' && argv[ai][15] == 'o' && argv[ai][16] == 'a' && argv[ai][17] == 't' && argv[ai][18] == 0) {
+                    opt_float_eval_double = 0;
+                } else {
+                    fprintf(stderr, "error: invalid --float-eval value '%s' (expected float or double)\n", argv[ai]);
+                    return 2;
+                }
             } else if (argv[ai][2] == 'h' && argv[ai][3] == 'e' && argv[ai][4] == 'a' && argv[ai][5] == 'p' && argv[ai][6] == '=') {
                 int hv = 0;
                 int hk = 7;
                 if (argv[ai][hk] < '0' || argv[ai][hk] > '9') {
                     fprintf(stderr, "error: invalid --heap value '%s'\n", argv[ai]);
-                    return 1;
+                    return 2;
                 }
                 while (argv[ai][hk] >= '0' && argv[ai][hk] <= '9') {
                     hv = hv * 10 + (argv[ai][hk] - '0');
@@ -12650,7 +12828,7 @@ int main(int argc, char **argv) {
                 }
                 if (argv[ai][hk] != 0 || hv < 1) {
                     fprintf(stderr, "error: --heap must be >= 1\n");
-                    return 1;
+                    return 2;
                 }
                 opt_heap_mb = hv;
             } else if (argv[ai][2] == 's' && argv[ai][3] == 't' && argv[ai][4] == 'a' && argv[ai][5] == 'c' && argv[ai][6] == 'k' && argv[ai][7] == '=') {
@@ -12658,7 +12836,7 @@ int main(int argc, char **argv) {
                 int sk = 8;
                 if (argv[ai][sk] < '0' || argv[ai][sk] > '9') {
                     fprintf(stderr, "error: invalid --stack value '%s'\n", argv[ai]);
-                    return 1;
+                    return 2;
                 }
                 while (argv[ai][sk] >= '0' && argv[ai][sk] <= '9') {
                     sv = sv * 10 + (argv[ai][sk] - '0');
@@ -12666,7 +12844,7 @@ int main(int argc, char **argv) {
                 }
                 if (argv[ai][sk] != 0 || sv < 1) {
                     fprintf(stderr, "error: --stack must be >= 1\n");
-                    return 1;
+                    return 2;
                 }
                 opt_stack_mb = sv;
             } else if (argv[ai][2] == 'i' && argv[ai][3] == 'n' && argv[ai][4] == 'd' && argv[ai][5] == 'e' && argv[ai][6] == 'n' && argv[ai][7] == 't' && argv[ai][8] == '=') {
@@ -12674,7 +12852,7 @@ int main(int argc, char **argv) {
                 int k = 9;
                 if (argv[ai][k] < '0' || argv[ai][k] > '9') {
                     fprintf(stderr, "error: invalid --indent value '%s'\n", argv[ai]);
-                    return 1;
+                    return 2;
                 }
                 while (argv[ai][k] >= '0' && argv[ai][k] <= '9') {
                     iv = iv * 10 + (argv[ai][k] - '0');
@@ -12682,24 +12860,71 @@ int main(int argc, char **argv) {
                 }
                 if (argv[ai][k] != 0 || iv < 1) {
                     fprintf(stderr, "error: --indent must be >= 1\n");
-                    return 1;
+                    return 2;
                 }
                 opt_indent = iv;
             } else {
-                fprintf(stderr, "error: unknown option '%s'\n", argv[ai]);
+                fprintf(stderr, "otcc_py: error: unknown option '%s' (try --help)\n", argv[ai]);
+                return 2;
+            }
+        } else if (argv[ai][0] == '-' && argv[ai][1] == 0) {
+            /* '-' means stdin */
+            n_files++;
+            if (n_files > 1) {
+                fprintf(stderr, "otcc_py: error: multiple input files are not yet supported\n");
                 return 1;
             }
+            arg_file_idx = -1;
         } else if (argv[ai][0] == '-' && argv[ai][1] != 0) {
             int opt = argv[ai][1];
-            if (opt == 'f' && argv[ai][2] == 's' && argv[ai][3] == 'a' && argv[ai][4] == 'n' && argv[ai][5] == 'i' && argv[ai][6] == 't' && argv[ai][7] == 'i' && argv[ai][8] == 'z' && argv[ai][9] == 'e' && argv[ai][10] == '=' && argv[ai][11] == 'a' && argv[ai][12] == 'd' && argv[ai][13] == 'd' && argv[ai][14] == 'r' && argv[ai][15] == 'e' && argv[ai][16] == 's' && argv[ai][17] == 's' && argv[ai][18] == 0) {
+            if (opt == 'h' && argv[ai][2] == 0) {
+                print_otcc_help();
+                return 0;
+            } else if (opt == 'c' && argv[ai][2] == 0) {
+                out_mode = 1;
+            } else if (opt == 'E' && argv[ai][2] == 0) {
+                fprintf(stderr, "otcc_py: error: -E (preprocess-only) is not supported in single-pass otcc_py\n");
+                return 1;
+            } else if (opt == 'o') {
+                if (argv[ai][2] == 0) {
+                    if (ai + 1 >= argc) {
+                        fprintf(stderr, "otcc_py: error: missing argument after '-o' (try --help)\n");
+                        return 2;
+                    }
+                    ai++;
+                    arg_out_idx = ai;
+                    arg_out_off = 0;
+                } else {
+                    arg_out_idx = ai;
+                    arg_out_off = 2;
+                }
+            } else if (opt == 'O' && (argv[ai][2] == 0 || ((argv[ai][2] == '0' || argv[ai][2] == '1' || argv[ai][2] == '2') && argv[ai][3] == 0))) {
+                /* -O, -O0, -O1, -O2 accepted */
+            } else if (opt == 'W' && argv[ai][2] == 'a' && argv[ai][3] == 'l' && argv[ai][4] == 'l' && argv[ai][5] == 0) {
+                /* -Wall accepted */
+            } else if (opt == 'W' && argv[ai][2] == 'e' && argv[ai][3] == 'r' && argv[ai][4] == 'r' && argv[ai][5] == 'o' && argv[ai][6] == 'r' && argv[ai][7] == 0) {
+                opt_werror = 1;
+            } else if (opt == 'f' && argv[ai][2] == 't' && argv[ai][3] == 'r' && argv[ai][4] == 'a' && argv[ai][5] == 'p' && argv[ai][6] == 'v' && argv[ai][7] == 0) {
+                opt_trap = 1;
+            } else if (opt == 'f' && argv[ai][2] == 's' && argv[ai][3] == 'a' && argv[ai][4] == 'n' && argv[ai][5] == 'i' && argv[ai][6] == 't' && argv[ai][7] == 'i' && argv[ai][8] == 'z' && argv[ai][9] == 'e' && argv[ai][10] == '=' && argv[ai][11] == 'a' && argv[ai][12] == 'd' && argv[ai][13] == 'd' && argv[ai][14] == 'r' && argv[ai][15] == 'e' && argv[ai][16] == 's' && argv[ai][17] == 's' && argv[ai][18] == 0) {
                 opt_no_asan = 0;
+            } else if (opt == 'm' && argv[ai][2] == 'l' && argv[ai][3] == 'o' && argv[ai][4] == 'n' && argv[ai][5] == 'g' && argv[ai][6] == '=') {
+                if (argv[ai][7] == '6' && argv[ai][8] == '4' && argv[ai][9] == 0) {
+                    /* LP64 supported */
+                } else if (argv[ai][7] == '3' && argv[ai][8] == '2' && argv[ai][9] == 0) {
+                    fprintf(stderr, "otcc_py: error: -mlong=32 is not supported in otcc_py (LP64 only)\n");
+                    return 1;
+                } else {
+                    fprintf(stderr, "otcc_py: error: invalid -mlong value '%s' (expected 32 or 64)\n", argv[ai]);
+                    return 2;
+                }
             } else if (opt == 'D' || opt == 'U' || opt == 'I') {
                 int arg_i = ai;
                 int off = 2;
                 if (argv[ai][2] == 0) {
                     if (ai + 1 >= argc) {
                         fprintf(stderr, "error: missing argument after '-%c'\n", opt);
-                        return 1;
+                        return 2;
                     }
                     ai++;
                     arg_i = ai;
@@ -12753,10 +12978,15 @@ int main(int argc, char **argv) {
                     def_mac_text(ns, bs, bl);
                 }
             } else {
-                fprintf(stderr, "error: unknown option '%s'\n", argv[ai]);
-                return 1;
+                fprintf(stderr, "otcc_py: error: unknown option '%s' (try --help)\n", argv[ai]);
+                return 2;
             }
         } else {
+            n_files++;
+            if (n_files > 1) {
+                fprintf(stderr, "otcc_py: error: multiple input files are not yet supported\n");
+                return 1;
+            }
             arg_file_idx = ai;
         }
         ai++;
@@ -12768,6 +12998,25 @@ int main(int argc, char **argv) {
         while (argv[arg_mod_idx][k] != 0) {
             pool_push(argv[arg_mod_idx][k++]);
         }
+        pool_push(0);
+    } else if (out_mode == 1 && arg_file_idx >= 0) {
+        self_mod = pool_len;
+        int k = 0;
+        int last_sl = -1;
+        int last_dot = -1;
+        while (argv[arg_file_idx][k] != 0) {
+            if (argv[arg_file_idx][k] == '/') last_sl = k;
+            k++;
+        }
+        int start = last_sl + 1;
+        int j = start;
+        while (j < k) {
+            if (argv[arg_file_idx][j] == '.') last_dot = j;
+            j++;
+        }
+        int end = (last_dot > start) ? last_dot : k;
+        j = start;
+        while (j < end) pool_push(argv[arg_file_idx][j++]);
         pool_push(0);
     }
 
@@ -12819,6 +13068,18 @@ int main(int argc, char **argv) {
     src_line = 1;
     if (src_len >= 3 && src[0] == 239 && src[1] == 187 && src[2] == 191) {
         src_pos = 3;
+    }
+
+    if (opt_run) {
+        if (!__run_bg()) {
+            fprintf(stderr, "otcc_py: error: cannot create temporary file for --run\n");
+            return 1;
+        }
+    } else if (arg_out_idx >= 0) {
+        if (!__out_to((unsigned char *)(argv[arg_out_idx] + arg_out_off))) {
+            fprintf(stderr, "otcc_py: error: cannot open output file '%s'\n", argv[arg_out_idx] + arg_out_off);
+            return 1;
+        }
     }
 
     if (opt_compact) {
@@ -13013,6 +13274,9 @@ int main(int argc, char **argv) {
     free(ft_tok); free(ft_num); free(ft_id); free(ft_uns); free(ft_nstr); free(ft_line); free(ft_sbuf);
     free(ext_name); free(ext_mod); free(ext_ptr); free(ext_bt); free(imp_mod);
     free(lmap_py); free(lmap_c); free(inc_dirs); free(eu_calls); free(eu_mod); free(eu_read);
+    if (opt_run) {
+        return __run_go(argc, argv, run_argv_idx, err_count == 0 ? 1 : 0);
+    }
     if (err_count > 0) return 1;
     return 0;
 }

@@ -181,5 +181,5 @@ with tempfile.TemporaryDirectory() as td:
     assert subprocess.run([sys.executable, os.path.join(td, "use_x.py")], capture_output=True, text=True, check=True).stdout == "99\n"
     # Unknown option -Q
     r_unk = subprocess.run([sys.executable, STAGE1, "-Q", c_pp], capture_output=True, text=True)
-    assert r_unk.returncode == 1 and "unknown option '-Q'" in r_unk.stderr, r_unk.stderr
+    assert r_unk.returncode == 2 and "unknown option '-Q'" in r_unk.stderr, r_unk.stderr
     print("   CLI -D / -U / -I / unknown option ok")
