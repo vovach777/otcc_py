@@ -110,11 +110,11 @@ with tempfile.TemporaryDirectory() as td:
         assert needle in r1.stderr, f"{name} --trap: missing {needle!r} in stderr:\n{r1.stderr}"
         print(f"   {name} --trap ok")
 
-    # Extra dialect checks: long long compile error + division by zero C runtime error
+    # Extra dialect checks: invalid 'long long long' compile error + division by zero C runtime error
     cp_ll = subprocess.run([sys.executable, STAGE1, "--src", "ll.c"],
-                           input="int main() {\nlong long x;\nreturn 0;\n}\n",
+                           input="int main() {\nlong long long x;\nreturn 0;\n}\n",
                            capture_output=True, text=True)
-    assert cp_ll.returncode != 0 and "ll.c:2: error: long long is not supported" in cp_ll.stderr, cp_ll.stderr
+    assert cp_ll.returncode != 0 and "ll.c:2: error: too many 'long' specifiers" in cp_ll.stderr, cp_ll.stderr
 
     cp_div = subprocess.run([sys.executable, STAGE1, "--src", "div0.c"],
                             input="int f(int a, int b) {\nreturn a / b;\n}\nint main() {\nreturn f(10, 0);\n}\n",

@@ -616,6 +616,175 @@ def _fprintf(stream, fmt, *args):
             _flush_out()
     return _len(data)
 
+def _scanf(fmt, *args):
+    global _IPOS
+    if not _isinstance(fmt, _str_t):
+        fmt = _cstr(fmt)
+    ai = 0
+    cnt = 0
+    i = 0
+    n = _len(fmt)
+    while i < n:
+        fc = fmt[i]
+        if fc in ' \t\n\r\f\v':
+            while i < n and fmt[i] in ' \t\n\r\f\v':
+                i += 1
+            while True:
+                ch = _getchar()
+                if ch < 0:
+                    break
+                if ch not in (32, 9, 10, 13, 12, 11):
+                    _IPOS -= 1
+                    break
+            continue
+        if fc != '%':
+            ch = _getchar()
+            if ch < 0:
+                return cnt if cnt > 0 else -1
+            if ch != _ord(fc):
+                _IPOS -= 1
+                return cnt
+            i += 1
+            continue
+        i += 1
+        if i >= n:
+            break
+        if fmt[i] == '%':
+            ch = _getchar()
+            if ch < 0:
+                return cnt if cnt > 0 else -1
+            if ch != 37:
+                _IPOS -= 1
+                return cnt
+            i += 1
+            continue
+        sup = False
+        if i < n and fmt[i] == '*':
+            sup = True
+            i += 1
+        ws = i
+        while i < n and '0' <= fmt[i] <= '9':
+            i += 1
+        mw = _int(fmt[ws:i]) if i > ws else 0
+        ls = i
+        while i < n and fmt[i] in 'hlLzjt':
+            i += 1
+        lm = fmt[ls:i]
+        if i >= n:
+            break
+        c = fmt[i]
+        i += 1
+        if c == 'c':
+            k = mw if mw > 0 else 1
+            p = 0 if sup else args[ai]
+            if not sup:
+                ai += 1
+            got = 0
+            while got < k:
+                ch = _getchar()
+                if ch < 0:
+                    return cnt if cnt > 0 else -1
+                if not sup:
+                    _wB(p + got, ch)
+                got += 1
+            if not sup:
+                cnt += 1
+            continue
+        while True:
+            ch = _getchar()
+            if ch < 0:
+                return cnt if cnt > 0 else -1
+            if ch not in (32, 9, 10, 13, 12, 11):
+                _IPOS -= 1
+                break
+        if c == 's':
+            p = 0 if sup else args[ai]
+            if not sup:
+                ai += 1
+            got = 0
+            while mw == 0 or got < mw:
+                ch = _getchar()
+                if ch < 0:
+                    break
+                if ch in (32, 9, 10, 13, 12, 11):
+                    _IPOS -= 1
+                    break
+                if not sup:
+                    _wB(p + got, ch)
+                got += 1
+            if got == 0:
+                return cnt
+            if not sup:
+                _wB(p + got, 0)
+                cnt += 1
+            continue
+        if c in 'diuxXo':
+            rem = mw if mw > 0 else 1000000
+            sg = 1
+            ch = _getchar()
+            if ch < 0:
+                return cnt if cnt > 0 else -1
+            if ch == 45 and rem > 0:
+                sg = -1; rem -= 1; ch = _getchar() if rem > 0 else -1
+            elif ch == 43 and rem > 0:
+                rem -= 1; ch = _getchar() if rem > 0 else -1
+            base = 10
+            if c in 'xX':
+                base = 16
+            elif c == 'o':
+                base = 8
+            elif c == 'i':
+                base = 0
+            val = 0
+            nd = 0
+            if ch == 48 and (base == 0 or base == 16):
+                nd = 1; rem -= 1
+                ch2 = _getchar() if rem > 0 else -1
+                if ch2 in (120, 88):
+                    base = 16; rem -= 1; ch = _getchar() if rem > 0 else -1
+                else:
+                    if base == 0:
+                        base = 8
+                    ch = ch2
+            elif base == 0:
+                base = 10
+            while ch >= 0 and rem > 0:
+                if 48 <= ch <= 57:
+                    d = ch - 48
+                elif 97 <= ch <= 102:
+                    d = ch - 87
+                elif 65 <= ch <= 70:
+                    d = ch - 55
+                else:
+                    d = 99
+                if d >= base:
+                    _IPOS -= 1
+                    break
+                val = val * base + d
+                nd += 1; rem -= 1
+                ch = _getchar() if rem > 0 else -1
+            if nd == 0:
+                return cnt
+            v = sg * val
+            if not sup:
+                p = args[ai]; ai += 1
+                if lm == 'hh':
+                    if c in 'uxXo': _wB(p, v & 255)
+                    else: _wb(p, ((v & 255) ^ 128) - 128)
+                elif lm == 'h':
+                    if c in 'uxXo': _wH(p, v & 65535)
+                    else: _wh(p, ((v & 65535) ^ 32768) - 32768)
+                elif lm == 'l' or lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':
+                    if c in 'uxXo': _wQ(p, v & 18446744073709551615)
+                    else: _wq(p, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808)
+                else:
+                    if c in 'uxXo': _wI(p, v & 4294967295)
+                    else: _wi(p, ((v & 4294967295) ^ 2147483648) - 2147483648)
+                cnt += 1
+            continue
+        return cnt
+    return cnt
+
 def _exit(code):
     _flush_out()
     _sys.exit(_int(code))
@@ -688,7 +857,7 @@ def _run_main(fn, nparams):
     if _isinstance(rc, _int) and rc != 0:
         _sys.exit(rc)
 
-__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = _sys._getframe().f_lineno

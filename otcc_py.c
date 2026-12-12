@@ -1343,7 +1343,7 @@ int pp_e_prim() {
             else l_cnt++;
             src_pos++;
         }
-        if (u_cnt > 1 || l_cnt >= 2) {
+        if (u_cnt > 1 || l_cnt > 2) {
             pp_fail("unsupported integer literal suffix in preprocessor expression");
             return 0;
         }
@@ -2477,36 +2477,58 @@ void next_tok() {
                 return;
             }
             int v_ovf = 0;
+            unsigned int hi64 = 0u;
+            unsigned int lo64 = 0u;
+            int ovf64 = 0;
+            int is_hex_oct = 0;
             if (c == '0' && src_pos + 1 < src_len && (in_ch(src_pos + 1) == 'x' || in_ch(src_pos + 1) == 'X')) {
+                is_hex_oct = 1;
                 pool_push('0');
                 pool_push('x');
                 src_pos += 2;
                 while (src_pos < src_len && is_hex(in_ch(src_pos))) {
+                    int hd = hex_val(in_ch(src_pos));
                     pool_push(in_ch(src_pos));
-                    if (v < 134217728) v = v * 16 + hex_val(in_ch(src_pos));
+                    if (v < 134217728) v = v * 16 + hd;
                     else v_ovf = 1;
+                    if (hi64 >= 0x10000000u) ovf64 = 1;
+                    hi64 = (hi64 << 4) | (lo64 >> 28);
+                    lo64 = (lo64 << 4) | (unsigned int)hd;
                     src_pos++;
                 }
             } else if (c == '0' && src_pos + 1 < src_len && in_ch(src_pos + 1) >= '0' && in_ch(src_pos + 1) <= '7') {
+                is_hex_oct = 1;
                 pool_push('0');
                 pool_push('o');
                 src_pos++;
                 while (src_pos < src_len && in_ch(src_pos) >= '0' && in_ch(src_pos) <= '7') {
+                    int od = in_ch(src_pos) - '0';
                     pool_push(in_ch(src_pos));
-                    if (v < 268435456) v = v * 8 + (in_ch(src_pos) - '0');
+                    if (v < 268435456) v = v * 8 + od;
                     else v_ovf = 1;
+                    if (hi64 >= 0x20000000u) ovf64 = 1;
+                    hi64 = (hi64 << 3) | (lo64 >> 29);
+                    lo64 = (lo64 << 3) | (unsigned int)od;
                     src_pos++;
                 }
             } else {
                 while (src_pos < src_len) {
                     int dc = in_ch(src_pos);
                     if (ch_cls[dc & 255] != 2) break;
+                    int dd = dc - '0';
                     pool_push(dc);
-                    if (v < 214748364) v = v * 10 + (dc - '0');
+                    if (v < 214748364) v = v * 10 + dd;
                     else v_ovf = 1;
+                    unsigned int t0 = (lo64 & 65535u) * 10u + (unsigned int)dd;
+                    unsigned int t1 = (lo64 >> 16) * 10u + (t0 >> 16);
+                    unsigned int cry = t1 >> 16;
+                    if (hi64 > 429496729u || (hi64 == 429496729u && cry > 5u)) ovf64 = 1;
+                    hi64 = hi64 * 10u + cry;
+                    lo64 = ((t1 & 65535u) << 16) | (t0 & 65535u);
                     src_pos++;
                 }
             }
+            if (v_ovf) v = 214748364;
             pool_push(0);
             int is_u = 0;
             int l_cnt = 0;
@@ -2519,9 +2541,9 @@ void next_tok() {
                     is_wb = 1; src_pos += 2;
                 } else break;
             }
-            if (l_cnt >= 2) {
+            if (l_cnt > 2) {
                 err_loc();
-                fprintf(stderr, "long long literal suffix is not supported\n");
+                fprintf(stderr, "too many 'l' suffixes in integer literal\n");
                 err_count++;
             }
             tok = 1;
@@ -2539,7 +2561,24 @@ void next_tok() {
                 }
                 tok_is_uns = (is_u ? 2000 : 1000) + bw;
             } else {
-                tok_is_uns = is_u;
+                int fits_i32 = (!ovf64 && hi64 == 0u && lo64 <= 0x7fffffffu) ? 1 : 0;
+                int fits_u32 = (!ovf64 && hi64 == 0u) ? 1 : 0;
+                int fits_i64 = (!ovf64 && hi64 <= 0x7fffffffu) ? 1 : 0;
+                if (l_cnt > 0) {
+                    if (is_u) tok_is_uns = 2064;
+                    else tok_is_uns = fits_i64 ? 1064 : 2064;
+                } else if (is_u) {
+                    tok_is_uns = fits_u32 ? 1 : 2064;
+                } else if (is_hex_oct) {
+                    if (fits_i32) tok_is_uns = 0;
+                    else if (fits_u32) tok_is_uns = 1;
+                    else if (fits_i64) tok_is_uns = 1064;
+                    else tok_is_uns = 2064;
+                } else {
+                    if (fits_i32) tok_is_uns = 0;
+                    else if (fits_i64) tok_is_uns = 1064;
+                    else tok_is_uns = 2064;
+                }
             }
             tok_num_str = nstart;
             return;
@@ -3825,9 +3864,9 @@ int parse_base_type() {
         next_tok();
     }
     if (kind == 5) return td_res_bt;
-    if (l_cnt >= 2) {
+    if (l_cnt > 2) {
         err_loc();
-        fprintf(stderr, "long long is not supported (long is 4 bytes)\n");
+        fprintf(stderr, "too many 'long' specifiers\n");
         err_count++;
     }
     if (kind == 4) {
@@ -3854,6 +3893,7 @@ int parse_base_type() {
     if (kind == 3) return 7;
     if (kind == 1) return is_uns ? 3 : 2;
     if (kind == 2) return is_uns ? 5 : 4;
+    if (l_cnt > 0) return is_uns ? 2064 : 1064;
     return is_uns ? 6 : 1;
 }
 
@@ -4854,6 +4894,7 @@ int is_builtin_fn(int name_off) {
     if (pool_eq_lit(name_off, 'p', 'u', 't', 's', 0, 0, 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'p', 'r', 'i', 'n', 't', 'f', 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'f', 'p', 'r', 'i', 'n', 't', 'f', 0)) return 1;
+    if (pool_eq_lit(name_off, 's', 'c', 'a', 'n', 'f', 0, 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'm', 'a', 'l', 'l', 'o', 'c', 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'c', 'a', 'l', 'l', 'o', 'c', 0, 0)) return 1;
     if (pool_eq_lit(name_off, 'r', 'e', 'a', 'l', 'l', 'o', 'c', 0)) return 1;
@@ -11071,7 +11112,7 @@ void emit_float_runtime() {
     printf("                    elif lm == 'h':\n");
     printf("                        val &= 65535\n");
     printf("                        if c in 'di' and val >= 32768: val -= 65536\n");
-    printf("                    elif lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':\n");
+    printf("                    elif lm == 'l' or lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':\n");
     printf("                        val &= 18446744073709551615\n");
     printf("                        if c in 'di' and val >= 9223372036854775808: val -= 18446744073709551616\n");
     printf("                    else:\n");
@@ -12073,6 +12114,175 @@ void emit_runtime() {
     printf("            _flush_out()\n");
     printf("    return _len(data)\n\n");
 
+    printf("def _scanf(fmt, *args):\n");
+    printf("    global _IPOS\n");
+    printf("    if not _isinstance(fmt, _str_t):\n");
+    printf("        fmt = _cstr(fmt)\n");
+    printf("    ai = 0\n");
+    printf("    cnt = 0\n");
+    printf("    i = 0\n");
+    printf("    n = _len(fmt)\n");
+    printf("    while i < n:\n");
+    printf("        fc = fmt[i]\n");
+    printf("        if fc in ' \\t\\n\\r\\f\\v':\n");
+    printf("            while i < n and fmt[i] in ' \\t\\n\\r\\f\\v':\n");
+    printf("                i += 1\n");
+    printf("            while True:\n");
+    printf("                ch = _getchar()\n");
+    printf("                if ch < 0:\n");
+    printf("                    break\n");
+    printf("                if ch not in (32, 9, 10, 13, 12, 11):\n");
+    printf("                    _IPOS -= 1\n");
+    printf("                    break\n");
+    printf("            continue\n");
+    printf("        if fc != '%%':\n");
+    printf("            ch = _getchar()\n");
+    printf("            if ch < 0:\n");
+    printf("                return cnt if cnt > 0 else -1\n");
+    printf("            if ch != _ord(fc):\n");
+    printf("                _IPOS -= 1\n");
+    printf("                return cnt\n");
+    printf("            i += 1\n");
+    printf("            continue\n");
+    printf("        i += 1\n");
+    printf("        if i >= n:\n");
+    printf("            break\n");
+    printf("        if fmt[i] == '%%':\n");
+    printf("            ch = _getchar()\n");
+    printf("            if ch < 0:\n");
+    printf("                return cnt if cnt > 0 else -1\n");
+    printf("            if ch != 37:\n");
+    printf("                _IPOS -= 1\n");
+    printf("                return cnt\n");
+    printf("            i += 1\n");
+    printf("            continue\n");
+    printf("        sup = False\n");
+    printf("        if i < n and fmt[i] == '*':\n");
+    printf("            sup = True\n");
+    printf("            i += 1\n");
+    printf("        ws = i\n");
+    printf("        while i < n and '0' <= fmt[i] <= '9':\n");
+    printf("            i += 1\n");
+    printf("        mw = _int(fmt[ws:i]) if i > ws else 0\n");
+    printf("        ls = i\n");
+    printf("        while i < n and fmt[i] in 'hlLzjt':\n");
+    printf("            i += 1\n");
+    printf("        lm = fmt[ls:i]\n");
+    printf("        if i >= n:\n");
+    printf("            break\n");
+    printf("        c = fmt[i]\n");
+    printf("        i += 1\n");
+    printf("        if c == 'c':\n");
+    printf("            k = mw if mw > 0 else 1\n");
+    printf("            p = 0 if sup else args[ai]\n");
+    printf("            if not sup:\n");
+    printf("                ai += 1\n");
+    printf("            got = 0\n");
+    printf("            while got < k:\n");
+    printf("                ch = _getchar()\n");
+    printf("                if ch < 0:\n");
+    printf("                    return cnt if cnt > 0 else -1\n");
+    printf("                if not sup:\n");
+    printf("                    _wB(p + got, ch)\n");
+    printf("                got += 1\n");
+    printf("            if not sup:\n");
+    printf("                cnt += 1\n");
+    printf("            continue\n");
+    printf("        while True:\n");
+    printf("            ch = _getchar()\n");
+    printf("            if ch < 0:\n");
+    printf("                return cnt if cnt > 0 else -1\n");
+    printf("            if ch not in (32, 9, 10, 13, 12, 11):\n");
+    printf("                _IPOS -= 1\n");
+    printf("                break\n");
+    printf("        if c == 's':\n");
+    printf("            p = 0 if sup else args[ai]\n");
+    printf("            if not sup:\n");
+    printf("                ai += 1\n");
+    printf("            got = 0\n");
+    printf("            while mw == 0 or got < mw:\n");
+    printf("                ch = _getchar()\n");
+    printf("                if ch < 0:\n");
+    printf("                    break\n");
+    printf("                if ch in (32, 9, 10, 13, 12, 11):\n");
+    printf("                    _IPOS -= 1\n");
+    printf("                    break\n");
+    printf("                if not sup:\n");
+    printf("                    _wB(p + got, ch)\n");
+    printf("                got += 1\n");
+    printf("            if got == 0:\n");
+    printf("                return cnt\n");
+    printf("            if not sup:\n");
+    printf("                _wB(p + got, 0)\n");
+    printf("                cnt += 1\n");
+    printf("            continue\n");
+    printf("        if c in 'diuxXo':\n");
+    printf("            rem = mw if mw > 0 else 1000000\n");
+    printf("            sg = 1\n");
+    printf("            ch = _getchar()\n");
+    printf("            if ch < 0:\n");
+    printf("                return cnt if cnt > 0 else -1\n");
+    printf("            if ch == 45 and rem > 0:\n");
+    printf("                sg = -1; rem -= 1; ch = _getchar() if rem > 0 else -1\n");
+    printf("            elif ch == 43 and rem > 0:\n");
+    printf("                rem -= 1; ch = _getchar() if rem > 0 else -1\n");
+    printf("            base = 10\n");
+    printf("            if c in 'xX':\n");
+    printf("                base = 16\n");
+    printf("            elif c == 'o':\n");
+    printf("                base = 8\n");
+    printf("            elif c == 'i':\n");
+    printf("                base = 0\n");
+    printf("            val = 0\n");
+    printf("            nd = 0\n");
+    printf("            if ch == 48 and (base == 0 or base == 16):\n");
+    printf("                nd = 1; rem -= 1\n");
+    printf("                ch2 = _getchar() if rem > 0 else -1\n");
+    printf("                if ch2 in (120, 88):\n");
+    printf("                    base = 16; rem -= 1; ch = _getchar() if rem > 0 else -1\n");
+    printf("                else:\n");
+    printf("                    if base == 0:\n");
+    printf("                        base = 8\n");
+    printf("                    ch = ch2\n");
+    printf("            elif base == 0:\n");
+    printf("                base = 10\n");
+    printf("            while ch >= 0 and rem > 0:\n");
+    printf("                if 48 <= ch <= 57:\n");
+    printf("                    d = ch - 48\n");
+    printf("                elif 97 <= ch <= 102:\n");
+    printf("                    d = ch - 87\n");
+    printf("                elif 65 <= ch <= 70:\n");
+    printf("                    d = ch - 55\n");
+    printf("                else:\n");
+    printf("                    d = 99\n");
+    printf("                if d >= base:\n");
+    printf("                    _IPOS -= 1\n");
+    printf("                    break\n");
+    printf("                val = val * base + d\n");
+    printf("                nd += 1; rem -= 1\n");
+    printf("                ch = _getchar() if rem > 0 else -1\n");
+    printf("            if nd == 0:\n");
+    printf("                return cnt\n");
+    printf("            v = sg * val\n");
+    printf("            if not sup:\n");
+    printf("                p = args[ai]; ai += 1\n");
+    printf("                if lm == 'hh':\n");
+    printf("                    if c in 'uxXo': _wB(p, v & 255)\n");
+    printf("                    else: _wb(p, ((v & 255) ^ 128) - 128)\n");
+    printf("                elif lm == 'h':\n");
+    printf("                    if c in 'uxXo': _wH(p, v & 65535)\n");
+    printf("                    else: _wh(p, ((v & 65535) ^ 32768) - 32768)\n");
+    printf("                elif lm == 'l' or lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':\n");
+    printf("                    if c in 'uxXo': _wQ(p, v & 18446744073709551615)\n");
+    printf("                    else: _wq(p, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808)\n");
+    printf("                else:\n");
+    printf("                    if c in 'uxXo': _wI(p, v & 4294967295)\n");
+    printf("                    else: _wi(p, ((v & 4294967295) ^ 2147483648) - 2147483648)\n");
+    printf("                cnt += 1\n");
+    printf("            continue\n");
+    printf("        return cnt\n");
+    printf("    return cnt\n\n");
+
     printf("def _exit(code):\n");
     printf("    _flush_out()\n");
     if (!opt_no_asan) {
@@ -12150,13 +12360,13 @@ void emit_runtime() {
     printf("        _sys.exit(rc)\n");
     if (!opt_no_asan) {
         printf("    _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))\n\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
     } else if (has_heap) {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -12298,6 +12508,7 @@ int emit_compact_runtime() {
     int u_putchar = obuf_has_live("_putchar");
     int u_printf = obuf_has_live("_printf");
     int u_fprintf = obuf_has_live("_fprintf");
+    int u_scanf = obuf_has_live("_scanf");
     int u_exit = obuf_has_live("_exit");
     int u_argv = (obuf_has_live("_ARGV") || main_nparams == 2) ? 1 : 0;
     int u_stdout = obuf_has_live("stdout");
@@ -12308,6 +12519,7 @@ int emit_compact_runtime() {
     int u_out = 0;
     int u_mem = 0;
     if (u_printf || u_fprintf) { u_fmt_c = 1; u_cstr = 1; u_out = 1; }
+    if (u_scanf) { u_getchar = 1; u_cstr = 1; u_mem = 1; }
     if (u_atoi) u_cstr = 1;
     if (u_putchar || u_exit || opt_linebuf) u_out = 1;
     if (u_str || u_rb || u_wb || u_rB || u_wB || u_rh || u_wh || u_rH || u_wH || u_ri || u_wi || u_rI || u_wI || u_rq || u_wq || u_rQ || u_wQ || u_galloc || u_salloc || u_slot || u_malloc || u_calloc || u_realloc || u_memcpy || u_memmove || u_memset || u_cstr || u_fopen || u_argv || has_fp) u_mem = 1;
@@ -12397,10 +12609,11 @@ int emit_compact_runtime() {
     if (u_fclose) printf("def ___fclose(f):_FILES[f].close();_FILES[f]=None\n");
     if (u_putchar) printf("def _putchar(c):\n b=c&255;_OUT.append(b)\n if(_LINEBUF==1 and b==10)or _len(_OUT)>=65536:_flush_out()\n return b\n");
     if (u_fmt_c) {
-        printf("def _fmt_c(f,a):\n if not _isinstance(f,_str_t):f=_cstr(f)\n ai=0;i=0;n=_len(f);o=[]\n while i<n:\n  if f[i]=='%%' and i+1<n:\n   if f[i+1]=='%%':o.append('%%');i+=2;continue\n   j=i+1;fl=''\n   while j<n and f[j] in '-+ #0':fl+=f[j];j+=1\n   w=None\n   if j<n and f[j]=='*':\n    w=_int(a[ai]);ai+=1;j+=1\n    if w<0:fl+='-';w=-w\n   else:\n    ws=j\n    while j<n and '0'<=f[j]<='9':j+=1\n    if j>ws:w=_int(f[ws:j])\n   pr=None\n   if j<n and f[j]=='.':\n    j+=1\n    if j<n and f[j]=='*':\n     pr=_int(a[ai]);ai+=1;j+=1\n     if pr<0:pr=None\n    else:\n     ps=j\n     while j<n and '0'<=f[j]<='9':j+=1\n     pr=_int(f[ps:j]) if j>ps else 0\n   ls=j\n   while j<n and f[j] in 'hlLzjt':j+=1\n   lm=f[ls:j]\n   if j<n:\n    c=f[j]\n    if c in 'diuxXo':\n     v=_int(a[ai]);ai+=1\n     if lm=='hh':\n      v&=255\n      if c in 'di' and v>=128:v-=256\n     elif lm=='h':\n      v&=65535\n      if c in 'di' and v>=32768:v-=65536\n     elif lm=='ll' or lm=='j' or lm=='z' or lm=='t':\n      v&=18446744073709551615\n      if c in 'di' and v>=9223372036854775808:v-=18446744073709551616\n     else:\n      v&=4294967295\n      if c in 'di' and v>=2147483648:v-=4294967296\n     sp='%%'+fl+(_str_t(w) if w is not None else '')+('.'+_str_t(pr) if pr is not None else '')+('d' if c=='i' else c)\n     o.append(sp%%v);i=j+1;continue\n    if c=='s':\n     s=_cstr(a[ai]);ai+=1\n     if pr is not None:s=s[:pr]\n     if w is not None and _len(s)<w:s=(s+' '*(w-_len(s))) if '-' in fl else (' '*(w-_len(s))+s)\n     o.append(s);i=j+1;continue\n    if c=='c':\n     s=_chr(_int(a[ai])&255);ai+=1\n     if w is not None and _len(s)<w:s=(s+' '*(w-_len(s))) if '-' in fl else (' '*(w-_len(s))+s)\n     o.append(s);i=j+1;continue\n    if c=='p':\n     v=_int(a[ai]);ai+=1\n     s='(nil)' if v==0 else('0x'+_format(v&18446744073709551615,'x'))\n     if w is not None and _len(s)<w:s=(s+' '*(w-_len(s))) if '-' in fl else (' '*(w-_len(s))+s)\n     o.append(s);i=j+1;continue\n  o.append(f[i]);i+=1\n return''.join(o).encode('latin1')\n");
+        printf("def _fmt_c(f,a):\n if not _isinstance(f,_str_t):f=_cstr(f)\n ai=0;i=0;n=_len(f);o=[]\n while i<n:\n  if f[i]=='%%' and i+1<n:\n   if f[i+1]=='%%':o.append('%%');i+=2;continue\n   j=i+1;fl=''\n   while j<n and f[j] in '-+ #0':fl+=f[j];j+=1\n   w=None\n   if j<n and f[j]=='*':\n    w=_int(a[ai]);ai+=1;j+=1\n    if w<0:fl+='-';w=-w\n   else:\n    ws=j\n    while j<n and '0'<=f[j]<='9':j+=1\n    if j>ws:w=_int(f[ws:j])\n   pr=None\n   if j<n and f[j]=='.':\n    j+=1\n    if j<n and f[j]=='*':\n     pr=_int(a[ai]);ai+=1;j+=1\n     if pr<0:pr=None\n    else:\n     ps=j\n     while j<n and '0'<=f[j]<='9':j+=1\n     pr=_int(f[ps:j]) if j>ps else 0\n   ls=j\n   while j<n and f[j] in 'hlLzjt':j+=1\n   lm=f[ls:j]\n   if j<n:\n    c=f[j]\n    if c in 'diuxXo':\n     v=_int(a[ai]);ai+=1\n     if lm=='hh':\n      v&=255\n      if c in 'di' and v>=128:v-=256\n     elif lm=='h':\n      v&=65535\n      if c in 'di' and v>=32768:v-=65536\n     elif lm=='l' or lm=='ll' or lm=='j' or lm=='z' or lm=='t':\n      v&=18446744073709551615\n      if c in 'di' and v>=9223372036854775808:v-=18446744073709551616\n     else:\n      v&=4294967295\n      if c in 'di' and v>=2147483648:v-=4294967296\n     sp='%%'+fl+(_str_t(w) if w is not None else '')+('.'+_str_t(pr) if pr is not None else '')+('d' if c=='i' else c)\n     o.append(sp%%v);i=j+1;continue\n    if c=='s':\n     s=_cstr(a[ai]);ai+=1\n     if pr is not None:s=s[:pr]\n     if w is not None and _len(s)<w:s=(s+' '*(w-_len(s))) if '-' in fl else (' '*(w-_len(s))+s)\n     o.append(s);i=j+1;continue\n    if c=='c':\n     s=_chr(_int(a[ai])&255);ai+=1\n     if w is not None and _len(s)<w:s=(s+' '*(w-_len(s))) if '-' in fl else (' '*(w-_len(s))+s)\n     o.append(s);i=j+1;continue\n    if c=='p':\n     v=_int(a[ai]);ai+=1\n     s='(nil)' if v==0 else('0x'+_format(v&18446744073709551615,'x'))\n     if w is not None and _len(s)<w:s=(s+' '*(w-_len(s))) if '-' in fl else (' '*(w-_len(s))+s)\n     o.append(s);i=j+1;continue\n  o.append(f[i]);i+=1\n return''.join(o).encode('latin1')\n");
     }
     if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
     if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:_sys.stderr.buffer.write(d);_sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
+    if (u_scanf) printf("def _scanf(f,*a):\n global _IPOS\n if not _isinstance(f,_str_t):f=_cstr(f)\n ai=0;cnt=0;i=0;n=_len(f)\n while i<n:\n  fc=f[i]\n  if fc in ' \\t\\n\\r\\f\\v':\n   while i<n and f[i] in ' \\t\\n\\r\\f\\v':i+=1\n   while 1:\n    ch=_getchar()\n    if ch<0:break\n    if ch not in (32,9,10,13,12,11):_IPOS-=1;break\n   continue\n  if fc!='%%':\n   ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch!=_ord(fc):_IPOS-=1;return cnt\n   i+=1;continue\n  i+=1\n  if i>=n:break\n  if f[i]=='%%':\n   ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch!=37:_IPOS-=1;return cnt\n   i+=1;continue\n  sup=0\n  if i<n and f[i]=='*':sup=1;i+=1\n  ws=i\n  while i<n and '0'<=f[i]<='9':i+=1\n  mw=_int(f[ws:i]) if i>ws else 0\n  ls=i\n  while i<n and f[i] in 'hlLzjt':i+=1\n  lm=f[ls:i]\n  if i>=n:break\n  c=f[i];i+=1\n  if c=='c':\n   k=mw if mw>0 else 1;p=0 if sup else a[ai]\n   if not sup:ai+=1\n   g=0\n   while g<k:\n    ch=_getchar()\n    if ch<0:return cnt if cnt>0 else -1\n    if not sup:_wB(p+g,ch)\n    g+=1\n   if not sup:cnt+=1\n   continue\n  while 1:\n   ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch not in (32,9,10,13,12,11):_IPOS-=1;break\n  if c=='s':\n   p=0 if sup else a[ai]\n   if not sup:ai+=1\n   g=0\n   while mw==0 or g<mw:\n    ch=_getchar()\n    if ch<0:break\n    if ch in (32,9,10,13,12,11):_IPOS-=1;break\n    if not sup:_wB(p+g,ch)\n    g+=1\n   if g==0:return cnt\n   if not sup:_wB(p+g,0);cnt+=1\n   continue\n  if c in 'diuxXo':\n   rem=mw if mw>0 else 1000000;sg=1;ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch==45 and rem>0:sg=-1;rem-=1;ch=_getchar() if rem>0 else -1\n   elif ch==43 and rem>0:rem-=1;ch=_getchar() if rem>0 else -1\n   base=16 if c in 'xX' else (8 if c=='o' else (0 if c=='i' else 10));val=0;nd=0\n   if ch==48 and (base==0 or base==16):\n    nd=1;rem-=1;ch2=_getchar() if rem>0 else -1\n    if ch2 in (120,88):base=16;rem-=1;ch=_getchar() if rem>0 else -1\n    else:\n     if base==0:base=8\n     ch=ch2\n   elif base==0:base=10\n   while ch>=0 and rem>0:\n    d=ch-48 if 48<=ch<=57 else (ch-87 if 97<=ch<=102 else (ch-55 if 65<=ch<=70 else 99))\n    if d>=base:_IPOS-=1;break\n    val=val*base+d;nd+=1;rem-=1;ch=_getchar() if rem>0 else -1\n   if nd==0:return cnt\n   v=sg*val\n   if not sup:\n    p=a[ai];ai+=1\n    if lm=='hh':_wB(p,v&255) if c in 'uxXo' else _wb(p,((v&255)^128)-128)\n    elif lm=='h':_wH(p,v&65535) if c in 'uxXo' else _wh(p,((v&65535)^32768)-32768)\n    elif lm=='l' or lm=='ll' or lm=='j' or lm=='z' or lm=='t':_wQ(p,v&18446744073709551615) if c in 'uxXo' else _wq(p,((v&18446744073709551615)^9223372036854775808)-9223372036854775808)\n    else:_wI(p,v&4294967295) if c in 'uxXo' else _wi(p,((v&4294967295)^2147483648)-2147483648)\n    cnt+=1\n   continue\n  return cnt\n return cnt\n");
     if (u_exit) printf("def _exit(c):_flush_out();_sys.exit(_int(c))\n");
     if (has_fp) {
         emit_float_runtime();
