@@ -60,14 +60,52 @@ def bounded_run(cmd, timeout, env=None, cwd=None):
     return rc, bytes(buf[:LIMIT]), timed_out or len(buf) >= LIMIT
 
 
-def gcc_build(src, exe):
+def make_flags(d, src):
+    """Flags of the entry's own build (make -n -B in its dir, needs the repo's var.mk files):
+    -D/-U/-I/-std/-include/-l/-L from the compile line of src; None if there is no such line.
+    The contest allows them, so the compilers get the same -D/-U/-I."""
+    import shlex
+    try:
+        r = subprocess.run(['make', '-n', '-B', '-k', 'CC=gcc'], cwd=d, capture_output=True, text=True,
+                           encoding='latin-1', timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    base = os.path.basename(src)
+    for line in r.stdout.replace('\\\n', ' ').splitlines():
+        try:
+            tok = shlex.split(line)
+        except ValueError:
+            continue
+        if not tok or os.path.basename(tok[0]) not in ('gcc', 'cc') or base not in tok:
+            continue
+        out, i = [], 1
+        while i < len(tok):
+            a = tok[i]
+            if a in ('-D', '-U', '-I', '-include', '-L', '-l') and i + 1 < len(tok):
+                out += [a, tok[i + 1]]; i += 2; continue
+            if a[:2] in ('-D', '-U', '-I', '-L', '-l') or a.startswith('-std='):
+                out.append(a)
+            i += 1
+        return out
+    return None
+
+
+def gcc_build(src, exe, flags=None):
+    """gcc on the entry: its Makefile flags if any, else plain, else with the usual headers
+    force-included (forced headers break entries that declare read()/malloc() themselves)."""
     inc = sum([['-include', h] for h in HDRS], [])
-    for std in ('gnu89', 'gnu99'):
-        r = subprocess.run(['gcc', '-w', '-O0', '-std=' + std, *inc, src, '-o', exe, '-lm'],
-                           capture_output=True, text=True)
-        if r.returncode == 0:
-            return True
-    return False
+    tries = []
+    if flags is not None:
+        tries.append(flags)
+    tries += [[], inc]
+    for extra in tries:
+        stds = [] if any(a.startswith('-std=') for a in extra) else ['-std=gnu89', '-std=gnu99']
+        for std in stds or [None]:
+            cmd = ['gcc', '-w', '-O0', *([std] if std else []), *extra, src, '-o', exe, '-lm']
+            r = subprocess.run(cmd, capture_output=True, text=True, cwd=os.path.dirname(src))
+            if r.returncode == 0:
+                return extra
+    return None
 
 
 def first_err(stderr):
@@ -101,7 +139,21 @@ def one(args):
     w = tempfile.mkdtemp(prefix='m4_')
     row = {'entry': rel}
     exe = os.path.join(w, 'ref')
-    if not gcc_build(src, exe):
+    mf = make_flags(d, src)
+    used = gcc_build(src, exe, mf)
+    # -D/-U/-I of the build go to the compilers too (-I made absolute)
+    pre, i, fl = [], 0, used or mf or []
+    while i < len(fl):
+        a = fl[i]
+        if a in ('-D', '-U', '-I') and i + 1 < len(fl):
+            a, i = a + fl[i + 1], i + 1
+        if a[:2] in ('-D', '-U'):
+            pre.append(a)
+        elif a.startswith('-I'):
+            pre.append('-I' + os.path.join(d, a[2:]))
+        i += 1
+    row['flags'] = ' '.join(pre)
+    if used is None:
         row['ref'] = 'gcc-fail'
     elif OPT['compile_only']:
         row['ref'] = 'built'
@@ -113,7 +165,7 @@ def one(args):
         ref = a
     text = open(src, encoding='latin-1').read()
     body = ''.join(l for l in text.splitlines(True) if not re.match(r'\s*#\s*include', l))
-    cppr = subprocess.run(['gcc', '-E', '-P', '-undef', '-w', '-x', 'c', '-'], input=body,
+    cppr = subprocess.run(['gcc', '-E', '-P', '-undef', '-w', *pre, '-x', 'c', '-'], input=body,
                           capture_output=True, text=True, encoding='latin-1')
     pp = os.path.join(w, 'pp.c')
     keep = ''.join(l for l in text.splitlines(True) if re.match(r'\s*#\s*include\s*<(stdint|inttypes)\.h>', l))
@@ -135,7 +187,8 @@ def one(args):
                     open(out_py, 'w', encoding='latin-1').write(r.stdout)
                 env = dict(os.environ, OTCC_LSAN='0')
             else:
-                r = subprocess.run([sys.executable, cpy, inp, '-o', out_py], capture_output=True, timeout=120,
+                r = subprocess.run([sys.executable, cpy, *(pre if col == 'cpy' else []), inp, '-o', out_py],
+                                   capture_output=True, timeout=120,
                                    encoding='latin-1', stdin=subprocess.DEVNULL)
                 ok = r.returncode == 0
                 env = cpy_env
@@ -171,7 +224,7 @@ def main():
         dirs = [d for d in dirs if d[len(root) + 1:] in only]
     with cf.ThreadPoolExecutor(jobs) as ex:
         rows = [r for r in ex.map(one, [(d, root, otcc, cpy) for d in dirs]) if r]
-    cols = ['entry', 'ref', 'otcc', 'otcc_msg', 'cpy', 'cpy_msg', 'cpyE', 'cpyE_msg']
+    cols = ['entry', 'ref', 'flags', 'otcc', 'otcc_msg', 'cpy', 'cpy_msg', 'cpyE', 'cpyE_msg']
     with open(out, 'w') as f:
         f.write('\t'.join(cols) + '\n')
         for r in rows:

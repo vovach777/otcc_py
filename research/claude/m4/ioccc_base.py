@@ -26,8 +26,12 @@ for d in sorted(glob.glob(os.path.join(root, '[12][0-9][0-9][0-9]', '*'))):
     if m or re.search(r'\b(setjmp|longjmp)\b', t): excl['hdr ' + (m.group(1) if m else 'setjmp')] += 1; continue
     base.append(rel)
     o = os.path.join(outd, 'o.o')
-    for std in ('gnu89', 'gnu99'):
-        r = subprocess.run(['gcc', '-w', '-c', '-O0', '-std=' + std, *inc, src, '-o', o], capture_output=True)
+    fl = rows[rel].get('flags', '').split()      # -D/-U/-I of the entry's Makefile
+    for extra in ([], inc):
+        for std in ('gnu89', 'gnu99'):
+            r = subprocess.run(['gcc', '-w', '-c', '-O0', '-std=' + std, *fl, *extra, src, '-o', o],
+                               capture_output=True, cwd=d)
+            if r.returncode == 0: break
         if r.returncode == 0: break
     syms = subprocess.run(['nm', '-u', o], capture_output=True, text=True).stdout.split()
     for s in syms:
