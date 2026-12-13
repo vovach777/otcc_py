@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import bisect as _bisect, os as _os, struct as _struct, sys as _sys
-_len,_int,_str_t,_bytes,_bytearray = len,int,str,bytes,bytearray
+import bisect as _bisect, math as _math, os as _os, struct as _struct, sys as _sys
+_len,_int,_float_t,_str_t,_bytes,_bytearray,_any,_tuple = len,int,float,str,bytes,bytearray,any,tuple
 _isinstance,_hasattr,_getattr,_id,_list,_sum,_min = isinstance,hasattr,getattr,id,list,sum,min
 _chr,_ord,_format,_open,_reversed,_frozenset,_enumerate = chr,ord,format,open,reversed,frozenset,enumerate
 _BaseException,_SystemExit,_KeyboardInterrupt = BaseException,SystemExit,KeyboardInterrupt
@@ -393,7 +393,7 @@ def _memset(dst, c, n):
 def _getchar():
     global _IN, _INLEN, _IPOS
     if _IPOS >= _INLEN:
-        if _LINEBUF == 1 and _OUT:
+        if _OUT:
             _flush_out()
         b = _sys.stdin.buffer
         _IN = b.read1(65536) if _hasattr(b, 'read1') else b.read(65536)
@@ -523,81 +523,342 @@ def _putchar(c):
         _flush_out()
     return b
 
-def _fmt_c(fmt, args):
-    if not _isinstance(fmt, _str_t):
-        fmt = _cstr(fmt)
-    ai = 0
-    i = 0
-    n = _len(fmt)
-    out = []
-    while i < n:
-        if fmt[i] == '%' and i + 1 < n:
-            if fmt[i + 1] == '%':
-                out.append('%')
-                i += 2
-                continue
-            j = i + 1
-            flags = ''
-            while j < n and fmt[j] in '-+ #0':
-                flags += fmt[j]
-                j += 1
-            w = None
-            if j < n and fmt[j] == '*':
-                w = _int(args[ai]); ai += 1; j += 1
-                if w < 0: flags += '-'; w = -w
+_CRT_FMT_CACHE_MAX = 512
+_CRT_FMT_CACHE = {}
+_CRT_S_F64_PACK = _struct.Struct('<d').pack
+_CRT_S_U64_UNPACK = _struct.Struct('<Q').unpack
+def _crt_on_error(msg):
+    raise _RuntimeError(msg)
+def _crt_hex_round_up(raw, prec, lead, frac):
+    if prec >= _len(raw):
+        return False
+    digit = raw[prec]
+    if digit < '8':
+        return False
+    if digit > '8' or _any((c != '0' for c in raw[prec + 1:])):
+        return True
+    if prec == 0:
+        return lead & 1 == 1
+    return _int(frac[-1], 16) & 1 == 1
+def _crt_hex_float(x, prec, alt):
+    bits = _CRT_S_U64_UNPACK(_CRT_S_F64_PACK(_float_t(x)))[0]
+    bexp = bits >> 52 & 2047
+    mant = bits & (1 << 52) - 1
+    if bexp == 0 and mant == 0:
+        exp = 0
+        lead = 0
+        raw = ''
+    elif bexp == 0:
+        exp = -1022
+        lead = 0
+        raw = f'{mant:013x}'
+    else:
+        exp = bexp - 1023
+        lead = 1
+        raw = f'{mant:013x}'
+    if prec < 0:
+        frac = raw.rstrip('0')
+        if not frac:
+            return f'0x{lead:x}.p{exp:+d}' if alt else f'0x{lead:x}p{exp:+d}'
+        return f'0x{lead:x}.{frac}p{exp:+d}'
+    if prec == 0:
+        round_up = _crt_hex_round_up(raw, 0, lead, '')
+        frac = ''
+    elif _len(raw) <= prec:
+        round_up = False
+        frac = raw + '0' * (prec - _len(raw))
+    else:
+        frac = raw[:prec]
+        round_up = _crt_hex_round_up(raw, prec, lead, frac)
+    if round_up:
+        if prec == 0:
+            lead += 1
+        else:
+            n = _int(frac, 16) + 1
+            if n >= 1 << 4 * prec:
+                lead += 1
+                frac = '0' * prec
             else:
-                ws = j
-                while j < n and '0' <= fmt[j] <= '9': j += 1
-                if j > ws: w = _int(fmt[ws:j])
-            pr = None
-            if j < n and fmt[j] == '.':
+                frac = f'{n:0{prec}x}'
+    if prec == 0:
+        return f'0x{lead:x}.p{exp:+d}' if alt else f'0x{lead:x}p{exp:+d}'
+    return f'0x{lead:x}.{frac}p{exp:+d}'
+def _crt_pad_raw(raw, flags, width):
+    if width is None or _len(raw) >= width:
+        return raw
+    pad = b' ' * (width - _len(raw))
+    return raw + pad if '-' in flags else pad + raw
+def _crt_pad_num_parts(prefix, body, flags, width, allow_zero):
+    raw = (prefix + body).encode('latin1')
+    if width is None or _len(raw) >= width:
+        return raw
+    pad = width - _len(raw)
+    if '-' in flags:
+        return raw + b' ' * pad
+    if allow_zero and '0' in flags:
+        return (prefix + '0' * pad + body).encode('latin1')
+    return b' ' * pad + raw
+def _crt_parse_fmt(raw):
+    if _isinstance(raw, _str_t):
+        raw = raw.encode('latin1')
+    parts = []
+    lit = _bytearray()
+    i = 0
+    n = _len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch != 37:
+            j = raw.find(37, i)
+            if j < 0:
+                lit.extend(raw[i:])
+                break
+            lit.extend(raw[i:j])
+            i = j
+            continue
+        if i + 1 >= n:
+            lit.append(37)
+            break
+        if raw[i + 1] == 37:
+            lit.append(37)
+            i += 2
+            continue
+        if lit:
+            parts.append(_bytes(lit))
+            lit.clear()
+        j = i + 1
+        flags = ''
+        while j < n and raw[j] in b'-+ #0':
+            c = _chr(raw[j])
+            if c not in flags:
+                flags += c
+            j += 1
+        width = None
+        if j < n and raw[j] == 42:
+            width = '*'
+            j += 1
+        else:
+            ws = j
+            while j < n and 48 <= raw[j] <= 57:
                 j += 1
-                if j < n and fmt[j] == '*':
-                    pr = _int(args[ai]); ai += 1; j += 1
-                    if pr < 0: pr = None
+            if j > ws:
+                width = _int(raw[ws:j])
+        prec = None
+        if j < n and raw[j] == 46:
+            j += 1
+            if j < n and raw[j] == 42:
+                prec = '*'
+                j += 1
+            else:
+                ps = j
+                while j < n and 48 <= raw[j] <= 57:
+                    j += 1
+                prec = _int(raw[ps:j]) if j > ps else 0
+        length = ''
+        if j + 1 < n and raw[j:j + 2] in (b'hh', b'll'):
+            length = raw[j:j + 2].decode('ascii')
+            j += 2
+        elif j < n and raw[j] in b'hlLzjt':
+            length = _chr(raw[j])
+            j += 1
+        if j >= n:
+            parts.append(('__trunc__', '', '', None, None))
+            break
+        spec = _chr(raw[j])
+        parts.append((spec, length, flags, width, prec))
+        i = j + 1
+    if lit:
+        parts.append(_bytes(lit))
+    return _tuple(parts)
+def _crt_format_parsed(parsed, args, read_cstr, mlong=64, on_error=None):
+    if on_error is None:
+        on_error = _crt_on_error
+    out = _bytearray()
+    ai = 0
+    nargs = _len(args)
+    for item in parsed:
+        if _isinstance(item, _bytes):
+            out.extend(item)
+            continue
+        spec, length, flags, width, prec = item
+        if spec == '__trunc__':
+            on_error('truncated format string')
+            return _bytes(out)
+        if width == '*':
+            if ai >= nargs:
+                on_error(f'missing printf width argument for %{spec}')
+                return _bytes(out)
+            w = _int(args[ai])
+            ai += 1
+            if w < 0:
+                if '-' not in flags:
+                    flags = flags + '-'
+                w = -w
+            width = w
+        if prec == '*':
+            if ai >= nargs:
+                on_error(f'missing printf precision argument for %{spec}')
+                return _bytes(out)
+            pr = _int(args[ai])
+            ai += 1
+            prec = None if pr < 0 else pr
+        if ai >= nargs:
+            on_error(f'missing printf argument for %{spec}')
+            return _bytes(out)
+        arg = args[ai]
+        ai += 1
+        if spec in ('d', 'i'):
+            if length == 'hh':
+                bits = 8
+            elif length == 'h':
+                bits = 16
+            elif length in ('ll', 'j'):
+                bits = 64
+            elif length in ('l', 'z', 't'):
+                bits = mlong
+            else:
+                bits = 32
+            mask = (1 << bits) - 1
+            v = _int(arg) & mask
+            sign_bit = 1 << bits - 1
+            if v >= sign_bit:
+                v -= 1 << bits
+            if v < 0:
+                prefix = '-'
+                av = -v
+            elif '+' in flags:
+                prefix = '+'
+                av = v
+            elif ' ' in flags:
+                prefix = ' '
+                av = v
+            else:
+                prefix = ''
+                av = v
+            if av == 0 and prec == 0:
+                body = ''
+            else:
+                body = _str_t(av)
+                if prec is not None and _len(body) < prec:
+                    body = '0' * (prec - _len(body)) + body
+            out.extend(_crt_pad_num_parts(prefix, body, flags, width, allow_zero=prec is None))
+        elif spec in ('u', 'x', 'X', 'o'):
+            if length == 'hh':
+                bits = 8
+            elif length == 'h':
+                bits = 16
+            elif length in ('ll', 'j'):
+                bits = 64
+            elif length in ('l', 'z', 't'):
+                bits = mlong
+            else:
+                bits = 32
+            v = _int(arg) & (1 << bits) - 1
+            if v == 0 and prec == 0:
+                body = '0' if spec == 'o' and '#' in flags else ''
+                prefix = ''
+            else:
+                if spec == 'u':
+                    body = _str_t(v)
+                    prefix = ''
+                elif spec == 'o':
+                    body = _format(v, 'o')
+                    prefix = ''
+                    if prec is not None and _len(body) < prec:
+                        body = '0' * (prec - _len(body)) + body
+                    if '#' in flags and (not body or body[0] != '0'):
+                        body = '0' + body
                 else:
-                    ps = j
-                    while j < n and '0' <= fmt[j] <= '9': j += 1
-                    pr = _int(fmt[ps:j]) if j > ps else 0
-            ls = j
-            while j < n and fmt[j] in 'hlLzjt': j += 1
-            lm = fmt[ls:j]
-            if j < n:
-                c = fmt[j]
-                if c in 'diuxXo':
-                    val = _int(args[ai]); ai += 1
-                    if lm == 'hh':
-                        val &= 255
-                        if c in 'di' and val >= 128: val -= 256
-                    elif lm == 'h':
-                        val &= 65535
-                        if c in 'di' and val >= 32768: val -= 65536
-                    elif lm == 'l' or lm == 'll' or lm == 'j' or lm == 'z' or lm == 't':
-                        val &= 18446744073709551615
-                        if c in 'di' and val >= 9223372036854775808: val -= 18446744073709551616
+                    body = _format(v, 'x' if spec == 'x' else 'X')
+                    if prec is not None and _len(body) < prec:
+                        body = '0' * (prec - _len(body)) + body
+                    prefix = ('0x' if spec == 'x' else '0X') if '#' in flags and v != 0 else ''
+                if spec == 'u' and prec is not None and (_len(body) < prec):
+                    body = '0' * (prec - _len(body)) + body
+            out.extend(_crt_pad_num_parts(prefix, body, flags, width, allow_zero=prec is None))
+        elif spec == 'c':
+            out.extend(_crt_pad_raw(_bytes([_int(arg) & 255]), flags, width))
+        elif spec == 's':
+            if _isinstance(arg, _bytes):
+                data = arg
+            elif _isinstance(arg, _str_t):
+                data = arg.encode('latin1')
+            elif arg == 0 or arg is None:
+                data = b'(null)' if prec is None or prec >= 6 else b''
+            else:
+                data = read_cstr(arg)
+            if prec is not None:
+                data = data[:prec]
+            out.extend(_crt_pad_raw(data, flags, width))
+        elif spec == 'p':
+            iv = 0 if arg is None else _int(arg)
+            if iv == 0:
+                data = b'(nil)'
+            else:
+                data = f'0x{iv & 18446744073709551615:x}'.encode('ascii')
+            out.extend(_crt_pad_raw(data, flags, width))
+        elif spec in ('f', 'F', 'e', 'E', 'g', 'G', 'a', 'A'):
+            x = _float_t(arg)
+            upper = spec in ('F', 'E', 'G', 'A')
+            is_special = False
+            if x != x:
+                body = 'NAN' if upper else 'nan'
+                neg = False
+                is_special = True
+            elif _math.isinf(x):
+                body = 'INF' if upper else 'inf'
+                neg = x < 0
+                is_special = True
+            else:
+                neg = x < 0 or (x == 0.0 and _math.copysign(1.0, x) < 0)
+                ax = -x if neg else x
+                if spec in ('a', 'A'):
+                    body = _crt_hex_float(ax, -1 if prec is None else prec, '#' in flags)
+                else:
+                    p = 6 if prec is None else prec
+                    alt = '#' if '#' in flags else ''
+                    if spec in ('f', 'F'):
+                        body = _format(ax, f'{alt}.{p}f')
+                    elif spec in ('e', 'E'):
+                        body = _format(ax, f'{alt}.{p}e')
                     else:
-                        val &= 4294967295
-                        if c in 'di' and val >= 2147483648: val -= 4294967296
-                    sp = '%' + flags + (_str_t(w) if w is not None else '') + ('.' + _str_t(pr) if pr is not None else '') + ('d' if c == 'i' else c)
-                    out.append(sp % val); i = j + 1; continue
-                if c == 's':
-                    s = _cstr(args[ai]); ai += 1
-                    if pr is not None: s = s[:pr]
-                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)
-                    out.append(s); i = j + 1; continue
-                if c == 'c':
-                    s = _chr(_int(args[ai]) & 255); ai += 1
-                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)
-                    out.append(s); i = j + 1; continue
-                if c == 'p':
-                    val = _int(args[ai]); ai += 1
-                    s = '(nil)' if val == 0 else ('0x' + _format(val & 18446744073709551615, 'x'))
-                    if w is not None and _len(s) < w: s = (s + ' ' * (w - _len(s))) if '-' in flags else (' ' * (w - _len(s)) + s)
-                    out.append(s); i = j + 1; continue
-        out.append(fmt[i])
-        i += 1
-    return ''.join(out).encode('latin1')
-
+                        gp = 1 if p == 0 else p
+                        body = _format(ax, f'{alt}.{gp}g')
+                if upper:
+                    body = body.upper()
+            if neg:
+                prefix = '-'
+            elif '+' in flags:
+                prefix = '+'
+            elif ' ' in flags:
+                prefix = ' '
+            else:
+                prefix = ''
+            if spec in ('a', 'A') and (not is_special):
+                prefix = prefix + body[:2]
+                body = body[2:]
+            out.extend(_crt_pad_num_parts(prefix, body, flags, width, allow_zero=not is_special))
+        else:
+            on_error(f'unsupported format %{spec}')
+            return _bytes(out)
+    return _bytes(out)
+def _crt_format_c(fmt, args, read_cstr, mlong=64, on_error=None):
+    if _isinstance(fmt, _bytes):
+        raw = fmt
+    elif _isinstance(fmt, _str_t):
+        raw = fmt.encode('latin1')
+    else:
+        raw = read_cstr(fmt)
+    parsed = _CRT_FMT_CACHE.get(raw)
+    if parsed is None:
+        parsed = _crt_parse_fmt(raw)
+        if _len(_CRT_FMT_CACHE) >= _CRT_FMT_CACHE_MAX:
+            _CRT_FMT_CACHE.clear()
+        _CRT_FMT_CACHE[raw] = parsed
+    return _crt_format_parsed(parsed, args, read_cstr, mlong=mlong, on_error=on_error)
+def _cstr_b(p):
+    return p if _isinstance(p, _bytes) else _cstr(p).encode('latin1')
+def _fmt_c(fmt, args):
+    return _crt_format_c(fmt, args, _cstr_b)
 def _printf(fmt, *args):
     data = _fmt_c(fmt, args)
     _OUT.extend(data)
@@ -608,6 +869,7 @@ def _printf(fmt, *args):
 def _fprintf(stream, fmt, *args):
     data = _fmt_c(fmt, args)
     if stream == 2:
+        _flush_out()
         _sys.stderr.buffer.write(data)
         _sys.stderr.buffer.flush()
     else:
@@ -857,7 +1119,7 @@ def _run_main(fn, nparams):
     if _isinstance(rc, _int) and rc != 0:
         _sys.exit(rc)
 
-__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_cstr','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = _sys._getframe().f_lineno
