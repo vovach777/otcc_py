@@ -3041,10 +3041,120 @@ void o_addr_add(int base_e, int base_prec, int idx_e, int idx_prec, int step) {
     o_mul_stride(idx_e, idx_prec, step);
 }
 
+int rw_ch_shift(int ch) {
+    if (ch == 'b' || ch == 'B') return 0;
+    if (ch == 'h' || ch == 'H') return 1;
+    if (ch == 'q' || ch == 'Q' || ch == 'F') return 3;
+    return 2;
+}
+
+int rw_ch_size(int ch) {
+    if (ch == 'b' || ch == 'B') return 1;
+    if (ch == 'h' || ch == 'H') return 2;
+    if (ch == 'q' || ch == 'Q' || ch == 'F') return 8;
+    return 4;
+}
+
+void e_vname(int ch) {
+    ech('_'); ech('V');
+    if (ch == 'F') ech('d');
+    else ech(ch);
+}
+
+void o_vname(int ch) {
+    o_ch('_'); o_ch('V');
+    if (ch == 'F') o_ch('d');
+    else o_ch(ch);
+}
+
+void e_rd_esc(int name, int ch) {
+    if (!opt_no_asan) {
+        ech('_'); ech('r'); ech(ch); ech('('); e_py_ident(name); ech(')');
+        return;
+    }
+    if (ch == 'B') {
+        ech('_'); ech('M'); ech('['); e_py_ident(name); ech(']');
+        return;
+    }
+    if (ch == 'b') {
+        e_s6('_', 'V', 'b', '[', '0', ']'); ech('['); e_py_ident(name); ech(']');
+        return;
+    }
+    e_vname(ch); e_s4('[', '0', ']', '['); e_py_ident(name);
+    e_s4(' ', '>', '>', ' '); e_int(rw_ch_shift(ch)); ech(']');
+}
+
 void e_rd_addr(int addr_e, int pk, int bt) {
     int ch = bt_rw_ch(pk, bt);
+    if (opt_no_asan) {
+        if (ch == 'B') {
+            ech('_'); ech('M'); ech('['); ecopy(addr_e); ech(']');
+            return;
+        }
+        if (ch == 'b') {
+            e_s6('_', 'V', 'b', '[', '0', ']'); ech('['); ecopy(addr_e); ech(']');
+            return;
+        }
+    }
     ech('_'); ech('r'); ech(ch); ech('(');
     ecopy(addr_e);
+    ech(')');
+}
+
+void e_rd_view(int base_e, int base_prec, int base_var, int base_aligned, int idx_e, int idx_prec, int step, int pk, int bt) {
+    int ch = bt_rw_ch(pk, bt);
+    if (!opt_no_asan) {
+        ech('_'); ech('r'); ech(ch); ech('(');
+        e_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+        ech(')');
+        return;
+    }
+    if (ch == 'B') {
+        ech('_'); ech('M'); ech('[');
+        e_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+        ech(']');
+        return;
+    }
+    if (ch == 'b') {
+        e_s6('_', 'V', 'b', '[', '0', ']'); ech('[');
+        e_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+        ech(']');
+        return;
+    }
+    int sz = rw_ch_size(ch);
+    int sh = rw_ch_shift(ch);
+    int mask = sz - 1;
+    if (base_aligned && (idx_e < 0 || step == sz)) {
+        e_vname(ch); e_s4('[', '0', ']', '[');
+        if (idx_e < 0) {
+            ecopy_p(base_e, base_prec, 10); e_s4(' ', '>', '>', ' '); e_int(sh);
+        } else {
+            ech('('); ecopy_p(base_e, base_prec, 10); e_s4(' ', '>', '>', ' '); e_int(sh);
+            e_s4(')', ' ', '+', ' '); ecopy_p(idx_e, idx_prec, 10);
+        }
+        ech(']');
+        return;
+    }
+    if (base_aligned && (step & mask) == 0) {
+        e_vname(ch); e_s4('[', '0', ']', '[');
+        ech('('); e_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+        ech(')'); e_s4(' ', '>', '>', ' '); e_int(sh); ech(']');
+        return;
+    }
+    if (base_var && (idx_e < 0 || step == sz)) {
+        e_vname(ch); ech('['); ecopy(base_e); e_s4(' ', '&', ' ', 0); e_int(mask);
+        ech(']'); ech('[');
+        if (idx_e < 0) {
+            ecopy(base_e); e_s4(' ', '>', '>', ' '); e_int(sh);
+        } else {
+            ech('('); ecopy(base_e); e_s4(' ', '>', '>', ' '); e_int(sh);
+            e_s4(')', ' ', '+', ' '); ecopy_p(idx_e, idx_prec, 10);
+        }
+        ech(']');
+        return;
+    }
+    ech('_'); ech('r'); ech(ch); ech('(');
+    e_addr_add(base_e, base_prec, idx_e, idx_prec, step);
     ech(')');
 }
 
@@ -3511,6 +3621,79 @@ void o_conv_to(int e, int prec, int src_bt, int src_dirty, int src_hr, int src_l
     } else {
         print_ebuf(e);
     }
+}
+
+void o_wr_view_stmt(int base_e, int base_prec, int base_var, int base_aligned, int idx_e, int idx_prec, int step, int pk, int dpk, int rhs, int rprec, int rbt, int rdir, int rhr, int rlo, int rhi) {
+    int ch = bt_rw_ch(pk, 1);
+    if (!opt_no_asan) {
+        o_ch('_'); o_ch('w'); o_ch(ch); o_ch('(');
+        o_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+        o_str(", ");
+        if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
+        else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
+        o_ch(')');
+        return;
+    }
+    if (ch == 'B' || ch == 'b') {
+        if (ch == 'B') o_str("_M[");
+        else o_str("_Vb[0][");
+        o_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+        o_str("] = ");
+        if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
+        else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
+        return;
+    }
+    int sz = rw_ch_size(ch);
+    int sh = rw_ch_shift(ch);
+    int mask = sz - 1;
+    int need_mask64 = (ch == 'Q' || (ch == 'q' && dpk == 0)) ? 1 : 0;
+    int wch = need_mask64 ? 'Q' : ch;
+    if (base_aligned && (idx_e < 0 || step == sz || (step & mask) == 0)) {
+        o_vname(wch); o_str("[0][");
+        if (idx_e < 0) {
+            if (base_prec < 10) { o_ch('('); print_ebuf(base_e); o_ch(')'); }
+            else print_ebuf(base_e);
+            o_str(" >> "); o_int(sh);
+        } else if (step == sz) {
+            o_ch('(');
+            if (base_prec < 10) { o_ch('('); print_ebuf(base_e); o_ch(')'); }
+            else print_ebuf(base_e);
+            o_str(" >> "); o_int(sh); o_str(") + ");
+            if (idx_prec < 10) { o_ch('('); print_ebuf(idx_e); o_ch(')'); }
+            else print_ebuf(idx_e);
+        } else {
+            o_ch('('); o_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+            o_str(") >> "); o_int(sh);
+        }
+        o_str("] = ");
+        if (need_mask64) o_ch('(');
+        if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
+        else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
+        if (need_mask64) o_str(") & 18446744073709551615");
+        return;
+    }
+    if (base_var && (idx_e < 0 || step == sz)) {
+        o_vname(wch); o_ch('['); print_ebuf(base_e); o_str(" & "); o_int(mask); o_str("][");
+        if (idx_e < 0) {
+            print_ebuf(base_e); o_str(" >> "); o_int(sh);
+        } else {
+            o_ch('('); print_ebuf(base_e); o_str(" >> "); o_int(sh); o_str(") + ");
+            if (idx_prec < 10) { o_ch('('); print_ebuf(idx_e); o_ch(')'); }
+            else print_ebuf(idx_e);
+        }
+        o_str("] = ");
+        if (need_mask64) o_ch('(');
+        if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
+        else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
+        if (need_mask64) o_str(") & 18446744073709551615");
+        return;
+    }
+    o_ch('_'); o_ch('w'); o_ch(ch); o_ch('(');
+    o_addr_add(base_e, base_prec, idx_e, idx_prec, step);
+    o_str(", ");
+    if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
+    else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
+    o_ch(')');
 }
 
 /* Unified memory ++/-- emitter (postfix is_pre=0, prefix is_pre=1), wrapping by (sign, N) */
@@ -5771,13 +5954,17 @@ int parse_primary() {
                     si++;
                 }
             }
+            int cur_var = 0;
+            int cur_aligned = 0;
             if (cur < 0) {
                 cur = epos;
                 if (is_loc_esc(name)) {
                     int ch_ = (apk != 0) ? 'q' : bt_rw_ch(0, get_sym_bt(name));
-                    ech('_'); ech('r'); ech(ch_); ech('('); e_py_ident(name); ech(')');
+                    e_rd_esc(name, ch_);
                 } else {
                     e_py_ident(name);
+                    cur_var = 1;
+                    if (get_sym_arr(name) > 0 || (adim > 0 && !apta)) cur_aligned = 1;
                 }
                 eend();
                 cur_prec = 100;
@@ -5791,14 +5978,18 @@ int parse_primary() {
                 int idx_p = expr_is_ptr;
                 int idx_dim = expr_dim; int idx_pta = expr_pta;
                 int idx_prec = expr_prec;
+                int idx_var = expr_is_var;
                 expect(']');
                 depth++;
                 int base = cur;
                 int base_prec = cur_prec;
+                int base_var = cur_var;
+                int base_al = cur_aligned;
                 int sub = idx;
                 int ix_prec = idx_prec;
                 if (depth == 1 && apk == 0 && idx_p != 0) {
                     base = idx; base_prec = idx_prec;
+                    base_var = idx_var; base_al = 0;
                     sub = cur; ix_prec = cur_prec;
                     apk = idx_p;
                     adim = idx_dim; apta = idx_pta;
@@ -5808,7 +5999,7 @@ int parse_primary() {
                     int nxt = epos;
                     e_addr_add(base, base_prec, sub, ix_prec, step);
                     eend();
-                    cur = nxt; cur_prec = 10;
+                    cur = nxt; cur_prec = 10; cur_var = 0; cur_aligned = base_al;
                     adim = apta ? adim : dim_next[adim];
                     apta = 0;
                     continue;
@@ -5820,13 +6011,10 @@ int parse_primary() {
                     return e_mem_inc(base, sub, ix_prec, apk, is_inc, 0);
                 }
                 int step = ptr_elem_bytes(apk, 0, 0);
-                int addr = epos;
-                e_addr_add(base, base_prec, sub, ix_prec, step);
-                eend();
                 int nxt = epos;
-                e_rd_addr(addr, apk, 1);
+                e_rd_view(base, base_prec, base_var, base_al, sub, ix_prec, step, apk, 1);
                 eend();
-                cur = nxt; cur_prec = 100;
+                cur = nxt; cur_prec = 100; cur_var = 0; cur_aligned = 0;
                 int dpk = ptr_deref(apk);
                 if (dpk != 0) {
                     apk = dpk;
@@ -5915,9 +6103,7 @@ int parse_primary() {
         int sbt = get_sym_bt(name);
         if (lesc) {
             int ch_ = (spk != 0) ? 'q' : bt_rw_ch(0, sbt);
-            ech('_'); ech('r'); ech(ch_); ech('(');
-            e_py_ident(name);
-            ech(')');
+            e_rd_esc(name, ch_);
         } else {
             e_py_ident(name);
         }
@@ -6153,7 +6339,7 @@ int parse_unary() {
                 int cur_prec = 100;
                 if (is_loc_esc(name)) {
                     int ch_ = (is_sym_ptr(name) != 0) ? 'q' : bt_rw_ch(0, get_sym_bt(name));
-                    ech('_'); ech('r'); ech(ch_); ech('('); e_py_ident(name); ech(')');
+                    e_rd_esc(name, ch_);
                 } else {
                     e_py_ident(name);
                 }
@@ -6368,6 +6554,7 @@ int parse_unary() {
         int adim = expr_dim;
         int apta = expr_pta;
         int aprec = expr_prec;
+        int a_var = expr_is_var;
         if (adim > 0 && (apta != 0 || dim_next[adim] > 0)) {
             int ndim = apta ? adim : dim_next[adim];
             expr_is_ptr = ap;
@@ -6384,7 +6571,7 @@ int parse_unary() {
             return a;
         }
         int s = epos;
-        e_rd_addr(a, ap, 1);
+        e_rd_view(a, aprec, a_var, 0, -1, 100, 0, ap, 1);
         eend();
         int dpk = ptr_deref(ap);
         if (dpk != 0) {
@@ -6460,7 +6647,7 @@ int parse_unary() {
             int cur_prec = 100;
             if (is_loc_esc(name)) {
                 int ch_ = (apk != 0) ? 'q' : bt_rw_ch(0, get_sym_bt(name));
-                ech('_'); ech('r'); ech(ch_); ech('('); e_py_ident(name); ech(')');
+                e_rd_esc(name, ch_);
             } else {
                 e_py_ident(name);
             }
@@ -7905,7 +8092,7 @@ int parse_assign() {
                 }
             } else {
                 int lhs_e = epos;
-                if (lesc) { ech('_'); ech('r'); ech(esc_ch); ech('('); e_py_ident(name); ech(')'); }
+                if (lesc) { e_rd_esc(name, esc_ch); }
                 else e_py_ident(name);
                 eend();
                 if (lpk == 0 && (bt_is_fp(lbt) || bt_is_fp(rbt)) && (op >= 30 && op <= 33)) {
@@ -8059,7 +8246,7 @@ int parse_assign() {
                 int apta = get_sym_pta(name);
                 int ach = apk ? 'q' : bt_rw_ch(0, get_sym_bt(name));
                 int arr_e = epos;
-                if (is_loc_esc(name)) { ech('_'); ech('r'); ech(ach); ech('('); e_py_ident(name); ech(')'); }
+                if (is_loc_esc(name)) { e_rd_esc(name, ach); }
                 else e_py_ident(name);
                 eend();
                 int base_e = arr_e; int base_prec = 100; int base_var = is_loc_esc(name) ? 0 : 1;
@@ -8193,6 +8380,8 @@ void emit_expr_stmt_body() {
         next_tok();
         int lhs = parse_unary();
         int lptr_bt = expr_is_ptr;
+        int lhs_prec = expr_prec;
+        int lhs_var = expr_is_var;
         if (tok == '=') {
             next_tok();
             int rhs = parse_assign();
@@ -8200,13 +8389,7 @@ void emit_expr_stmt_body() {
             int rhr = expr_has_rng; int rlo = expr_lo; int rhi = expr_hi;
             int rdir = expr_dirty;
             int dpk = ptr_deref(lptr_bt);
-            int ch = bt_rw_ch(lptr_bt, 1);
-            o_ch('_'); o_ch('w'); o_ch(ch); o_ch('(');
-            print_ebuf(lhs);
-            o_str(", ");
-            if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
-            else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(lptr_bt));
-            o_ch(')');
+            o_wr_view_stmt(lhs, lhs_prec, lhs_var, 0, -1, 100, 0, lptr_bt, dpk, rhs, rprec, rbt, rdir, rhr, rlo, rhi);
             return;
         }
         ft_restore(saved_ft);
@@ -8615,8 +8798,14 @@ void emit_expr_stmt_body() {
                 int apta = get_sym_pta(name);
                 int ach = apk ? 'q' : bt_rw_ch(0, get_sym_bt(name));
                 int cur = epos;
-                if (is_loc_esc(name)) { ech('_'); ech('r'); ech(ach); ech('('); e_py_ident(name); ech(')'); }
-                else e_py_ident(name);
+                int cur_var = 0;
+                int cur_al = 0;
+                if (is_loc_esc(name)) { e_rd_esc(name, ach); }
+                else {
+                    e_py_ident(name);
+                    cur_var = 1;
+                    if (get_sym_arr(name) > 0 || (adim > 0 && !apta)) cur_al = 1;
+                }
                 eend();
                 int cur_prec = 100;
                 int sub = 0; int sub_prec = 100;
@@ -8627,10 +8816,11 @@ void emit_expr_stmt_body() {
                     idx = e_mat_cur(idx);
                     int idx_p = expr_is_ptr; int idx_dim = expr_dim; int idx_pta = expr_pta;
                     int idx_prec = expr_prec;
+                    int idx_var = expr_is_var;
                     expect(']');
                     if (bi == 0 && apk == 0 && idx_p != 0) {
                         int tmp_c = cur; int tmp_p = cur_prec;
-                        cur = idx; cur_prec = idx_prec;
+                        cur = idx; cur_prec = idx_prec; cur_var = idx_var; cur_al = 0;
                         idx = tmp_c; idx_prec = tmp_p;
                         apk = idx_p; adim = idx_dim; apta = idx_pta;
                     }
@@ -8640,18 +8830,15 @@ void emit_expr_stmt_body() {
                             int nxt = epos;
                             e_addr_add(cur, cur_prec, idx, idx_prec, step);
                             eend();
-                            cur = nxt; cur_prec = 10;
+                            cur = nxt; cur_prec = 10; cur_var = 0;
                             adim = apta ? adim : dim_next[adim];
                             apta = 0;
                         } else {
                             int step = ptr_elem_bytes(apk, 0, 0);
-                            int addr_e = epos;
-                            e_addr_add(cur, cur_prec, idx, idx_prec, step);
-                            eend();
                             int nxt = epos;
-                            e_rd_addr(addr_e, apk, 1);
+                            e_rd_view(cur, cur_prec, cur_var, cur_al, idx, idx_prec, step, apk, 1);
                             eend();
-                            cur = nxt; cur_prec = 100;
+                            cur = nxt; cur_prec = 100; cur_var = 0; cur_al = 0;
                             apk = ptr_deref(apk);
                         }
                     } else {
@@ -8665,14 +8852,8 @@ void emit_expr_stmt_body() {
                 int rhr = expr_has_rng; int rlo = expr_lo; int rhi = expr_hi;
                 int rdir = expr_dirty;
                 int dpk = ptr_deref(apk);
-                int ch = bt_rw_ch(apk, 1);
                 int step = ptr_elem_bytes(apk, adim, apta);
-                o_ch('_'); o_ch('w'); o_ch(ch); o_ch('(');
-                o_addr_add(cur, cur_prec, sub, sub_prec, step);
-                o_str(", ");
-                if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
-                else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(apk));
-                o_ch(')');
+                o_wr_view_stmt(cur, cur_prec, cur_var, cur_al, sub, sub_prec, step, apk, dpk, rhs, rprec, rbt, rdir, rhr, rlo, rhi);
                 return;
             }
         }
@@ -10983,36 +11164,62 @@ void emit_float_runtime() {
         printf("def _rf(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _uf(b, o)[0]\n");
+        printf("        mv = _BVf[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 3):\n");
+        printf("                ix = o >> 2\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("                if _BKIND[bid] == 4: return _uf(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'f', 4)[o >> 2]\n");
         printf("    _mem_err(p, bid, o, 4, 0)\n");
         printf("def _wf(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
-        printf("            try: _pf(b, o, v); return _uf(b, o)[0]\n");
-        printf("            except (_OverflowError, _serr): v = _INF if v > 0 else _NINF; _pf(b, o, v); return v\n");
+        printf("        mv = _BVf[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 3):\n");
+        printf("                ix = o >> 2\n");
+        printf("                if ix < _len(mv): mv[ix] = v; return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("                mv = _get_bv(bid, 'f', 4); ix = o >> 2; mv[ix] = v; return mv[ix]\n");
         printf("    _mem_err(p, bid, o, 4, 1)\n");
         printf("def _rF(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _ud(b, o)[0]\n");
+        printf("        mv = _BVd[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 7):\n");
+        printf("                ix = o >> 3\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
+        printf("                if _BKIND[bid] == 4: return _ud(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'd', 8)[o >> 3]\n");
         printf("    _mem_err(p, bid, o, 8, 0)\n");
         printf("def _wF(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7): _pd(b, o, v); return _float_t(v)\n");
+        printf("        mv = _BVd[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 7):\n");
+        printf("                ix = o >> 3\n");
+        printf("                if ix < _len(mv): mv[ix] = v; return _float_t(v)\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
+        printf("                _get_bv(bid, 'd', 8)[o >> 3] = v; return _float_t(v)\n");
         printf("    _mem_err(p, bid, o, 8, 1)\n");
     } else {
-        printf("def _rf(p): return _uf(_M, p)[0]\n");
-        printf("def _wf(p, v):\n");
-        printf("    try: _pf(_M, p, v); return _uf(_M, p)[0]\n");
-        printf("    except (_OverflowError, _serr): v = _INF if v > 0 else _NINF; _pf(_M, p, v); return v\n");
-        printf("def _rF(p): return _ud(_M, p)[0]\n");
-        printf("def _wF(p, v): _pd(_M, p, v); return _float_t(v)\n");
+        printf("def _rf(p): return _Vf[p & 3][p >> 2]\n");
+        printf("def _wf(p, v): _Vf[p & 3][p >> 2] = v; return _Vf[p & 3][p >> 2]\n");
+        printf("def _rF(p): return _Vd[p & 7][p >> 3]\n");
+        printf("def _wF(p, v): _Vd[p & 7][p >> 3] = v; return _float_t(v)\n");
     }
     printf("def _mpre_f(r, w, a, d): return w(a, r(a) + d)\n");
     printf("def _fdiv(a, b, _Z=_ZeroDivisionError, _I=_INF, _N=_NAN, _cs=_copysign):\n");
@@ -11388,7 +11595,7 @@ void emit_crt_stdio_fmt() {
 void emit_runtime() {
     printf("#!/usr/bin/env python3\n");
     printf("import bisect as _bisect, math as _math, os as _os, struct as _struct, sys as _sys\n");
-    printf("_len,_int,_float_t,_str_t,_bytes,_bytearray,_any,_tuple = len,int,float,str,bytes,bytearray,any,tuple\n");
+    printf("_len,_int,_float_t,_str_t,_bytes,_bytearray,_memoryview,_any,_tuple = len,int,float,str,bytes,bytearray,memoryview,any,tuple\n");
     printf("_isinstance,_hasattr,_getattr,_id,_list,_sum,_min = isinstance,hasattr,getattr,id,list,sum,min\n");
     printf("_chr,_ord,_format,_open,_reversed,_frozenset,_enumerate = chr,ord,format,open,reversed,frozenset,enumerate\n");
     printf("_BaseException,_SystemExit,_KeyboardInterrupt = BaseException,SystemExit,KeyboardInterrupt\n");
@@ -11443,7 +11650,26 @@ void emit_runtime() {
         printf("_BLK = [None]\n");
         printf("_BKIND = [0]\n");
         printf("_BINFO = [None]\n");
+        printf("_BREL = [None]\n");
+        printf("_BVb = [None]; _BVh = [None]; _BVH = [None]; _BVi = [None]; _BVI = [None]; _BVq = [None]; _BVQ = [None]; _BVf = [None]; _BVd = [None]\n");
+        printf("_BVMAP = {'b': _BVb, 'h': _BVh, 'H': _BVH, 'i': _BVi, 'I': _BVI, 'q': _BVq, 'Q': _BVQ, 'f': _BVf, 'd': _BVd}\n");
         printf("_LIVE = {}\n\n");
+        printf("def _get_bv(bid, f, sz):\n");
+        printf("    b = _BLK[bid]\n");
+        printf("    base = _memoryview(b)\n");
+        printf("    sl = base[:(_len(b) // sz) * sz]\n");
+        printf("    cv = sl.cast(f)\n");
+        printf("    rel = _BREL[bid]\n");
+        printf("    if rel is None: _BREL[bid] = [base, sl, cv]\n");
+        printf("    else: rel.extend((base, sl, cv))\n");
+        printf("    _BVMAP[f][bid] = cv\n");
+        printf("    return cv\n\n");
+        printf("def _rel_blk(bid):\n");
+        printf("    rel = _BREL[bid]\n");
+        printf("    if rel is not None:\n");
+        printf("        for mv in _reversed(rel): mv.release()\n");
+        printf("        _BREL[bid] = None\n");
+        printf("        _BVb[bid] = _BVh[bid] = _BVH[bid] = _BVi[bid] = _BVI[bid] = _BVq[bid] = _BVQ[bid] = _BVf[bid] = _BVd[bid] = None\n\n");
         printf("def _asan_mem_chk(sz, kind):\n");
         printf("    global _MEM_RES\n");
         printf("    if kind == 1 and _HEAP_MAX and _HEAP_USED[0] + sz > _HEAP_MAX:\n");
@@ -11522,75 +11748,164 @@ void emit_runtime() {
         printf("def _rh(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1): return _uh(b, o)[0]\n");
+        printf("        mv = _BVh[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 1):\n");
+        printf("                ix = o >> 1\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1):\n");
+        printf("                if _BKIND[bid] == 4: return _uh(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'h', 2)[o >> 1]\n");
         printf("    _mem_err(p, bid, o, 2, 0)\n");
         printf("def _wh(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1): _ph(b, o, v); return v\n");
+        printf("        mv = _BVh[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 1):\n");
+        printf("                ix = o >> 1\n");
+        printf("                if ix < _len(mv): mv[ix] = v; return v\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1):\n");
+        printf("                _get_bv(bid, 'h', 2)[o >> 1] = v; return v\n");
         printf("    _mem_err(p, bid, o, 2, 1)\n");
         printf("def _rH(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1): return _uH(b, o)[0]\n");
+        printf("        mv = _BVH[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 1):\n");
+        printf("                ix = o >> 1\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 2 <= _len(b) and not (o & 1):\n");
+        printf("                if _BKIND[bid] == 4: return _uH(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'H', 2)[o >> 1]\n");
         printf("    _mem_err(p, bid, o, 2, 0)\n");
         printf("def _wH(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1): _pH(b, o, v); return v\n");
+        printf("        mv = _BVH[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 1):\n");
+        printf("                ix = o >> 1\n");
+        printf("                if ix < _len(mv): mv[ix] = v; return v\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 2 <= _len(b) and not (o & 1):\n");
+        printf("                _get_bv(bid, 'H', 2)[o >> 1] = v; return v\n");
         printf("    _mem_err(p, bid, o, 2, 1)\n");
         printf("def _ri(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _ui(b, o)[0]\n");
+        printf("        mv = _BVi[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 3):\n");
+        printf("                ix = o >> 2\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("                if _BKIND[bid] == 4: return _ui(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'i', 4)[o >> 2]\n");
         printf("    _mem_err(p, bid, o, 4, 0)\n");
         printf("def _wi(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pi(b, o, v); return v\n");
+        printf("        mv = _BVi[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 3):\n");
+        printf("                ix = o >> 2\n");
+        printf("                if ix < _len(mv): mv[ix] = v; return v\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("                _get_bv(bid, 'i', 4)[o >> 2] = v; return v\n");
         printf("    _mem_err(p, bid, o, 4, 1)\n");
         printf("def _rI(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3): return _uI(b, o)[0]\n");
+        printf("        mv = _BVI[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 3):\n");
+        printf("                ix = o >> 2\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("                if _BKIND[bid] == 4: return _uI(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'I', 4)[o >> 2]\n");
         printf("    _mem_err(p, bid, o, 4, 0)\n");
         printf("def _wI(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3): _pI(b, o, v); return v\n");
+        printf("        mv = _BVI[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 3):\n");
+        printf("                ix = o >> 2\n");
+        printf("                if ix < _len(mv): mv[ix] = v; return v\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 4 <= _len(b) and not (o & 3):\n");
+        printf("                _get_bv(bid, 'I', 4)[o >> 2] = v; return v\n");
         printf("    _mem_err(p, bid, o, 4, 1)\n");
         printf("def _rq(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _uq(b, o)[0]\n");
+        printf("        mv = _BVq[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 7):\n");
+        printf("                ix = o >> 3\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
+        printf("                if _BKIND[bid] == 4: return _uq(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'q', 8)[o >> 3]\n");
         printf("    _mem_err(p, bid, o, 8, 0)\n");
         printf("def _wq(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
-        printf("            _pq(b, o, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808 if v > 9223372036854775807 else v); return v\n");
+        printf("        mv = _BVQ[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 7):\n");
+        printf("                ix = o >> 3\n");
+        printf("                if ix < _len(mv): mv[ix] = v & 18446744073709551615; return v\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
+        printf("                _get_bv(bid, 'Q', 8)[o >> 3] = v & 18446744073709551615; return v\n");
         printf("    _mem_err(p, bid, o, 8, 1)\n");
         printf("def _rQ(p):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7): return _uQ(b, o)[0]\n");
+        printf("        mv = _BVQ[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 7):\n");
+        printf("                ix = o >> 3\n");
+        printf("                if ix < _len(mv): return mv[ix]\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
+        printf("                if _BKIND[bid] == 4: return _uQ(b, o)[0]\n");
+        printf("                return _get_bv(bid, 'Q', 8)[o >> 3]\n");
         printf("    _mem_err(p, bid, o, 8, 0)\n");
         printf("def _wQ(p, v):\n");
         printf("    bid = p >> 32; o = (p & 4294967295) - 2147483648\n");
         printf("    if 0 < bid < _len(_BLK):\n");
-        printf("        b = _BLK[bid]\n");
-        printf("        if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7): _pQ(b, o, v & 18446744073709551615); return v\n");
+        printf("        mv = _BVQ[bid]\n");
+        printf("        if mv is not None:\n");
+        printf("            if 0 <= o and not (o & 7):\n");
+        printf("                ix = o >> 3\n");
+        printf("                if ix < _len(mv): mv[ix] = v & 18446744073709551615; return v\n");
+        printf("        else:\n");
+        printf("            b = _BLK[bid]\n");
+        printf("            if b is not None and _BKIND[bid] != 4 and 0 <= o and o + 8 <= _len(b) and not (o & 7):\n");
+        printf("                _get_bv(bid, 'Q', 8)[o >> 3] = v & 18446744073709551615; return v\n");
         printf("    _mem_err(p, bid, o, 8, 1)\n\n");
 
         printf("def _alloc(n, kind, ln=0):\n");
@@ -11601,6 +11916,7 @@ void emit_runtime() {
         printf("    _BLK.append(buf)\n");
         printf("    _BKIND.append(kind)\n");
         printf("    _BINFO.append((sz, ln))\n");
+        printf("    _BREL.append(None); _BVb.append(None); _BVh.append(None); _BVH.append(None); _BVi.append(None); _BVI.append(None); _BVq.append(None); _BVQ.append(None); _BVf.append(None); _BVd.append(None)\n");
         printf("    if kind == 1:\n");
         printf("        _LIVE[bid] = (sz, ln)\n");
         printf("        _HEAP_USED[0] += sz\n");
@@ -11621,6 +11937,7 @@ void emit_runtime() {
         printf("def _sfree(stk):\n");
         printf("    for bid, sz in stk:\n");
         printf("        _STK_USED[0] -= sz\n");
+        printf("        _rel_blk(bid)\n");
         printf("        _BKIND[bid] = -2\n");
         printf("        _BLK[bid] = None\n\n");
 
@@ -11645,6 +11962,7 @@ void emit_runtime() {
         printf("        raise _RuntimeError(f'[ASan] invalid free of interior pointer (offset {off}) at C line {_ln}')\n");
         printf("    _LIVE.pop(bid, None)\n");
         printf("    _HEAP_USED[0] -= _BINFO[bid][0]\n");
+        printf("    _rel_blk(bid)\n");
         printf("    _BKIND[bid] = -1\n");
         printf("    _BLK[bid] = None\n\n");
 
@@ -11701,6 +12019,7 @@ void emit_runtime() {
         printf("    _BLK.append(buf)\n");
         printf("    _BKIND.append(4)\n");
         printf("    _BINFO.append((_len(buf), 0))\n");
+        printf("    _BREL.append(None); _BVb.append(None); _BVh.append(None); _BVH.append(None); _BVi.append(None); _BVI.append(None); _BVq.append(None); _BVQ.append(None); _BVf.append(None); _BVd.append(None)\n");
         printf("    p = (bid << 32) | 2147483648\n");
         printf("    _STRS[b] = p\n");
         printf("    return p\n\n");
@@ -11724,6 +12043,8 @@ void emit_runtime() {
         printf("_MEM_AV0 = [-2]\n");
         printf("_M = _bytearray(65536)\n");
         printf("_Z256 = _bytes(262144)\n");
+        printf("_VBASE = [None]; _VSL = []; _VCS = []\n");
+        printf("_Vb = []; _VB = []; _Vh = []; _VH = []; _Vi = []; _VI = []; _Vq = []; _VQ = []; _Vf = []; _Vd = []\n");
         printf("_SP = [4096]\n");
         printf("_BRK = _STK_END\n");
         if (has_heap) {
@@ -11733,6 +12054,30 @@ void emit_runtime() {
             printf("_FE = {}\n");
         }
         printf("\n");
+        printf("def _rel_views():\n");
+        printf("    for mv in _VCS: mv.release()\n");
+        printf("    _VCS.clear()\n");
+        printf("    for mv in _VSL: mv.release()\n");
+        printf("    _VSL.clear()\n");
+        printf("    if _VBASE[0] is not None:\n");
+        printf("        _VBASE[0].release()\n");
+        printf("        _VBASE[0] = None\n\n");
+        printf("def _build_views():\n");
+        printf("    base = _memoryview(_M)\n");
+        printf("    _VBASE[0] = base\n");
+        printf("    n = _len(_M)\n");
+        printf("    for lst, f, sz in ((_Vb,'b',1),(_VB,'B',1),(_Vh,'h',2),(_VH,'H',2),(_Vi,'i',4),(_VI,'I',4),(_Vq,'q',8),(_VQ,'Q',8),(_Vf,'f',4),(_Vd,'d',8)):\n");
+        printf("        lst.clear()\n");
+        printf("        k = 0\n");
+        printf("        while k < sz:\n");
+        printf("            end = k + ((n - k) // sz) * sz\n");
+        printf("            sl = base[k:end]\n");
+        printf("            _VSL.append(sl)\n");
+        printf("            cv = sl.cast(f)\n");
+        printf("            _VCS.append(cv)\n");
+        printf("            lst.append(cv)\n");
+        printf("            k += 1\n\n");
+        printf("_build_views()\n\n");
 
         printf("def _grow(need):\n");
         printf("    global _MEM_RES\n");
@@ -11741,8 +12086,9 @@ void emit_runtime() {
         printf("    cur = _len(_M)\n");
         printf("    if need <= cur:\n");
         printf("        return 1\n");
-        printf("    step = 262144 if cur < 4194304 else 2097152\n");
-        printf("    nl = (need + step - 1) & ~(step - 1)\n");
+        printf("    g = cur + (cur >> 1)\n");
+        printf("    nl = need if need > g else g\n");
+        printf("    nl = (nl + 65535) & ~65535\n");
         printf("    if _MEM_MAX and nl > _MEM_MAX:\n");
         printf("        nl = _MEM_MAX\n");
         printf("    if not _MEM_NO[0]:\n");
@@ -11760,30 +12106,32 @@ void emit_runtime() {
         printf("                if eff - (need - cur) < _MEM_RES:\n");
         printf("                    return 0\n");
         printf("                nl = need\n");
+        printf("    _rel_views()\n");
         printf("    rem = nl - cur\n");
         printf("    while rem >= 262144:\n");
         printf("        _M.extend(_Z256)\n");
         printf("        rem -= 262144\n");
         printf("    if rem:\n");
         printf("        _M.extend(_bytes(rem))\n");
+        printf("    _build_views()\n");
         printf("    return 1\n\n");
 
-        printf("def _rb(p): v = _M[p]; return v - 256 if v > 127 else v\n");
+        printf("def _rb(p): return _Vb[0][p]\n");
         printf("def _wb(p, v): _M[p] = v & 255; return v\n");
         printf("def _rB(p): return _M[p]\n");
         printf("def _wB(p, v): _M[p] = v & 255; return v\n");
-        printf("def _rh(p): return _uh(_M, p)[0]\n");
-        printf("def _wh(p, v): _ph(_M, p, v); return v\n");
-        printf("def _rH(p): return _uH(_M, p)[0]\n");
-        printf("def _wH(p, v): _pH(_M, p, v); return v\n");
-        printf("def _ri(p): return _ui(_M, p)[0]\n");
-        printf("def _wi(p, v): _pi(_M, p, v); return v\n");
-        printf("def _rI(p): return _uI(_M, p)[0]\n");
-        printf("def _wI(p, v): _pI(_M, p, v); return v\n");
-        printf("def _rq(p): return _uq(_M, p)[0]\n");
-        printf("def _wq(p, v): _pq(_M, p, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808 if v > 9223372036854775807 else v); return v\n");
-        printf("def _rQ(p): return _uQ(_M, p)[0]\n");
-        printf("def _wQ(p, v): _pQ(_M, p, v & 18446744073709551615); return v\n\n");
+        printf("def _rh(p): return _Vh[p & 1][p >> 1]\n");
+        printf("def _wh(p, v): _VH[p & 1][p >> 1] = v & 65535; return v\n");
+        printf("def _rH(p): return _VH[p & 1][p >> 1]\n");
+        printf("def _wH(p, v): _VH[p & 1][p >> 1] = v & 65535; return v\n");
+        printf("def _ri(p): return _Vi[p & 3][p >> 2]\n");
+        printf("def _wi(p, v): _VI[p & 3][p >> 2] = v & 4294967295; return v\n");
+        printf("def _rI(p): return _VI[p & 3][p >> 2]\n");
+        printf("def _wI(p, v): _VI[p & 3][p >> 2] = v & 4294967295; return v\n");
+        printf("def _rq(p): return _Vq[p & 7][p >> 3]\n");
+        printf("def _wq(p, v): _VQ[p & 7][p >> 3] = v & 18446744073709551615; return v\n");
+        printf("def _rQ(p): return _VQ[p & 7][p >> 3]\n");
+        printf("def _wQ(p, v): _VQ[p & 7][p >> 3] = v & 18446744073709551615; return v\n\n");
 
         if (has_heap) {
         printf("def _fbin(sz):\n");
@@ -12525,13 +12873,13 @@ void emit_runtime() {
     printf("        _sys.exit(rc)\n");
     if (!opt_no_asan) {
         printf("    _check_leaks(fn.__globals__.get('_CFILE', '<unknown>'))\n\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_memoryview','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_HEAP_USED','_MEM_RES','_MEM_SINCE','_MEM_AV','_MEM_AV0','_mem_avail','_asan_mem_chk','_STK_SZ','_STK_USED','_BLK','_STRS','_BKIND','_BINFO','_BREL','_BVb','_BVh','_BVH','_BVi','_BVI','_BVq','_BVQ','_BVf','_BVd','_BVMAP','_get_bv','_rel_blk','_LIVE','_mem_err','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_sfree','_slot','_str','_malloc','_calloc','_realloc','_free','_check_leaks','_pchk2','_plt','_ple','_pgt','_pge','_pdiff_t','_bchk','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
     } else if (has_heap) {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_memoryview','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_VBASE','_VSL','_VCS','_Vb','_VB','_Vh','_VH','_Vi','_VI','_Vq','_VQ','_Vf','_Vd','_rel_views','_build_views','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
     } else {
         printf("\n");
-        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
+        printf("__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_memoryview','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_VBASE','_VSL','_VCS','_Vb','_VB','_Vh','_VH','_Vi','_VI','_Vq','_VQ','_Vf','_Vd','_rel_views','_build_views','_SP','_BRK','_STRS','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_galloc','_salloc','_slot','_str','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']\n\n");
     }
 }
 
@@ -12687,7 +13035,7 @@ int emit_compact_runtime() {
     if (u_scanf) { u_getchar = 1; u_cstr = 1; u_mem = 1; }
     if (u_atoi) u_cstr = 1;
     if (u_putchar || u_exit || opt_linebuf) u_out = 1;
-    if (u_str || u_rb || u_wb || u_rB || u_wB || u_rh || u_wh || u_rH || u_wH || u_ri || u_wi || u_rI || u_wI || u_rq || u_wq || u_rQ || u_wQ || u_galloc || u_salloc || u_slot || u_malloc || u_calloc || u_realloc || u_memcpy || u_memmove || u_memset || u_cstr || u_fopen || u_argv || has_fp) u_mem = 1;
+    if (u_str || u_rb || u_wb || u_rB || u_wB || u_rh || u_wh || u_rH || u_wH || u_ri || u_wi || u_rI || u_wI || u_rq || u_wq || u_rQ || u_wQ || u_galloc || u_salloc || u_slot || u_malloc || u_calloc || u_realloc || u_memcpy || u_memmove || u_memset || u_cstr || u_fopen || u_argv || has_fp || obuf_has_live("_M") || obuf_has_live("_Vb") || obuf_has_live("_Vh") || obuf_has_live("_VH") || obuf_has_live("_Vi") || obuf_has_live("_VI") || obuf_has_live("_Vq") || obuf_has_live("_VQ") || obuf_has_live("_Vf") || obuf_has_live("_Vd")) u_mem = 1;
 
     printf("#!/usr/bin/env python3\n");
     if (u_mem) {
@@ -12697,15 +13045,17 @@ int emit_compact_runtime() {
         if (u_out || u_argv) printf("import os as _os,sys as _sys\n");
         else printf("import sys as _sys\n");
     }
-    printf("_len,_int,_float_t,_str_t,_bytes,_bytearray,_any,_tuple,_isinstance,_hasattr,_chr,_ord,_format,_open,_frozenset,_min,_enumerate,_RuntimeError,_OSError,_ValueError,_IndexError,_BrokenPipeError,_KeyboardInterrupt,_TypeError,_Exception=len,int,float,str,bytes,bytearray,any,tuple,isinstance,hasattr,chr,ord,format,open,frozenset,min,enumerate,RuntimeError,OSError,ValueError,IndexError,BrokenPipeError,KeyboardInterrupt,TypeError,Exception\n");
+    printf("_len,_int,_float_t,_str_t,_bytes,_bytearray,_memoryview,_any,_tuple,_isinstance,_hasattr,_chr,_ord,_format,_open,_frozenset,_min,_enumerate,_RuntimeError,_OSError,_ValueError,_IndexError,_BrokenPipeError,_KeyboardInterrupt,_TypeError,_Exception=len,int,float,str,bytes,bytearray,memoryview,any,tuple,isinstance,hasattr,chr,ord,format,open,frozenset,min,enumerate,RuntimeError,OSError,ValueError,IndexError,BrokenPipeError,KeyboardInterrupt,TypeError,Exception\n");
     { int rlim = opt_stack_mb * 4096; if (rlim < 20000) rlim = 20000; if (rlim > 100000) rlim = 100000; printf("_sys.setrecursionlimit(%d)\n", rlim); }
     if (u_mem) {
         printf("_I32='i';_U32='I';_FMTSZ={'b':1,'B':1,'h':2,'H':2,'i':4,'I':4,'q':8,'Q':8}\n");
         printf("_pb=_struct.Struct('<b').pack_into;_ub=_struct.Struct('<b').unpack_from;_ph=_struct.Struct('<h').pack_into;_uh=_struct.Struct('<h').unpack_from;_pH=_struct.Struct('<H').pack_into;_uH=_struct.Struct('<H').unpack_from;_pi=_struct.Struct('<i').pack_into;_ui=_struct.Struct('<i').unpack_from;_pI=_struct.Struct('<I').pack_into;_uI=_struct.Struct('<I').unpack_from;_pq=_struct.Struct('<q').pack_into;_uq=_struct.Struct('<q').unpack_from;_pQ=_struct.Struct('<Q').pack_into;_uQ=_struct.Struct('<Q').unpack_from\n");
         int u_heap = u_malloc || u_calloc || u_free || u_realloc;
-        printf("_HEAP_MAX=%d*1048576;_STK_SZ=%d*1048576;_STK_END=4096+_STK_SZ;_MEM_MAX=(_STK_END+_HEAP_MAX) if _HEAP_MAX else 0;_MEM_RES=%d;_MEM_NO=[0];_MEM_AV0=[-2];_M=_bytearray(65536);_Z256=_bytes(262144);_SP=[4096];_BRK=_STK_END;_STRS={}\n", opt_heap_mb, opt_stack_mb, opt_mem_reserve_mb >= 0 ? opt_mem_reserve_mb * 1048576 : -1);
+        printf("_HEAP_MAX=%d*1048576;_STK_SZ=%d*1048576;_STK_END=4096+_STK_SZ;_MEM_MAX=(_STK_END+_HEAP_MAX) if _HEAP_MAX else 0;_MEM_RES=%d;_MEM_NO=[0];_MEM_AV0=[-2];_M=_bytearray(65536);_Z256=_bytes(262144);_VBASE=[None];_VSL=[];_VCS=[];_Vb=[];_VB=[];_Vh=[];_VH=[];_Vi=[];_VI=[];_Vq=[];_VQ=[];_Vf=[];_Vd=[];_SP=[4096];_BRK=_STK_END;_STRS={}\n", opt_heap_mb, opt_stack_mb, opt_mem_reserve_mb >= 0 ? opt_mem_reserve_mb * 1048576 : -1);
+        printf("def _rel_views():\n for mv in _VCS:mv.release()\n _VCS.clear()\n for mv in _VSL:mv.release()\n _VSL.clear()\n if _VBASE[0] is not None:_VBASE[0].release();_VBASE[0]=None\n");
+        printf("def _build_views():\n base=_memoryview(_M);_VBASE[0]=base;n=_len(_M)\n for lst,f,sz in ((_Vb,'b',1),(_VB,'B',1),(_Vh,'h',2),(_VH,'H',2),(_Vi,'i',4),(_VI,'I',4),(_Vq,'q',8),(_VQ,'Q',8),(_Vf,'f',4),(_Vd,'d',8)):\n  lst.clear();k=0\n  while k<sz:end=k+((n-k)//sz)*sz;sl=base[k:end];_VSL.append(sl);cv=sl.cast(f);_VCS.append(cv);lst.append(cv);k+=1\n_build_views()\n");
         printf("def _mem_avail():\n p=_os.environ.get('OTCC_MEMINFO','/proc/meminfo')\n if not p:return -1\n try:\n  with _open(p,'r') as f:\n   for l in f:\n    if l.startswith('MemAvailable:'):return _int(l.split()[1])*1024\n except (_OSError,_ValueError,_IndexError):pass\n return -1\n");
-        printf("def _grow(nd):\n global _MEM_RES\n if _MEM_MAX and nd>_MEM_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n st=262144 if c<4194304 else 2097152;nl=(nd+st-1)&~(st-1)\n if _MEM_MAX and nl>_MEM_MAX:nl=_MEM_MAX\n if not _MEM_NO[0]:\n  av=_mem_avail()\n  if av<0:_MEM_NO[0]=1\n  else:\n   if _MEM_AV0[0]==-2:_MEM_AV0[0]=av\n   if _MEM_RES<0:r=av//10;_MEM_RES=r if r>33554432 else 33554432\n   ef=av-(c-65536) if ('OTCC_MEMINFO' in _os.environ and av==_MEM_AV0[0]) else av\n   if ef-(nl-c)<_MEM_RES:\n    if ef-(nd-c)<_MEM_RES:return 0\n    nl=nd\n r=nl-c\n while r>=262144:_M.extend(_Z256);r-=262144\n if r:_M.extend(_bytes(r))\n return 1\n");
+        printf("def _grow(nd):\n global _MEM_RES\n if _MEM_MAX and nd>_MEM_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n g=c+(c>>1);nl=(nd if nd>g else g);nl=(nl+65535)&~65535\n if _MEM_MAX and nl>_MEM_MAX:nl=_MEM_MAX\n if not _MEM_NO[0]:\n  av=_mem_avail()\n  if av<0:_MEM_NO[0]=1\n  else:\n   if _MEM_AV0[0]==-2:_MEM_AV0[0]=av\n   if _MEM_RES<0:r=av//10;_MEM_RES=r if r>33554432 else 33554432\n   ef=av-(c-65536) if ('OTCC_MEMINFO' in _os.environ and av==_MEM_AV0[0]) else av\n   if ef-(nl-c)<_MEM_RES:\n    if ef-(nd-c)<_MEM_RES:return 0\n    nl=nd\n _rel_views();r=nl-c\n while r>=262144:_M.extend(_Z256);r-=262144\n if r:_M.extend(_bytes(r))\n _build_views();return 1\n");
         if (u_heap) {
             printf("_FB={};_BM=0;_FS={};_FE={}\n");
             printf("def _fbin(sz):\n if sz<256:return(sz>>4)-2\n fl=sz.bit_length()-1;return 14+((fl-8)<<3)+((sz>>(fl-3))&7)\n");
@@ -12715,22 +13065,22 @@ int emit_compact_runtime() {
         }
         printf("def _galloc(n):\n global _BRK\n tot=((n+15)&~15)+16 if n>0 else 32;nd=_BRK+tot\n if not _grow(nd):return 0\n blk=_BRK;_pq(_M,blk,tot);_BRK=nd;return blk+16\n");
         if (u_salloc || u_slot) printf("def _salloc(n,_x=None):\n p=_SP[0];np=p+(((n+15)&~15) if n>0 else 16)\n if np>_STK_END:raise _Exception('stack overflow')\n if np>_len(_M) and not _grow(np):raise _Exception('stack overflow')\n _SP[0]=np\n if n>0:_M[p:p+n]=_bytes(n)\n return p\n");
-        printf("def _rb(p):v=_M[p];return v-256 if v>127 else v\n");
+        printf("def _rb(p):return _Vb[0][p]\n");
         printf("def _wb(p,v):_M[p]=v&255;return v\n");
         printf("def _rB(p):return _M[p]\n");
         printf("def _wB(p,v):_M[p]=v&255;return v\n");
-        printf("def _rh(p):return _uh(_M,p)[0]\n");
-        printf("def _wh(p,v):_ph(_M,p,v);return v\n");
-        printf("def _rH(p):return _uH(_M,p)[0]\n");
-        printf("def _wH(p,v):_pH(_M,p,v);return v\n");
-        printf("def _ri(p):return _ui(_M,p)[0]\n");
-        printf("def _wi(p,v):_pi(_M,p,v);return v\n");
-        printf("def _rI(p):return _uI(_M,p)[0]\n");
-        printf("def _wI(p,v):_pI(_M,p,v);return v\n");
-        printf("def _rq(p):return _uq(_M,p)[0]\n");
-        printf("def _wq(p,v):_pq(_M,p,((v&18446744073709551615)^9223372036854775808)-9223372036854775808 if v>9223372036854775807 else v);return v\n");
-        printf("def _rQ(p):return _uQ(_M,p)[0]\n");
-        printf("def _wQ(p,v):_pQ(_M,p,v&18446744073709551615);return v\n");
+        printf("def _rh(p):return _Vh[p&1][p>>1]\n");
+        printf("def _wh(p,v):_VH[p&1][p>>1]=v&65535;return v\n");
+        printf("def _rH(p):return _VH[p&1][p>>1]\n");
+        printf("def _wH(p,v):_VH[p&1][p>>1]=v&65535;return v\n");
+        printf("def _ri(p):return _Vi[p&3][p>>2]\n");
+        printf("def _wi(p,v):_VI[p&3][p>>2]=v&4294967295;return v\n");
+        printf("def _rI(p):return _VI[p&3][p>>2]\n");
+        printf("def _wI(p,v):_VI[p&3][p>>2]=v&4294967295;return v\n");
+        printf("def _rq(p):return _Vq[p&7][p>>3]\n");
+        printf("def _wq(p,v):_VQ[p&7][p>>3]=v&18446744073709551615;return v\n");
+        printf("def _rQ(p):return _VQ[p&7][p>>3]\n");
+        printf("def _wQ(p,v):_VQ[p&7][p>>3]=v&18446744073709551615;return v\n");
     }
     if (u_stdout) printf("stdout=1\n");
     if (u_stderr) printf("stderr=2\n");

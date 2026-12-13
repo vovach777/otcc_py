@@ -292,8 +292,8 @@ int main() {
         assert r_ni.stdout.decode() == "4464\n"
         m_d2 = py_d2.split("def main():")[1]
         m_n2 = py_n2.split("def main():")[1]
-        assert "_wH(" in m_d2 and "_rH(" in m_d2 and "_wu(" not in m_d2, f"expected inline wrap in default:\n{m_d2}"
-        assert "_wH(" in m_n2 and "_rH(" in m_n2 and "_wu(" in m_n2, f"expected _wu in --no-inline:\n{m_n2}"
+        assert "_VH[" in m_d2 and "_wu(" not in m_d2, f"expected inline wrap in default:\n{m_d2}"
+        assert "_VH[" in m_n2 and "_wu(" in m_n2, f"expected _wu in --no-inline:\n{m_n2}"
         print("   --no-inline emits runtime helper _wu while default inlines ok")
 
         # 5b. Verify v8.18 tuple-free inline expansion (walrus at first use & pure scalar var direct sub)

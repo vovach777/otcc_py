@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import bisect as _bisect, math as _math, os as _os, struct as _struct, sys as _sys
-_len,_int,_float_t,_str_t,_bytes,_bytearray,_any,_tuple = len,int,float,str,bytes,bytearray,any,tuple
+_len,_int,_float_t,_str_t,_bytes,_bytearray,_memoryview,_any,_tuple = len,int,float,str,bytes,bytearray,memoryview,any,tuple
 _isinstance,_hasattr,_getattr,_id,_list,_sum,_min = isinstance,hasattr,getattr,id,list,sum,min
 _chr,_ord,_format,_open,_reversed,_frozenset,_enumerate = chr,ord,format,open,reversed,frozenset,enumerate
 _BaseException,_SystemExit,_KeyboardInterrupt = BaseException,SystemExit,KeyboardInterrupt
@@ -54,12 +54,41 @@ _MEM_NO = [0]
 _MEM_AV0 = [-2]
 _M = _bytearray(65536)
 _Z256 = _bytes(262144)
+_VBASE = [None]; _VSL = []; _VCS = []
+_Vb = []; _VB = []; _Vh = []; _VH = []; _Vi = []; _VI = []; _Vq = []; _VQ = []; _Vf = []; _Vd = []
 _SP = [4096]
 _BRK = _STK_END
 _FB = {}
 _BM = 0
 _FS = {}
 _FE = {}
+
+def _rel_views():
+    for mv in _VCS: mv.release()
+    _VCS.clear()
+    for mv in _VSL: mv.release()
+    _VSL.clear()
+    if _VBASE[0] is not None:
+        _VBASE[0].release()
+        _VBASE[0] = None
+
+def _build_views():
+    base = _memoryview(_M)
+    _VBASE[0] = base
+    n = _len(_M)
+    for lst, f, sz in ((_Vb,'b',1),(_VB,'B',1),(_Vh,'h',2),(_VH,'H',2),(_Vi,'i',4),(_VI,'I',4),(_Vq,'q',8),(_VQ,'Q',8),(_Vf,'f',4),(_Vd,'d',8)):
+        lst.clear()
+        k = 0
+        while k < sz:
+            end = k + ((n - k) // sz) * sz
+            sl = base[k:end]
+            _VSL.append(sl)
+            cv = sl.cast(f)
+            _VCS.append(cv)
+            lst.append(cv)
+            k += 1
+
+_build_views()
 
 def _grow(need):
     global _MEM_RES
@@ -68,8 +97,9 @@ def _grow(need):
     cur = _len(_M)
     if need <= cur:
         return 1
-    step = 262144 if cur < 4194304 else 2097152
-    nl = (need + step - 1) & ~(step - 1)
+    g = cur + (cur >> 1)
+    nl = need if need > g else g
+    nl = (nl + 65535) & ~65535
     if _MEM_MAX and nl > _MEM_MAX:
         nl = _MEM_MAX
     if not _MEM_NO[0]:
@@ -87,30 +117,32 @@ def _grow(need):
                 if eff - (need - cur) < _MEM_RES:
                     return 0
                 nl = need
+    _rel_views()
     rem = nl - cur
     while rem >= 262144:
         _M.extend(_Z256)
         rem -= 262144
     if rem:
         _M.extend(_bytes(rem))
+    _build_views()
     return 1
 
-def _rb(p): v = _M[p]; return v - 256 if v > 127 else v
+def _rb(p): return _Vb[0][p]
 def _wb(p, v): _M[p] = v & 255; return v
 def _rB(p): return _M[p]
 def _wB(p, v): _M[p] = v & 255; return v
-def _rh(p): return _uh(_M, p)[0]
-def _wh(p, v): _ph(_M, p, v); return v
-def _rH(p): return _uH(_M, p)[0]
-def _wH(p, v): _pH(_M, p, v); return v
-def _ri(p): return _ui(_M, p)[0]
-def _wi(p, v): _pi(_M, p, v); return v
-def _rI(p): return _uI(_M, p)[0]
-def _wI(p, v): _pI(_M, p, v); return v
-def _rq(p): return _uq(_M, p)[0]
-def _wq(p, v): _pq(_M, p, ((v & 18446744073709551615) ^ 9223372036854775808) - 9223372036854775808 if v > 9223372036854775807 else v); return v
-def _rQ(p): return _uQ(_M, p)[0]
-def _wQ(p, v): _pQ(_M, p, v & 18446744073709551615); return v
+def _rh(p): return _Vh[p & 1][p >> 1]
+def _wh(p, v): _VH[p & 1][p >> 1] = v & 65535; return v
+def _rH(p): return _VH[p & 1][p >> 1]
+def _wH(p, v): _VH[p & 1][p >> 1] = v & 65535; return v
+def _ri(p): return _Vi[p & 3][p >> 2]
+def _wi(p, v): _VI[p & 3][p >> 2] = v & 4294967295; return v
+def _rI(p): return _VI[p & 3][p >> 2]
+def _wI(p, v): _VI[p & 3][p >> 2] = v & 4294967295; return v
+def _rq(p): return _Vq[p & 7][p >> 3]
+def _wq(p, v): _VQ[p & 7][p >> 3] = v & 18446744073709551615; return v
+def _rQ(p): return _VQ[p & 7][p >> 3]
+def _wQ(p, v): _VQ[p & 7][p >> 3] = v & 18446744073709551615; return v
 
 def _fbin(sz):
     if sz < 256: return (sz >> 4) - 2
@@ -1123,7 +1155,7 @@ def _run_main(fn, nparams):
     if _isinstance(rc, _int) and rc != 0:
         _sys.exit(rc)
 
-__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']
+__all__ = ['_bisect','_os','_struct','_sys','_len','_int','_str_t','_bytes','_bytearray','_memoryview','_isinstance','_hasattr','_getattr','_id','_list','_sum','_min','_chr','_ord','_format','_open','_reversed','_frozenset','_enumerate','_RuntimeError','_KeyboardInterrupt','_IndexError','_OverflowError','_OSError','_TypeError','_ZeroDivisionError','_ValueError','_BrokenPipeError','_RecursionError','_Exception','_I32','_U32','_FMTSZ','_S_b','_pb','_ub','_S_h','_ph','_uh','_S_H','_pH','_uH','_S_i','_pi','_ui','_S_I','_pI','_uI','_S_q','_pq','_uq','_S_Q','_pQ','_uQ','stdout','stderr','_OUT','_ARGC','_ARGV','_ASAN','_HEAP_MAX','_STK_SZ','_STK_END','_MEM_MAX','_MEM_RES','_MEM_NO','_MEM_AV0','_mem_avail','_M','_Z256','_VBASE','_VSL','_VCS','_Vb','_VB','_Vh','_VH','_Vi','_VI','_Vq','_VQ','_Vf','_Vd','_rel_views','_build_views','_SP','_BRK','_FB','_BM','_FS','_FE','_STRS','_fbin','_fadd','_fdel','_grow','_rb','_wb','_rB','_wB','_rh','_wh','_rH','_wH','_ri','_wi','_rI','_wI','_rq','_wq','_rQ','_wQ','_alloc','_galloc','_salloc','_slot','_str','_malloc','_calloc','_realloc','_free','_i8','_u32','_i32','_chk32','_shl32','_shr32','_chks','_shls','_shrs','_shlu','_shru','_cdiv','_cmod','_wu','_ws','_minc','_minc_u','_minc_s','_minc_t','_mpre','_mpre_u','_mpre_s','_mpre_t','_memcpy','_memmove','_memset','_getchar','_atoi','___fopen_r','___fgetc','___fclose','___out_to','___run_bg','___run_go','_putchar','_linebuf_on','_flush_out','_math','_float_t','_any','_tuple','_cstr','_cstr_b','_CRT_FMT_CACHE_MAX','_CRT_FMT_CACHE','_CRT_S_F64_PACK','_CRT_S_U64_UNPACK','_crt_on_error','_crt_hex_round_up','_crt_hex_float','_crt_pad_raw','_crt_pad_num_parts','_crt_parse_fmt','_crt_format_parsed','_crt_format_c','_fmt_c','_printf','_fprintf','_scanf','_exit','_link','_run_main']
 
 _CFILE = '<stdin>'
 _LBASE = _sys._getframe().f_lineno
@@ -1144,13 +1176,13 @@ def bw_init():
     v = 0
     n = 0
     BWT = _malloc(8192 * 1)
-    _wB(BWT + 0, 0)
+    _M[BWT + 0] = 0
     v = 1
     n = 1
     while v < 8192:
         if v == 1 << n:
             n = n + 1
-        _wB(BWT + v, n & 255)
+        _M[BWT + v] = n & 255
         v = v + 1
 
 def bit_width(v):
@@ -1169,7 +1201,7 @@ def min_int(a, b):
 def enc_emit(b):
     global opos
     opos = opos - 1
-    _wB(obuf + opos, b & 255)
+    _M[obuf + opos] = b & 255
 
 def enc_raw(v, n):
     global rs
@@ -1194,7 +1226,7 @@ def enc_sym(freq, start):
 def enc_value(s, z, freq, start):
     if s > 1:
         enc_raw(z - (1 << s - 1), s - 1)
-    enc_sym(_rH(freq + s * 2), _rH(start + s * 2))
+    enc_sym(_VH[freq & 1][(freq >> 1) + s], _VH[start & 1][(start >> 1) + s])
 
 def enc_split(v, m):
     kk = 0
@@ -1219,12 +1251,12 @@ def enc_histogram(freq, start):
     f = 0
     left = 0
     m = 0
-    while 1 if m < NSYM - 1 and _rH(start + m * 2) < W else 0:
+    while 1 if m < NSYM - 1 and _VH[start & 1][(start >> 1) + m] < W else 0:
         m = m + 1
     i = m - 1
     while i >= 0:
-        f = _rH(freq + i * 2)
-        left = W - _rH(start + i * 2)
+        f = _VH[freq & 1][(freq >> 1) + i]
+        left = W - _VH[start & 1][(start >> 1) + i]
         if f:
             enc_raw(f, bit_width(left))
         if f == 0:
@@ -1263,33 +1295,33 @@ def encode_plane(zz, n, split):
         i = 0
         while i < W:
             if i < count:
-                _wH(val + i * 2, _rH(zz + (base + i) * 2))
+                _VH[val & 1][(val >> 1) + i] = _VH[zz & 1][(zz >> 1) + base + i]
                 if split:
-                    _wH(spl + i * 2, _rH(split + (base + i) * 2))
+                    _VH[spl & 1][(spl >> 1) + i] = _VH[split & 1][(split >> 1) + base + i]
                 else:
-                    _wH(spl + i * 2, 0)
+                    _VH[spl & 1][(spl >> 1) + i] = 0
             else:
-                _wH(val + i * 2, 0)
-                _wH(spl + i * 2, 0)
-            _wB(sym + i, bit_width(_rH(val + i * 2)))
+                _VH[val & 1][(val >> 1) + i] = 0
+                _VH[spl & 1][(spl >> 1) + i] = 0
+            _M[sym + i] = bit_width(_VH[val & 1][(val >> 1) + i])
             i = i + 1
         _memset(freq, 0, 16 * 2)
         _memset(start, 0, 16 * 2)
         i = 0
         while i < W:
-            _wH(freq + _rB(sym + i) * 2, _rH(freq + _rB(sym + i) * 2) + 1 & 65535)
+            _VH[freq & 1][(freq >> 1) + _M[sym + i]] = _VH[freq & 1][(freq >> 1) + _M[sym + i]] + 1 & 65535
             i = i + 1
         c = 0
         s = 0
         while s < NSYM:
-            _wH(start + s * 2, c & 65535)
-            c = c + _rH(freq + s * 2)
+            _VH[start & 1][(start >> 1) + s] = c & 65535
+            c = c + _VH[freq & 1][(freq >> 1) + s]
             s = s + 1
         j = W - 1
         while j >= 0:
             if split:
-                enc_split(_rH(spl + j * 2), _rH(val + j * 2) + 1)
-            enc_value(_rB(sym + j), _rH(val + j * 2), freq, start)
+                enc_split(_VH[spl & 1][(spl >> 1) + j], _VH[val & 1][(val >> 1) + j] + 1)
+            enc_value(_M[sym + j], _VH[val & 1][(val >> 1) + j], freq, start)
             j = j - 1
         enc_histogram(freq, start)
         win = win - 1
@@ -1309,7 +1341,7 @@ def rd():
     b = 0
     if ipos >= iend:
         return 0
-    b = _rB(ibuf + ipos)
+    b = _M[ibuf + ipos]
     ipos = ipos + 1
     return b
 
@@ -1336,18 +1368,18 @@ def dec_histogram(freq, start):
     cum = 0
     i = 0
     while i < NSYM - 1:
-        _wH(start + i * 2, cum & 65535)
+        _VH[start & 1][(start >> 1) + i] = cum & 65535
         f = 0
         if left:
             if dec_raw(1) == 0:
                 f = dec_raw(bit_width(left))
-        _wH(freq + i * 2, f & 65535)
+        _VH[freq & 1][(freq >> 1) + i] = f & 65535
         cum = cum + f
         left = left - f
         i = i + 1
-    _wH(start + (NSYM - 1) * 2, cum & 65535)
-    _wH(freq + (NSYM - 1) * 2, left & 65535)
-    _wH(start + NSYM * 2, W & 65535)
+    _VH[start & 1][(start >> 1) + NSYM - 1] = cum & 65535
+    _VH[freq & 1][(freq >> 1) + NSYM - 1] = left & 65535
+    _VH[start & 1][(start >> 1) + NSYM] = W & 65535
 
 def dec_value(freq, start, dst, sp, di):
     global rs
@@ -1364,16 +1396,16 @@ def dec_value(freq, start, dst, sp, di):
     x = rs
     r = x & W - 1
     s = 0
-    while 1 if s < NSYM - 1 and _rH(start + (s + 1) * 2) <= r else 0:
+    while 1 if s < NSYM - 1 and _VH[start & 1][(start >> 1) + s + 1] <= r else 0:
         s = s + 1
-    x = _rH(freq + s * 2) * (x >> WLOG) + r - _rH(start + s * 2)
+    x = _VH[freq & 1][(freq >> 1) + s] * (x >> WLOG) + r - _VH[start & 1][(start >> 1) + s]
     while x < RANS_L:
         x = x << 8 | rd()
     rs = x
     z = s
     if s > 1:
         z = (1 << s - 1) + dec_raw(s - 1)
-    _wH(dst + di * 2, z & 65535)
+    _VH[dst & 1][(dst >> 1) + di] = z & 65535
     if sp:
         m = z + 1
         kk = bit_width(m) - 1
@@ -1385,9 +1417,9 @@ def dec_value(freq, start, dst, sp, di):
             is_long = 1
         t = prefix << 1 | x >> kk & 1
         if is_long:
-            _wH(sp + di * 2, t - u & 65535)
+            _VH[sp & 1][(sp >> 1) + di] = t - u & 65535
         else:
-            _wH(sp + di * 2, prefix & 65535)
+            _VH[sp & 1][(sp >> 1) + di] = prefix & 65535
         x = x >> kk + is_long
         while x < RANS_L:
             x = x << 8 | rd()
@@ -1484,7 +1516,7 @@ def read_all():
             _free(inb)
             inb = nb
             cap = cap * 2
-        _wB(inb + inlen, c & 255)
+        _M[inb + inlen] = c & 255
         inlen = inlen + 1
         c = _getchar()
 
@@ -1497,16 +1529,16 @@ def header_num():
     v = 0
     c = 0
     while hpos < inlen:
-        c = _rB(inb + hpos)
+        c = _M[inb + hpos]
         if c == 35:
-            while 1 if hpos < inlen and _rB(inb + hpos) != 10 else 0:
+            while 1 if hpos < inlen and _M[inb + hpos] != 10 else 0:
                 hpos = hpos + 1
         elif is_space(c):
             hpos = hpos + 1
         else:
             v = 0
-            while 1 if (1 if hpos < inlen and _rB(inb + hpos) >= 48 else 0) and _rB(inb + hpos) <= 57 else 0:
-                v = v * 10 + _rB(inb + hpos) - 48
+            while 1 if (1 if hpos < inlen and _M[inb + hpos] >= 48 else 0) and _M[inb + hpos] <= 57 else 0:
+                v = v * 10 + _M[inb + hpos] - 48
                 hpos = hpos + 1
             return v
     return -1
@@ -1525,7 +1557,7 @@ def get_le(at, nbytes):
     v = 0
     i = nbytes - 1
     while i >= 0:
-        v = v << 8 | _rB(inb + (at + i))
+        v = v << 8 | _M[inb + (at + i)]
         i = i - 1
     return v
 
@@ -1598,34 +1630,34 @@ def compress():
         x = 0
         while x < width:
             i = hpos + (y * width + x) * 3
-            R = _rB(inb + i)
-            G = _rB(inb + (i + 1))
-            B = _rB(inb + (i + 2))
+            R = _M[inb + i]
+            G = _M[inb + (i + 1)]
+            B = _M[inb + (i + 2)]
             U = R - G
             V = B - G
-            _wh(cu + x * 2, U)
-            _wh(cv + x * 2, (V - asr2(U) & 65535 ^ 32768) - 32768)
-            _wB(cy + x, G + asr2(U + V + 2) & 255)
+            _Vh[cu & 1][(cu >> 1) + x] = U
+            _Vh[cv & 1][(cv >> 1) + x] = (V - asr2(U) & 65535 ^ 32768) - 32768
+            _M[cy + x] = G + asr2(U + V + 2) & 255
             x = x + 1
         if y == 0:
-            _wH(zu + 0 * 2, zz9(_rh(cu + 0 * 2)) & 65535)
-            _wH(zv + 0 * 2, zz9(_rh(cv + 0 * 2)) & 65535)
-            _wB(zl + 0, zz8(_rB(cy + 0)) & 255)
+            _VH[zu & 1][(zu >> 1) + 0] = zz9(_Vh[cu & 1][(cu >> 1) + 0]) & 65535
+            _VH[zv & 1][(zv >> 1) + 0] = zz9(_Vh[cv & 1][(cv >> 1) + 0]) & 65535
+            _M[zl + 0] = zz8(_M[cy + 0]) & 255
             x = 1
             while x < width:
-                _wH(zu + x * 2, zz9(_rh(cu + x * 2) - _rh(cu + (x - 1) * 2)) & 65535)
-                _wH(zv + x * 2, zz9(_rh(cv + x * 2) - _rh(cv + (x - 1) * 2)) & 65535)
-                _wB(zl + x, zz8(_rB(cy + x) - _rB(cy + (x - 1))) & 255)
+                _VH[zu & 1][(zu >> 1) + x] = zz9(_Vh[cu & 1][(cu >> 1) + x] - _Vh[cu & 1][(cu >> 1) + x - 1]) & 65535
+                _VH[zv & 1][(zv >> 1) + x] = zz9(_Vh[cv & 1][(cv >> 1) + x] - _Vh[cv & 1][(cv >> 1) + x - 1]) & 65535
+                _M[zl + x] = zz8(_M[cy + x] - _M[cy + (x - 1)]) & 255
                 x = x + 1
         else:
-            _wH(zu + 0 * 2, zz9(_rh(cu + 0 * 2) - _rh(pu + 0 * 2)) & 65535)
-            _wH(zv + 0 * 2, zz9(_rh(cv + 0 * 2) - _rh(pv + 0 * 2)) & 65535)
-            _wB(zl + 0, zz8(_rB(cy + 0) - _rB(py + 0)) & 255)
+            _VH[zu & 1][(zu >> 1) + 0] = zz9(_Vh[cu & 1][(cu >> 1) + 0] - _Vh[pu & 1][(pu >> 1) + 0]) & 65535
+            _VH[zv & 1][(zv >> 1) + 0] = zz9(_Vh[cv & 1][(cv >> 1) + 0] - _Vh[pv & 1][(pv >> 1) + 0]) & 65535
+            _M[zl + 0] = zz8(_M[cy + 0] - _M[py + 0]) & 255
             x = 1
             while x < width:
-                _wH(zu + x * 2, zz9(_rh(cu + x * 2) - med(_rh(cu + (x - 1) * 2), _rh(pu + x * 2), _rh(pu + (x - 1) * 2))) & 65535)
-                _wH(zv + x * 2, zz9(_rh(cv + x * 2) - med(_rh(cv + (x - 1) * 2), _rh(pv + x * 2), _rh(pv + (x - 1) * 2))) & 65535)
-                _wB(zl + x, zz8(_rB(cy + x) - med(_rB(cy + (x - 1)), _rB(py + x), _rB(py + (x - 1)))) & 255)
+                _VH[zu & 1][(zu >> 1) + x] = zz9(_Vh[cu & 1][(cu >> 1) + x] - med(_Vh[cu & 1][(cu >> 1) + x - 1], _Vh[pu & 1][(pu >> 1) + x], _Vh[pu & 1][(pu >> 1) + x - 1])) & 65535
+                _VH[zv & 1][(zv >> 1) + x] = zz9(_Vh[cv & 1][(cv >> 1) + x] - med(_Vh[cv & 1][(cv >> 1) + x - 1], _Vh[pv & 1][(pv >> 1) + x], _Vh[pv & 1][(pv >> 1) + x - 1])) & 65535
+                _M[zl + x] = zz8(_M[cy + x] - med(_M[cy + (x - 1)], _M[py + x], _M[py + (x - 1)])) & 255
                 x = x + 1
         x0 = 0
         while x0 < width:
@@ -1633,9 +1665,9 @@ def compress():
             pos = seg_pos(y, x0, width, height)
             i = 0
             while i < len:
-                _wH(S + (pos + i) * 2, _rH(zu + (x0 + i) * 2) + _rH(zv + (x0 + i) * 2) & 65535)
-                _wH(ZU + (pos + i) * 2, _rH(zu + (x0 + i) * 2))
-                _wH(ZY + (pos + i) * 2, _rB(zl + (x0 + i)))
+                _VH[S & 1][(S >> 1) + pos + i] = _VH[zu & 1][(zu >> 1) + x0 + i] + _VH[zv & 1][(zv >> 1) + x0 + i] & 65535
+                _VH[ZU & 1][(ZU >> 1) + pos + i] = _VH[zu & 1][(zu >> 1) + x0 + i]
+                _VH[ZY & 1][(ZY >> 1) + pos + i] = _M[zl + (x0 + i)]
                 i = i + 1
             x0 = x0 + TILE
         tmps = cu
@@ -1667,11 +1699,11 @@ def compress():
     put_le(clen, 4)
     i = cstart
     while i < cap:
-        _putchar(_rB(cbytes + i))
+        _putchar(_M[cbytes + i])
         i = i + 1
     i = opos
     while i < cap:
-        _putchar(_rB(obuf + i))
+        _putchar(_M[obuf + i])
         i = i + 1
     return 0
 
@@ -1741,36 +1773,36 @@ def decompress():
             i = 0
             while i < len:
                 x = x0 + i
-                eu = unzz(_rH(ZU + (pos + i) * 2))
-                ev = unzz(_rH(S + (pos + i) * 2) - _rH(ZU + (pos + i) * 2))
-                el = unzz(_rH(ZY + (pos + i) * 2))
+                eu = unzz(_VH[ZU & 1][(ZU >> 1) + pos + i])
+                ev = unzz(_VH[S & 1][(S >> 1) + pos + i] - _VH[ZU & 1][(ZU >> 1) + pos + i])
+                el = unzz(_VH[ZY & 1][(ZY >> 1) + pos + i])
                 if y == 0:
                     if x == 0:
                         u = eu
                         v = ev
                         l = el
                     else:
-                        u = _rh(cu + (x - 1) * 2) + eu
-                        v = _rh(cv + (x - 1) * 2) + ev
-                        l = _rB(cy + (x - 1)) + el
+                        u = _Vh[cu & 1][(cu >> 1) + x - 1] + eu
+                        v = _Vh[cv & 1][(cv >> 1) + x - 1] + ev
+                        l = _M[cy + (x - 1)] + el
                 elif x == 0:
-                    u = _rh(pu + 0 * 2) + eu
-                    v = _rh(pv + 0 * 2) + ev
-                    l = _rB(py + 0) + el
+                    u = _Vh[pu & 1][(pu >> 1) + 0] + eu
+                    v = _Vh[pv & 1][(pv >> 1) + 0] + ev
+                    l = _M[py + 0] + el
                 else:
-                    u = med(_rh(cu + (x - 1) * 2), _rh(pu + x * 2), _rh(pu + (x - 1) * 2)) + eu
-                    v = med(_rh(cv + (x - 1) * 2), _rh(pv + x * 2), _rh(pv + (x - 1) * 2)) + ev
-                    l = med(_rB(cy + (x - 1)), _rB(py + x), _rB(py + (x - 1))) + el
-                _wh(cu + x * 2, (u + 1280 & 511) - 256)
-                _wh(cv + x * 2, (v + 1280 & 511) - 256)
-                _wB(cy + x, l + 512 & 255)
+                    u = med(_Vh[cu & 1][(cu >> 1) + x - 1], _Vh[pu & 1][(pu >> 1) + x], _Vh[pu & 1][(pu >> 1) + x - 1]) + eu
+                    v = med(_Vh[cv & 1][(cv >> 1) + x - 1], _Vh[pv & 1][(pv >> 1) + x], _Vh[pv & 1][(pv >> 1) + x - 1]) + ev
+                    l = med(_M[cy + (x - 1)], _M[py + x], _M[py + (x - 1)]) + el
+                _Vh[cu & 1][(cu >> 1) + x] = (u + 1280 & 511) - 256
+                _Vh[cv & 1][(cv >> 1) + x] = (v + 1280 & 511) - 256
+                _M[cy + x] = l + 512 & 255
                 i = i + 1
             x0 = x0 + TILE
         x = 0
         while x < width:
-            V = _rh(cv + x * 2) + asr2(_rh(cu + x * 2))
-            g = _rB(cy + x) - asr2(_rh(cu + x * 2) + V + 2)
-            _putchar(_rh(cu + x * 2) + g)
+            V = _Vh[cv & 1][(cv >> 1) + x] + asr2(_Vh[cu & 1][(cu >> 1) + x])
+            g = _M[cy + x] - asr2(_Vh[cu & 1][(cu >> 1) + x] + V + 2)
+            _putchar(_Vh[cu & 1][(cu >> 1) + x] + g)
             _putchar(g)
             _putchar(V + g)
             x = x + 1
@@ -1789,9 +1821,9 @@ def decompress():
 def main():
     bw_init()
     read_all()
-    if 1 if (1 if inlen >= 2 and _rB(inb + 0) == 80 else 0) and _rB(inb + 1) == 54 else 0:
+    if 1 if (1 if inlen >= 2 and _M[inb + 0] == 80 else 0) and _M[inb + 1] == 54 else 0:
         return compress()
-    if 1 if (1 if (1 if (1 if inlen >= 4 and _rB(inb + 0) == 80 else 0) and _rB(inb + 1) == 56 else 0) and _rB(inb + 2) == 57 else 0) and _rB(inb + 3) == 0 else 0:
+    if 1 if (1 if (1 if (1 if inlen >= 4 and _M[inb + 0] == 80 else 0) and _M[inb + 1] == 56 else 0) and _M[inb + 2] == 57 else 0) and _M[inb + 3] == 0 else 0:
         return decompress()
     _printf("palic89: input is neither PPM P6 nor P89\n")
     return 1

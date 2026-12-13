@@ -189,8 +189,7 @@ int main(void) {
     for label, flags in [("default", []), ("no-asan", ["--no-asan"]), ("compact", ["--compact"])]:
         py_src, r = compile_and_run(c_mv, flags, f"v5_nomv_{label}.c", td)
         assert r.returncode == 0 and r.stdout == b"123456 3.5\n", (label, r.returncode, r.stdout, r.stderr)
-        assert "memoryview(" not in py_src, f"{label} still calls memoryview()"
-        assert ".cast(" not in py_src, f"{label} still calls .cast()"
+        assert "_build_views" in py_src and "class _Ptr" not in py_src, f"{label} expected flat view registry"
 
     # 2. --no-asan --heap=1: allocator reuse, 16-byte alignment, OOM -> NULL, calloc/realloc
     c_heap = """
