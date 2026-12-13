@@ -12,6 +12,7 @@ For every winner (same source pick as research/claude/ioccc_survey.py):
   cpyE   cpyast on the same gcc -E text as otcc.
 Python runs get 120 s and are compared on the same 64 KiB prefix: 'RUN==' when the prefix is
 identical (and, if gcc finished on its own, the exit codes match too), 'RUN!=' otherwise.
+--libc-rand: keep the C library rand (default: the common xorshift32 test rand, see TEST_RAND).
 --compile-only: no runs, COMPILED instead of RUN statuses; --run-timeout S (default 120).
 Statuses per column: CERR (compile error), RUN==, RUN!=, RTIMEOUT (no output in time), and for
 the ref column: ok / nondet / gcc-fail / no-output.
@@ -19,7 +20,16 @@ the ref column: ok / nondet / gcc-fail / no-output.
 import concurrent.futures as cf, os, re, subprocess, sys, glob, tempfile, collections
 
 LIMIT = 65536
-OPT = {'compile_only': False, 'run_timeout': 120}
+# Common test rand (xorshift32, Vladimir's): gcc and every compiler get the same generator,
+# so srand(const) programs compare by output. rand() is masked to 31 bits (RAND_MAX of glibc);
+# srand(0) keeps the start seed (0 is a fixed point of xorshift).
+TEST_RAND = (
+    "static unsigned int __t_seed = 0x55555555u;\n"
+    "int __t_rand(void) { __t_seed ^= (__t_seed << 13); __t_seed ^= (__t_seed >> 17); "
+    "__t_seed ^= (__t_seed << 5); return (int)(__t_seed & 0x7fffffffu); }\n"
+    "void __t_srand(unsigned int s) { __t_seed = s ? s : 0x55555555u; }\n")
+TEST_RAND_D = ['-Drand=__t_rand', '-Dsrand=__t_srand']
+OPT = {'compile_only': False, 'run_timeout': 120, 'test_rand': True}
 HDRS = ['stdio.h', 'stdlib.h', 'string.h', 'math.h', 'ctype.h', 'time.h', 'unistd.h']
 
 
@@ -97,7 +107,8 @@ def gcc_build(src, exe, flags=None):
     tries = []
     if flags is not None:
         tries.append(flags)
-    tries += [[], inc]
+    keep = [a for a in flags or [] if a in TEST_RAND_D or a.startswith('-I')]   # test rand, own dir
+    tries += [keep, keep + inc]
     for extra in tries:
         stds = [] if any(a.startswith('-std=') for a in extra) else ['-std=gnu89', '-std=gnu99']
         for std in stds or [None]:
@@ -140,6 +151,13 @@ def one(args):
     row = {'entry': rel}
     exe = os.path.join(w, 'ref')
     mf = make_flags(d, src)
+    rnd = OPT['test_rand'] and re.search(r'\b(s?rand)\b', open(src, encoding='latin-1').read() + ' '.join(mf or []))
+    if rnd:     # source with the common rand in front, in the temp dir; its own dir via -I
+        src2 = os.path.join(w, os.path.basename(src))
+        open(src2, 'w', encoding='latin-1').write(TEST_RAND + open(src, encoding='latin-1').read())
+        mf = (mf or []) + TEST_RAND_D + ['-I' + d]
+        src = src2
+        row['rand'] = 'test'
     used = gcc_build(src, exe, mf)
     # -D/-U/-I of the build go to the compilers too (-I made absolute)
     pre, i, fl = [], 0, used or mf or []
@@ -216,6 +234,7 @@ def main():
     if '--jobs' in sys.argv:
         jobs = int(sys.argv[sys.argv.index('--jobs') + 1])
     OPT['compile_only'] = '--compile-only' in sys.argv
+    OPT['test_rand'] = '--libc-rand' not in sys.argv
     if '--run-timeout' in sys.argv:
         OPT['run_timeout'] = float(sys.argv[sys.argv.index('--run-timeout') + 1])
     root = os.path.abspath(root)
@@ -224,7 +243,7 @@ def main():
         dirs = [d for d in dirs if d[len(root) + 1:] in only]
     with cf.ThreadPoolExecutor(jobs) as ex:
         rows = [r for r in ex.map(one, [(d, root, otcc, cpy) for d in dirs]) if r]
-    cols = ['entry', 'ref', 'flags', 'otcc', 'otcc_msg', 'cpy', 'cpy_msg', 'cpyE', 'cpyE_msg']
+    cols = ['entry', 'ref', 'rand', 'flags', 'otcc', 'otcc_msg', 'cpy', 'cpy_msg', 'cpyE', 'cpyE_msg']
     with open(out, 'w') as f:
         f.write('\t'.join(cols) + '\n')
         for r in rows:
