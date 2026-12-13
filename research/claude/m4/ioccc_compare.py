@@ -12,12 +12,14 @@ For every winner (same source pick as research/claude/ioccc_survey.py):
   cpyE   cpyast on the same gcc -E text as otcc.
 Python runs get 120 s and are compared on the same 64 KiB prefix: 'RUN==' when the prefix is
 identical (and, if gcc finished on its own, the exit codes match too), 'RUN!=' otherwise.
+--compile-only: no runs, COMPILED instead of RUN statuses; --run-timeout S (default 120).
 Statuses per column: CERR (compile error), RUN==, RUN!=, RTIMEOUT (no output in time), and for
 the ref column: ok / nondet / gcc-fail / no-output.
 """
 import concurrent.futures as cf, os, re, subprocess, sys, glob, tempfile, collections
 
 LIMIT = 65536
+OPT = {'compile_only': False, 'run_timeout': 120}
 HDRS = ['stdio.h', 'stdlib.h', 'string.h', 'math.h', 'ctype.h', 'time.h', 'unistd.h']
 
 
@@ -101,6 +103,8 @@ def one(args):
     exe = os.path.join(w, 'ref')
     if not gcc_build(src, exe):
         row['ref'] = 'gcc-fail'
+    elif OPT['compile_only']:
+        row['ref'] = 'built'
     else:
         a = bounded_run([exe], 5, cwd=d)
         b = bounded_run([exe], 5, cwd=d)
@@ -141,10 +145,10 @@ def one(args):
         if not ok:
             row[col], row[col + '_msg'] = 'CERR', first_err(r.stderr)
             continue
-        if row['ref'] != 'ok':
+        if row['ref'] != 'ok' or OPT['compile_only']:
             row[col], row[col + '_msg'] = 'COMPILED', ''
             continue
-        got = bounded_run([sys.executable, out_py], 120, env=env, cwd=d)
+        got = bounded_run([sys.executable, out_py], OPT['run_timeout'], env=env, cwd=d)
         row[col], row[col + '_msg'] = compare(ref, got), ''
     subprocess.run(['rm', '-rf', w])
     return row
@@ -158,6 +162,9 @@ def main():
         only = set(sys.argv[sys.argv.index('--only') + 1].split(','))
     if '--jobs' in sys.argv:
         jobs = int(sys.argv[sys.argv.index('--jobs') + 1])
+    OPT['compile_only'] = '--compile-only' in sys.argv
+    if '--run-timeout' in sys.argv:
+        OPT['run_timeout'] = float(sys.argv[sys.argv.index('--run-timeout') + 1])
     root = os.path.abspath(root)
     dirs = [d for d in sorted(glob.glob(os.path.join(root, '[12][0-9][0-9][0-9]', '*'))) if os.path.isdir(d)]
     if only:
