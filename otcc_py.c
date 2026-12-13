@@ -11412,6 +11412,11 @@ void emit_runtime() {
     printf("_IPOS = 0\n");
     printf("_OUT = _bytearray()\n");
     printf("_LINEBUF = -1\n");
+    /* блок stdout как у glibc: st_blksize потока (пайп, файл -- 4096), иначе BUFSIZ */
+    printf("try:\n");
+    printf("    _OUTBS = _os.fstat(_sys.stdout.fileno()).st_blksize or 8192\n");
+    printf("except _Exception:\n");
+    printf("    _OUTBS = 8192\n");
     printf("_FILES = [None]\n\n");
     printf("_ASAN = %d\n", opt_no_asan ? 0 : 1);
     printf("_STRS = {}\n");
@@ -12249,7 +12254,7 @@ void emit_runtime() {
     printf("def _putchar(c):\n");
     printf("    b = c & 255\n");
     printf("    _OUT.append(b)\n");
-    printf("    if (_LINEBUF == 1 and b == 10) or _len(_OUT) >= 65536:\n");
+    printf("    if (_LINEBUF == 1 and b == 10) or _len(_OUT) >= _OUTBS:\n");
     printf("        _flush_out()\n");
     printf("    return b\n\n");
 
@@ -12258,7 +12263,7 @@ void emit_runtime() {
     printf("def _printf(fmt, *args):\n");
     printf("    data = _fmt_c(fmt, args)\n");
     printf("    _OUT.extend(data)\n");
-    printf("    if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:\n");
+    printf("    if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= _OUTBS:\n");
     printf("        _flush_out()\n");
     printf("    return _len(data)\n\n");
 
@@ -12270,7 +12275,7 @@ void emit_runtime() {
     printf("        _sys.stderr.buffer.flush()\n");
     printf("    else:\n");
     printf("        _OUT.extend(data)\n");
-    printf("        if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:\n");
+    printf("        if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= _OUTBS:\n");
     printf("            _flush_out()\n");
     printf("    return _len(data)\n\n");
 
@@ -12730,7 +12735,7 @@ int emit_compact_runtime() {
     if (u_stdout) printf("stdout=1\n");
     if (u_stderr) printf("stderr=2\n");
     if (u_getchar) printf("_IN=b''\n_INLEN=0\n_IPOS=0\n");
-    if (u_out) printf("_OUT=_bytearray()\n_LINEBUF=-1\n");
+    if (u_out) printf("_OUT=_bytearray()\n_LINEBUF=-1\ntry:_OUTBS=_os.fstat(_sys.stdout.fileno()).st_blksize or 8192\nexcept _Exception:_OUTBS=8192\n");
     if (u_fopen || u_fgetc || u_fclose) printf("_FILES=[None]\n");
     if (u_argv) printf("def _init_argv():\n n=_len(_sys.argv);ap=_galloc((n+1)*8)\n for i,a in _enumerate(_sys.argv):bs=_os.fsencode(a)+b'\\x00';sp=_galloc(_len(bs));_M[sp:sp+_len(bs)]=bs;_wq(ap+i*8,sp)\n return n,ap\n_ARGC,_ARGV=_init_argv()\n");
     if (u_str) printf("def _str(b):\n p=_STRS.get(b)\n if p is not None:return p\n buf=b+b'\\x00';n=_len(buf);p=_galloc(n);_M[p:p+n]=buf;_STRS[b]=p;return p\n");
@@ -12768,12 +12773,12 @@ int emit_compact_runtime() {
     if (u_fopen) printf("def ___fopen_r(p):\n z=_M.find(0,p)\n try:f=_open(_bytes(_M[p:z if z>=0 else _len(_M)]),'rb');i=_len(_FILES);_FILES.append(f);return i\n except _OSError:return 0\n");
     if (u_fgetc) printf("def ___fgetc(f):b=_FILES[f].read(1);return b[0] if b else -1\n");
     if (u_fclose) printf("def ___fclose(f):_FILES[f].close();_FILES[f]=None\n");
-    if (u_putchar) printf("def _putchar(c):\n b=c&255;_OUT.append(b)\n if(_LINEBUF==1 and b==10)or _len(_OUT)>=65536:_flush_out()\n return b\n");
+    if (u_putchar) printf("def _putchar(c):\n b=c&255;_OUT.append(b)\n if(_LINEBUF==1 and b==10)or _len(_OUT)>=_OUTBS:_flush_out()\n return b\n");
     if (u_fmt_c) {
         emit_crt_stdio_fmt();
     }
-    if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
-    if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:_flush_out();_sys.stderr.buffer.write(d);_sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=65536:_flush_out()\n return _len(d)\n");
+    if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=_OUTBS:_flush_out()\n return _len(d)\n");
+    if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:_flush_out();_sys.stderr.buffer.write(d);_sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=_OUTBS:_flush_out()\n return _len(d)\n");
     if (u_scanf) printf("def _scanf(f,*a):\n global _IPOS\n if not _isinstance(f,_str_t):f=_cstr(f)\n ai=0;cnt=0;i=0;n=_len(f)\n while i<n:\n  fc=f[i]\n  if fc in ' \\t\\n\\r\\f\\v':\n   while i<n and f[i] in ' \\t\\n\\r\\f\\v':i+=1\n   while 1:\n    ch=_getchar()\n    if ch<0:break\n    if ch not in (32,9,10,13,12,11):_IPOS-=1;break\n   continue\n  if fc!='%%':\n   ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch!=_ord(fc):_IPOS-=1;return cnt\n   i+=1;continue\n  i+=1\n  if i>=n:break\n  if f[i]=='%%':\n   ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch!=37:_IPOS-=1;return cnt\n   i+=1;continue\n  sup=0\n  if i<n and f[i]=='*':sup=1;i+=1\n  ws=i\n  while i<n and '0'<=f[i]<='9':i+=1\n  mw=_int(f[ws:i]) if i>ws else 0\n  ls=i\n  while i<n and f[i] in 'hlLzjt':i+=1\n  lm=f[ls:i]\n  if i>=n:break\n  c=f[i];i+=1\n  if c=='c':\n   k=mw if mw>0 else 1;p=0 if sup else a[ai]\n   if not sup:ai+=1\n   g=0\n   while g<k:\n    ch=_getchar()\n    if ch<0:return cnt if cnt>0 else -1\n    if not sup:_wB(p+g,ch)\n    g+=1\n   if not sup:cnt+=1\n   continue\n  while 1:\n   ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch not in (32,9,10,13,12,11):_IPOS-=1;break\n  if c=='s':\n   p=0 if sup else a[ai]\n   if not sup:ai+=1\n   g=0\n   while mw==0 or g<mw:\n    ch=_getchar()\n    if ch<0:break\n    if ch in (32,9,10,13,12,11):_IPOS-=1;break\n    if not sup:_wB(p+g,ch)\n    g+=1\n   if g==0:return cnt\n   if not sup:_wB(p+g,0);cnt+=1\n   continue\n  if c in 'diuxXo':\n   rem=mw if mw>0 else 1000000;sg=1;ch=_getchar()\n   if ch<0:return cnt if cnt>0 else -1\n   if ch==45 and rem>0:sg=-1;rem-=1;ch=_getchar() if rem>0 else -1\n   elif ch==43 and rem>0:rem-=1;ch=_getchar() if rem>0 else -1\n   base=16 if c in 'xX' else (8 if c=='o' else (0 if c=='i' else 10));val=0;nd=0\n   if ch==48 and (base==0 or base==16):\n    nd=1;rem-=1;ch2=_getchar() if rem>0 else -1\n    if ch2 in (120,88):base=16;rem-=1;ch=_getchar() if rem>0 else -1\n    else:\n     if base==0:base=8\n     ch=ch2\n   elif base==0:base=10\n   while ch>=0 and rem>0:\n    d=ch-48 if 48<=ch<=57 else (ch-87 if 97<=ch<=102 else (ch-55 if 65<=ch<=70 else 99))\n    if d>=base:_IPOS-=1;break\n    val=val*base+d;nd+=1;rem-=1;ch=_getchar() if rem>0 else -1\n   if nd==0:return cnt\n   v=sg*val\n   if not sup:\n    p=a[ai];ai+=1\n    if lm=='hh':_wB(p,v&255) if c in 'uxXo' else _wb(p,((v&255)^128)-128)\n    elif lm=='h':_wH(p,v&65535) if c in 'uxXo' else _wh(p,((v&65535)^32768)-32768)\n    elif lm=='l' or lm=='ll' or lm=='j' or lm=='z' or lm=='t':_wQ(p,v&18446744073709551615) if c in 'uxXo' else _wq(p,((v&18446744073709551615)^9223372036854775808)-9223372036854775808)\n    else:_wI(p,v&4294967295) if c in 'uxXo' else _wi(p,((v&4294967295)^2147483648)-2147483648)\n    cnt+=1\n   continue\n  return cnt\n return cnt\n");
     if (u_exit) printf("def _exit(c):_flush_out();_sys.exit(_int(c))\n");
     if (has_fp) {

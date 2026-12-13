@@ -25,6 +25,10 @@ _INLEN = 0
 _IPOS = 0
 _OUT = _bytearray()
 _LINEBUF = -1
+try:
+    _OUTBS = _os.fstat(_sys.stdout.fileno()).st_blksize or 8192
+except _Exception:
+    _OUTBS = 8192
 _FILES = [None]
 
 _ASAN = 0
@@ -519,7 +523,7 @@ def _flush_out():
 def _putchar(c):
     b = c & 255
     _OUT.append(b)
-    if (_LINEBUF == 1 and b == 10) or _len(_OUT) >= 65536:
+    if (_LINEBUF == 1 and b == 10) or _len(_OUT) >= _OUTBS:
         _flush_out()
     return b
 
@@ -862,7 +866,7 @@ def _fmt_c(fmt, args):
 def _printf(fmt, *args):
     data = _fmt_c(fmt, args)
     _OUT.extend(data)
-    if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:
+    if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= _OUTBS:
         _flush_out()
     return _len(data)
 
@@ -874,7 +878,7 @@ def _fprintf(stream, fmt, *args):
         _sys.stderr.buffer.flush()
     else:
         _OUT.extend(data)
-        if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= 65536:
+        if (_LINEBUF == 1 and 10 in data) or _len(_OUT) >= _OUTBS:
             _flush_out()
     return _len(data)
 
