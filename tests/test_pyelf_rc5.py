@@ -260,6 +260,49 @@ int main(void) {
         assert s_file.read_text(encoding="utf-8") == s_out
         print("14. otcc_cc -S (readable Python output + -o -): OK")
 
+
+        # 15. Unified LibPy (libpy.so) + otcc_py --use-libpy + cross-compiler PCC -> otcc_py .so
+        libpy_dir = ROOT.parent / "cpyast" / "libpy"
+        if libpy_dir.is_dir():
+            libpy_so = libdir / "libpy.so"
+            run([sys.executable, str(PYELF), "pack-libpy", str(libpy_dir), "-z", "-o", str(libpy_so)])
+            rc5_otcc_lp = tcc_dir / "rc5_otcc_libpy"
+            run([
+                sys.executable, str(CC), "--use-libpy", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"),
+                f"-L{libdir}", "-lrc5ref", f"-Wl,-rpath,{libdir}", "-o", str(rc5_otcc_lp),
+            ])
+            lp_info = run([sys.executable, str(PYELF), "info", str(rc5_otcc_lp)])
+            assert "DT_NEEDED: ['libpy.so', 'librc5ref.so']" in lp_info
+            assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_otcc_lp)], env=iso_env, cwd=tcc_dir) == ref_out
+            print(f"15. unified libpy.so ({libpy_so.stat().st_size}B) + otcc_py --use-libpy (rc5_otcc_libpy={rc5_otcc_lp.stat().st_size}B): OK")
+
+            pcc_cc0 = ROOT.parent / "pcc" / "cc" / "ccom" / "python-unknown-linux-cc0.exe"
+            pcc_gen = ROOT.parent / "pcc" / "cc2.python.exe"
+            if pcc_cc0.is_file() and pcc_gen.is_file() and shutil.which("gcc"):
+                c_src = (RC5_DIR / "rc5_test.c").read_text(encoding="utf-8")
+                c_src = c_src.replace("#include <stdio.h>", "int printf(const char *, ...);")
+                c_src = c_src.replace(
+                    '#include "rc5ref.h"',
+                    "typedef unsigned int WORD;\n"
+                    "void RC5_SETUP(unsigned char *K);\n"
+                    "void RC5_ENCRYPT(WORD *pt, WORD *ct);\n"
+                    "void RC5_DECRYPT(WORD *ct, WORD *pt);",
+                )
+                pp = run(["gcc", "-E", "-P", "-x", "c", "-"], stdin_bytes=c_src.encode("utf-8"))
+                ir = run([str(pcc_cc0)], stdin_bytes=pp.encode("utf-8"))
+                ir_p = tcc_dir / "pcc_rc5.ir"
+                ir_p.write_text(ir, encoding="utf-8")
+                pcc_py_p = tcc_dir / "pcc_rc5_test.py"
+                pcc_py_p.write_text(run([str(pcc_gen), "-use-libpy", str(ir_p)]), encoding="utf-8")
+                rc5_pcc_lp = tcc_dir / "rc5_pcc_libpy"
+                run([
+                    sys.executable, str(PYELF), "pack-exec", str(pcc_py_p),
+                    "--needed", "libpy.so", "--needed", "librc5ref.so",
+                    "--rpath", str(libdir), "--sym-prefix", "_", "-z", "-o", str(rc5_pcc_lp),
+                ])
+                assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_pcc_lp)], env=iso_env, cwd=tcc_dir) == ref_out
+                print(f"16. cross-compiler PCC (-use-libpy) -> otcc_py librc5ref.so via shared libpy.so ({rc5_pcc_lp.stat().st_size}B): OK")
+
     print("ALL PYELF RC5 TESTS PASSED!")
 
 

@@ -356,12 +356,14 @@ def _strip_main_boilerplate(main_src: str, mod_names: set[str]) -> tuple[str, li
 
 
 def link_objects(
-    rt_arch: dict[str, Any],
+    rt_arch: dict[str, Any] | None,
     obj_list: list[dict[str, Any]],
     *,
     shared_libs: list[dict[str, Any]] | None = None,
     rpath: list[str] | None = None,
     entry_sym: str = "main",
+    use_libpy: bool = False,
+    libpy_soname: str = "libpy.so",
 ) -> tuple[dict[str, Any], str, dict[str, Any]]:
     """Link ET_REL objects + optional ET_DYN shared libs + otcc_rt into ET_EXEC / standalone .py.
 
@@ -433,11 +435,19 @@ def link_objects(
         for s in kept:
             rt_roots.update(s.get("rt_refs", ()))
 
-    # If dynamic shared libraries are linked, include full otcc_rt so any .so symbol can share
-    # the exact same linear heap (_M) and runtime helpers via sys.modules["otcc_rt"].
-    if needed_shared:
+    # If use_libpy=True, runtime lives in external shared libpy.so (0 embedded rt sections).
+    # Else if dynamic shared libraries are linked, include full otcc_rt; otherwise tree-shake.
+    if use_libpy:
+        selected_rt_secs = []
+        stats["rt_kept"] = 0
+        stats["rt_total"] = 0
+    elif needed_shared:
+        assert rt_arch is not None
         selected_rt_secs = list(rt_arch["sections"])
+        stats["rt_kept"] = len(selected_rt_secs)
+        stats["rt_total"] = len(rt_arch["sections"])
     else:
+        assert rt_arch is not None
         rt_by_id = {s["id"]: s for s in rt_arch["sections"]}
         rt_sym_map: dict[str, str] = {}
         for s in rt_arch["sections"]:
@@ -457,9 +467,8 @@ def link_objects(
                     rt_needed.add(d)
                     q2.append(d)
         selected_rt_secs = [s for s in rt_arch["sections"] if s["id"] in rt_needed]
-
-    stats["rt_kept"] = len(selected_rt_secs)
-    stats["rt_total"] = len(rt_arch["sections"])
+        stats["rt_kept"] = len(selected_rt_secs)
+        stats["rt_total"] = len(rt_arch["sections"])
 
     needed_entries: list[dict[str, Any]] = []
     sh_by_soname = {sh["soname"]: sh for sh in shared_libs}
@@ -494,18 +503,23 @@ def link_objects(
     parts.append(entry_code)
     standalone_py = "\n".join(parts)
 
+    if use_libpy:
+        needed_entries = [{"soname": libpy_soname, "mod": "libpy", "syms": []}] + needed_entries
+        stats["needed"] = [e["soname"] for e in needed_entries]
+
     exe_obj: dict[str, Any] = {
         "magic": MAGIC,
         "abi": ABI_VERSION,
         "kind": "exec",
         "name": "a.pyelf",
-        "min_python": rt_arch.get("min_python", "3.8"),
+        "min_python": rt_arch.get("min_python", "3.8") if rt_arch is not None else "3.8",
         "sha256": hashlib.sha256(standalone_py.encode("utf-8")).hexdigest()[:16],
         "exports": {},
         "init": [],
         "needed": needed_entries,
         "rpath": list(rpath),
-        "rt_exports": sorted(rt_arch.get("exports", {}).keys()) if needed_entries else [],
+        "use_libpy": use_libpy,
+        "rt_exports": sorted(rt_arch.get("exports", {}).keys()) if (needed_entries and rt_arch is not None) else [],
         "sections": all_secs,
         "extra_imports": [],
         "entry": {"name": entry_sym, "code": entry_code},
@@ -665,6 +679,118 @@ def mount_pyelf_modules(rt_path: Path, mod_paths: list[Path]) -> None:
         sys.modules[mname] = mod
 
 
+
+def pack_libpy(
+    libpy_dir: Path,
+    *,
+    soname: str = "libpy.so",
+    otcc_adapter: Path | None = None,
+) -> dict[str, Any]:
+    """Pack unified LibPy package + otcc_libpy_rt adapter into a PYELF1 shared runtime."""
+    order = [
+        ("libpy.alloc", libpy_dir / "alloc.py"),
+        ("libpy.stdio", libpy_dir / "stdio.py"),
+        ("libpy.libc", libpy_dir / "libc.py"),
+        ("libpy.libm", libpy_dir / "libm.py"),
+        ("libpy.process", libpy_dir / "process.py"),
+        ("libpy", libpy_dir / "__init__.py"),
+    ]
+    adapter = otcc_adapter or (Path(__file__).resolve().parent / "otcc_libpy_rt.py")
+    if adapter.is_file():
+        order.append(("otcc_rt", adapter))
+    files: dict[str, str] = {}
+    h = hashlib.sha256()
+    for mod_name, fpath in order:
+        if not fpath.is_file():
+            raise FileNotFoundError(f"pack_libpy: missing {fpath}")
+        text = fpath.read_text(encoding="utf-8")
+        files[mod_name] = text
+        h.update(mod_name.encode("utf-8") + b"\0" + text.encode("utf-8"))
+    return {
+        "magic": MAGIC,
+        "abi": ABI_VERSION,
+        "kind": "libpy",
+        "name": "libpy",
+        "soname": soname,
+        "min_python": "3.8",
+        "sha256": h.hexdigest()[:16],
+        "exports": {},
+        "init": [],
+        "needed": [],
+        "rpath": [],
+        "sections": [],
+        "files": files,
+    }
+
+
+def _mount_libpy_pkg(obj: dict[str, Any], display_name: str) -> types.ModuleType | None:
+    """Mount packed LibPy package and otcc_rt adapter into sys.modules."""
+    files: dict[str, str] = obj["files"]
+    pkg = types.ModuleType("libpy")
+    pkg.__path__ = []  # type: ignore[attr-defined]
+    pkg.__package__ = "libpy"
+    pkg.__file__ = f"<pyelf:{display_name}:libpy/__init__.py>"
+    sys.modules["libpy"] = pkg
+
+    for sub in ("alloc", "stdio", "libc", "libm", "process"):
+        full = f"libpy.{sub}"
+        if full not in files:
+            continue
+        mod = types.ModuleType(full)
+        mod.__package__ = "libpy"
+        mod.__file__ = f"<pyelf:{display_name}:libpy/{sub}.py>"
+        sys.modules[full] = mod
+        exec(compile(files[full], mod.__file__, "exec"), mod.__dict__)
+        setattr(pkg, sub, mod)
+
+    if "libpy" in files:
+        exec(compile(files["libpy"], pkg.__file__, "exec"), pkg.__dict__)
+
+    rt_mod: types.ModuleType | None = None
+    if "otcc_rt" in files:
+        rt_mod = types.ModuleType("otcc_rt")
+        rt_mod.__file__ = f"<pyelf:{display_name}:otcc_rt.py>"
+        exec(compile(files["otcc_rt"], rt_mod.__file__, "exec"), rt_mod.__dict__)
+        sys.modules["otcc_rt"] = rt_mod
+    return rt_mod
+
+
+def pack_exec_script(
+    py_path: Path,
+    *,
+    needed: list[str],
+    rpath: list[str] | None = None,
+    name: str | None = None,
+    sym_prefix: str = "",
+) -> dict[str, Any]:
+    """Pack a compiler-generated Python script (e.g. pcc -use-libpy) as a PYELF1 exec."""
+    code = py_path.read_text(encoding="utf-8")
+    deps = []
+    for sn in needed:
+        m = sn[:-3] if sn.endswith(".so") else sn
+        if m.startswith("lib") and m != "libpy":
+            m = m[3:]
+        deps.append({"soname": sn, "mod": m, "syms": []})
+    return {
+        "magic": MAGIC,
+        "abi": ABI_VERSION,
+        "kind": "exec",
+        "name": name or py_path.stem,
+        "min_python": "3.8",
+        "sha256": hashlib.sha256(code.encode("utf-8")).hexdigest()[:16],
+        "exports": {},
+        "init": [],
+        "needed": deps,
+        "rpath": list(rpath or ()),
+        "use_libpy": True,
+        "raw_script": True,
+        "sym_prefix": sym_prefix,
+        "rt_exports": [],
+        "sections": [],
+        "extra_imports": [],
+        "entry": {"name": "__main__", "code": code},
+    }
+
 def exec_pyelf_obj(
     obj: dict[str, Any],
     argv: list[str],
@@ -699,14 +825,6 @@ def exec_pyelf_obj(
     exec(compile(rt_src, f"<pyelf:{display_name}:crt0>", "exec"), ns)
 
     if needed:
-        # Publish the live runtime namespace as `otcc_rt` so shared .so libs share the same _M/_SP!
-        rt_mod = types.ModuleType("otcc_rt")
-        rt_mod.__file__ = f"<pyelf:{display_name}:otcc_rt>"
-        rt_mod.__dict__.update(ns)
-        rt_exps = obj.get("rt_exports") or [k for k in ns if k not in ("__name__", "__file__", "__builtins__")]
-        rt_mod.__all__ = rt_exps
-        sys.modules["otcc_rt"] = rt_mod
-
         # Build ld-linux.so search path: rpath -> PYELF_LIBRARY_PATH -> extra_lib_dirs -> origin_dir -> cwd
         search_dirs: list[Path] = []
         base_dir = origin_dir or Path.cwd()
@@ -724,22 +842,46 @@ def exec_pyelf_obj(
             search_dirs.append(origin_dir)
         search_dirs.append(Path.cwd())
 
-        # Dynamically load each DT_NEEDED .so and bind imported symbols into `ns`
+        if not obj.get("use_libpy"):
+            rt_mod = types.ModuleType("otcc_rt")
+            rt_mod.__file__ = f"<pyelf:{display_name}:otcc_rt>"
+            rt_mod.__dict__.update(ns)
+            rt_exps = obj.get("rt_exports") or [k for k in ns if k not in ("__name__", "__file__", "__builtins__")]
+            rt_mod.__all__ = rt_exps
+            sys.modules["otcc_rt"] = rt_mod
+
+        sym_prefix = obj.get("sym_prefix", "")
+        raw_script = bool(obj.get("raw_script", False))
+
+        # Dynamically load each DT_NEEDED library (libpy runtime first if present)
         for dep in needed:
             soname = dep["soname"]
             so_path = _find_shared_lib(soname, search_dirs)
             sh_obj = load_pyelf(so_path)
-            if sh_obj.get("kind") not in ("shared", "object"):
-                raise RuntimeError(f"{so_path}: not a shared PyELF object (kind={sh_obj.get('kind')})")
+            kind = sh_obj.get("kind")
+            if kind == "libpy":
+                rt_mod = _mount_libpy_pkg(sh_obj, so_path.name)
+                if rt_mod is not None and not raw_script:
+                    for k in getattr(rt_mod, "__all__", ()):
+                        ns[k] = getattr(rt_mod, k)
+                continue
+            if kind not in ("shared", "object"):
+                raise RuntimeError(f"{so_path}: not a shared PyELF object (kind={kind})")
             mod = types.ModuleType(dep["mod"])
             mod.__file__ = f"<pyelf:{so_path.name}>"
             msrc = _render_module_from_pyelf(sh_obj, import_rt=True)
             exec(compile(msrc, mod.__file__, "exec"), mod.__dict__)
             sys.modules[dep["mod"]] = mod
-            for sym in dep.get("syms", ()):
-                if not hasattr(mod, sym):
-                    raise RuntimeError(f"undefined symbol '{sym}' in shared library '{soname}'")
-                ns[sym] = getattr(mod, sym)
+            req_syms = dep.get("syms") or []
+            if req_syms:
+                for sym in req_syms:
+                    if not hasattr(mod, sym):
+                        raise RuntimeError(f"undefined symbol '{sym}' in shared library '{soname}'")
+                    ns[sym_prefix + sym] = getattr(mod, sym)
+            elif raw_script:
+                for sym in sh_obj.get("exports", ()):
+                    if hasattr(mod, sym):
+                        ns[sym_prefix + sym] = getattr(mod, sym)
 
     # 2. Execute application object sections + entry point
     app_imports: list[str] = []
@@ -773,6 +915,38 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__.strip())
         return 0
     cmd, rest = args[0], args[1:]
+
+    if cmd == "pack-libpy":
+        libpy_dir = Path(rest[0]); out = Path("libpy.so"); comp = True; soname = None
+        i = 1
+        while i < len(rest):
+            if rest[i] == "-o": out = Path(rest[i + 1]); i += 2
+            elif rest[i] == "--soname": soname = rest[i + 1]; i += 2
+            elif rest[i] == "-z": comp = True; i += 1
+            elif rest[i] == "--no-z": comp = False; i += 1
+            else: raise SystemExit(f"unknown arg: {rest[i]}")
+        obj = pack_libpy(libpy_dir, soname=soname or out.name)
+        n = save_pyelf(obj, out, compress=comp)
+        print(f"packed libpy ({len(obj['files'])} modules) -> {out} ({n} B, sha256={obj['sha256']})")
+        return 0
+
+    if cmd == "pack-exec":
+        src_p = Path(rest[0]); out = src_p.with_suffix(""); comp = True
+        needed_l: list[str] = []; rpath_l: list[str] = []; sym_prefix = ""; name = None
+        i = 1
+        while i < len(rest):
+            if rest[i] == "-o": out = Path(rest[i + 1]); i += 2
+            elif rest[i] == "--needed": needed_l.append(rest[i + 1]); i += 2
+            elif rest[i] == "--rpath": rpath_l.append(rest[i + 1]); i += 2
+            elif rest[i] == "--sym-prefix": sym_prefix = rest[i + 1]; i += 2
+            elif rest[i] == "--name": name = rest[i + 1]; i += 2
+            elif rest[i] == "-z": comp = True; i += 1
+            elif rest[i] == "--no-z": comp = False; i += 1
+            else: raise SystemExit(f"unknown arg: {rest[i]}")
+        obj = pack_exec_script(src_p, needed=needed_l, rpath=rpath_l, name=name or out.name, sym_prefix=sym_prefix)
+        n = save_pyelf(obj, out, compress=comp)
+        print(f"packed exec '{obj['name']}' (DT_NEEDED={needed_l}) -> {out} ({n} B)")
+        return 0
 
     if cmd == "pack-rt":
         src = Path(rest[0]); out = Path("otcc_rt.pyelf"); comp = False

@@ -107,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     defines: list[str] = []
     undefs: list[str] = []
     asan = False
+    use_libpy = False
     trap = False
     run_args: list[str] = []
 
@@ -171,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
             asan = True; i += 1
         elif a in ("--trap", "-ftrapv"):
             trap = True; i += 1
+        elif a == "--use-libpy":
+            use_libpy = True; i += 1
         elif a in ("-fPIC", "-fpic", "-Wall", "-Wextra", "-w", "-g") or a.startswith("-O") or a.startswith("-std="):
             i += 1
         elif a == "-":
@@ -270,9 +273,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             static_objs.append(loaded)
 
-    rt_arch = _build_rt_archive(rt_flags)
+    rt_arch = None if (use_libpy and not asan) else _build_rt_archive(rt_flags)
     exe_obj, standalone_py, _ = pyelf.link_objects(
         rt_arch, static_objs, shared_libs=shared_objs, rpath=rpaths,
+        use_libpy=(use_libpy and not asan),
     )
 
     if run_mode:
