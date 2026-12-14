@@ -50,7 +50,7 @@ def _compile_c_to_obj(
     mod_name: str | None = None,
 ) -> dict[str, Any]:
     name = mod_name or c_path.stem
-    args = ["--mod", name] + otcc_flags
+    args = ["--obj", "--src", str(c_path)] + otcc_flags
     py_src = _run_otcc(args, stdin_bytes=c_path.read_bytes())
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tf:
         tf.write(py_src)
@@ -207,13 +207,13 @@ def main(argv: list[str] | None = None) -> int:
         for inp in inputs:
             if str(inp) == "-":
                 c_bytes = sys.stdin.buffer.read()
-                mod_name = "stdin"
+                src_args = ["--obj"]
                 default_dst = Path("-")
             else:
                 c_bytes = inp.read_bytes()
-                mod_name = inp.stem
+                src_args = ["--obj", "--src", str(inp)]
                 default_dst = inp.with_suffix(".py")
-            py_src = _run_otcc(["--mod", mod_name] + otcc_flags, stdin_bytes=c_bytes)
+            py_src = _run_otcc(src_args + otcc_flags, stdin_bytes=c_bytes)
             dst = out_path or default_dst
             if str(dst) == "-":
                 sys.stdout.write(py_src)

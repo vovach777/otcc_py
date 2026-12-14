@@ -131,6 +131,11 @@ def _parse_granules(
                     if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
                         exports.append(elt.value)
                 continue
+            if tgts == ["_IMPORTS"] and stmt.value.args and isinstance(stmt.value.args[0], (ast.List, ast.Tuple, ast.Set)):
+                for elt in stmt.value.args[0].elts:
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                        ext_links.append({"mod": "", "sym": elt.value})
+                continue
             if tgts in (["__all__"], ["_LMAP"], ["_CFILE"], ["_LBASE"]):
                 continue
             body_stmts.append(stmt)
