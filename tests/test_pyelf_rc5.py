@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OTCC = ROOT / "otcc_py.py"
 PYELF = ROOT / "tools" / "pyelf.py"
+CC = ROOT / "tools" / "otcc_cc.py"
 RC5_DIR = ROOT / "examples" / "rc5"
 
 
@@ -164,6 +165,91 @@ int main(void) {
         )
         assert asan_out == ref_out
         print("7. --asan PyELF dynamic exec (0 ASan/LSan errors): OK")
+
+
+        # 8. TCC-style -c (.o ET_REL) + static link -> PyELF exec & .py
+        tcc_dir = tmp / "tcc_workflow"
+        tcc_dir.mkdir()
+        rc5ref_o = tcc_dir / "rc5ref.o"
+        rc5test_o = tcc_dir / "rc5_test.o"
+        rc5_static = tcc_dir / "rc5_static"
+        rc5_static_py = tcc_dir / "rc5_static.py"
+        run([sys.executable, str(CC), "-c", str(RC5_DIR / "rc5ref.c"), "-o", str(rc5ref_o)])
+        run([sys.executable, str(CC), "-c", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"), "-o", str(rc5test_o)])
+        run([sys.executable, str(CC), str(rc5test_o), str(rc5ref_o), "-o", str(rc5_static)])
+        run([sys.executable, str(CC), str(rc5test_o), str(rc5ref_o), "-o", str(rc5_static_py)])
+        assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_static)], env=iso_env) == ref_out
+        assert run([sys.executable, "-I", str(rc5_static_py)], env=iso_env) == ref_out
+        print(f"8. otcc_cc -c (.o) + static link (rc5ref.o={rc5ref_o.stat().st_size}B, rc5_test.o={rc5test_o.stat().st_size}B, rc5_static={rc5_static.stat().st_size}B): OK")
+
+        # 9. TCC-style -shared -fPIC (.so ET_DYN, both direct .c and 2-step .o -> .so) + -L -l -Wl,-rpath
+        libdir = tcc_dir / "lib"
+        libdir.mkdir()
+        lib_so = libdir / "librc5ref.so"
+        # 2-step build: .o -> .so
+        run([sys.executable, str(CC), "-shared", str(rc5ref_o), "-o", str(lib_so)])
+        rc5_dyn = tcc_dir / "rc5_dyn"
+        run([
+            sys.executable, str(CC), "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"),
+            f"-L{libdir}", "-lrc5ref", f"-Wl,-rpath,{libdir}", "-o", str(rc5_dyn),
+        ])
+        dyn_info = run([sys.executable, str(PYELF), "info", str(rc5_dyn)])
+        assert "DT_NEEDED: ['librc5ref.so']" in dyn_info
+        assert f"DT_RPATH: ['{libdir}']" in dyn_info
+        # Verify rc5_dyn does NOT embed RC5_ENCRYPT / RC5_DECRYPT / RC5_SETUP
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pyelf_mod", str(PYELF))
+        pyelf_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pyelf_mod)
+        dyn_obj = pyelf_mod.load_pyelf(rc5_dyn)
+        dyn_bodies = "\n".join(s["body"] for s in dyn_obj["sections"])
+        assert "def RC5_ENCRYPT(" not in dyn_bodies and "def RC5_SETUP(" not in dyn_bodies
+        assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_dyn)], env=iso_env) == ref_out
+        print(f"9. otcc_cc -shared (.o->.so) + -L -l -Wl,-rpath (librc5ref.so={lib_so.stat().st_size}B, rc5_dyn={rc5_dyn.stat().st_size}B, DT_NEEDED verified): OK")
+
+        # 10. Dynamic loading proof: missing .so -> exit 127; PYELF_LIBRARY_PATH without rpath -> OK
+        lib_bak = libdir / "librc5ref.so.bak"
+        lib_so.rename(lib_bak)
+        r_miss = subprocess.run([sys.executable, "-I", str(PYELF), "exec", str(rc5_dyn)], env=iso_env, capture_output=True, text=True)
+        assert r_miss.returncode == 127 and "cannot open shared object file" in r_miss.stderr, f"unexpected: {r_miss.returncode} {r_miss.stderr}"
+        lib_bak.rename(lib_so)
+        rc5_nopath = tcc_dir / "rc5_nopath"
+        run([sys.executable, str(CC), "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"), f"-L{libdir}", "-lrc5ref", "-o", str(rc5_nopath)])
+        r_no_lp = subprocess.run([sys.executable, "-I", str(PYELF), "exec", str(rc5_nopath)], env=iso_env, capture_output=True, text=True)
+        assert r_no_lp.returncode == 127
+        env_lp = dict(iso_env, PYELF_LIBRARY_PATH=str(libdir))
+        assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_nopath)], env=env_lp) == ref_out
+        print("10. missing .so -> exit 127 + PYELF_LIBRARY_PATH fallback: OK")
+
+        # 11. Hot-swap .so without relinking rc5_dyn
+        mod_c = tcc_dir / "rc5ref_mod.c"
+        mod_c.write_text(
+            (RC5_DIR / "rc5ref.c").read_text(encoding="utf-8").replace(
+                "ct[0] = A; ct[1] = B;", "ct[0] = A ^ 0xdeadbeefu; ct[1] = B;"
+            ),
+            encoding="utf-8",
+        )
+        run([sys.executable, str(CC), "-shared", "-fPIC", str(mod_c), "-o", str(lib_so)])
+        swap_out = run([sys.executable, "-I", str(PYELF), "exec", str(rc5_dyn)], env=iso_env)
+        assert swap_out != ref_out and "match=0" in swap_out
+        # Restore original .so
+        run([sys.executable, str(CC), "-shared", "-fPIC", str(RC5_DIR / "rc5ref.c"), "-o", str(lib_so)])
+        assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_dyn)], env=iso_env) == ref_out
+        print("11. hot-swap librc5ref.so without relinking rc5_dyn: OK")
+
+        # 12. TCC-style -run (with .so and with direct .c)
+        assert run([sys.executable, str(CC), "-run", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"), f"-L{libdir}", "-lrc5ref"]) == ref_out
+        assert run([sys.executable, str(CC), "-run", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"), str(RC5_DIR / "rc5ref.c")]) == ref_out
+        print("12. otcc_cc -run (with -L -l .so and direct .c): OK")
+
+        # 13. -fsanitize=address with -shared + -L -l
+        lib_asan = libdir / "librc5ref_asan.so"
+        rc5_asan = tcc_dir / "rc5_asan"
+        run([sys.executable, str(CC), "-shared", "-fPIC", "-fsanitize=address", str(RC5_DIR / "rc5ref.c"), "-o", str(lib_asan)])
+        run([sys.executable, str(CC), "-fsanitize=address", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"),
+             f"-L{libdir}", "-lrc5ref_asan", f"-Wl,-rpath,{libdir}", "-o", str(rc5_asan)])
+        assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_asan)], env=iso_env) == ref_out
+        print("13. otcc_cc -fsanitize=address + -shared .so (0 ASan/LSan errors): OK")
 
     print("ALL PYELF RC5 TESTS PASSED!")
 
