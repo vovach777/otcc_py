@@ -350,7 +350,8 @@ int if_exp_len;
 int if_exp_cap;
 
 /* --- Modular Compilation State --- */
-int out_mode;      /* 0=standalone, 1=--mod (library), 2=--use-rt (main) */
+int out_mode;      /* 0=standalone, 1=--mod/--obj (object/library), 2=--use-rt (main) */
+int obj_mode;      /* 1=--obj: pure C object mode (symbol-based linking, no header->mod magic) */
 int opt_use_libpy; /* --use-libpy: dynamically import shared LibPy */
 int main_nparams;  /* 0 or 2 (argc, argv) */
 int in_hdr_mod;    /* -1 if compiling .c, else pool offset of module name for #include "mod.h" */
@@ -949,7 +950,7 @@ void e_py_ident(int off) {
         }
         if (find_glb(off) < 0) {
             int ei = find_ext(off);
-            if (ei >= 0) {
+            if (ei >= 0 && ext_mod[ei] >= 0) {
                 epool(ext_mod[ei]);
                 ech('.');
             }
@@ -967,7 +968,7 @@ void e_py_ident(int off) {
     }
     if (find_glb(off) < 0) {
         int ei = find_ext(off);
-        if (ei >= 0) {
+        if (ei >= 0 && ext_mod[ei] >= 0) {
             epool(ext_mod[ei]);
             ech('.');
         }
@@ -988,7 +989,7 @@ void print_py_ident(int off) {
     }
     if (find_glb(off) < 0) {
         int ei = find_ext(off);
-        if (ei >= 0) {
+        if (ei >= 0 && ext_mod[ei] >= 0) {
             print_pool(ext_mod[ei]);
             o_ch('.');
         }
@@ -2180,6 +2181,7 @@ void handle_pp() {
                     if (pool[cur_file + k] == '/' || pool[cur_file + k] == '\\') last_sl = k;
                     k++;
                 }
+                int opened_path_off = hfile_off;
                 if (last_sl >= 0 && fname[0] != '/') {
                     int pl = 0;
                     k = 0;
@@ -2188,6 +2190,12 @@ void handle_pp() {
                     while (k < fl && pl < 500) { pbuf[pl++] = fname[k++]; }
                     pbuf[pl] = 0;
                     fp = __fopen_r(pbuf);
+                    if (fp != 0) {
+                        opened_path_off = pool_len;
+                        k = 0;
+                        while (pbuf[k] != 0) { pool_push(pbuf[k]); k++; }
+                        pool_push(0);
+                    }
                 }
                 if (fp == 0) {
                     fp = __fopen_r(fname);
@@ -2202,6 +2210,12 @@ void handle_pp() {
                     while (k < fl && pl < 500) { pbuf[pl++] = fname[k++]; }
                     pbuf[pl] = 0;
                     fp = __fopen_r(pbuf);
+                    if (fp != 0) {
+                        opened_path_off = pool_len;
+                        k = 0;
+                        while (pbuf[k] != 0) { pool_push(pbuf[k]); k++; }
+                        pool_push(0);
+                    }
                     ii++;
                 }
                 free(pbuf);
@@ -2232,8 +2246,8 @@ void handle_pp() {
                 int s_uns = tok_is_uns; int s_nstr = tok_num_str;
                 int s_hdr = in_hdr_mod; int s_cfile = cur_file;
                 src = hbuf; src_pos = 0; src_len = hlen; src_line = 1;
-                if (out_mode != 0) in_hdr_mod = mod_off;
-                cur_file = hfile_off;
+                if (out_mode != 0 && !obj_mode) in_hdr_mod = mod_off;
+                cur_file = opened_path_off;
                 next_tok();
                 parse_program();
                 src = s_src; src_pos = s_pos; src_len = s_len; src_line = s_line;
@@ -10265,6 +10279,30 @@ void emit_globals_decl(int *pnames, int nparams) {
         }
         i++;
     }
+    if (obj_mode) {
+        int ei = 0;
+        while (ei < n_ext) {
+            if (ext_mod[ei] < 0 && find_glb(ext_name[ei]) < 0) {
+                int shadowed = 0;
+                int j = 0;
+                while (j < nparams) {
+                    if (pool_eq(ext_name[ei], pnames[j])) shadowed = 1;
+                    j++;
+                }
+                if (!shadowed) {
+                    if (!any) {
+                        emit_indent();
+                        o_str("global ");
+                        any = 1;
+                    } else {
+                        o_str(", ");
+                    }
+                    print_py_ident(ext_name[ei]);
+                }
+            }
+            ei++;
+        }
+    }
     if (any) nl();
 }
 
@@ -10896,6 +10934,9 @@ void parse_program() {
                 o_str("', "); o_int(decl_line); o_ch(')');
                 nl();
                 add_ext(name, in_hdr_mod, is_ptr, bt);
+            } else if (is_ext && obj_mode) {
+                if (find_glb(name) < 0 && find_ext(name) < 0)
+                    add_ext(name, -1, is_ptr, bt);
             } else if (!is_ext) {
                 int gidx = find_glb(name);
                 if (gidx >= 0) {
@@ -13463,6 +13504,7 @@ void print_otcc_help(void) {
 
 int main(int argc, char **argv) {
     out_mode = 0;
+    obj_mode = 0;
     main_nparams = 0;
     in_hdr_mod = -1;
     self_mod = -1;
@@ -13892,6 +13934,7 @@ int main(int argc, char **argv) {
                 return 0;
             } else if (opt == 'c' && argv[ai][2] == 0) {
                 out_mode = 1;
+                obj_mode = 1;
             } else if (opt == 'E' && argv[ai][2] == 0) {
                 fprintf(stderr, "otcc_py: error: -E (preprocess-only) is not supported in single-pass otcc_py\n");
                 return 1;
@@ -14132,17 +14175,19 @@ int main(int argc, char **argv) {
     next_tok();
     parse_program();
 
-    /* Check for declared-but-undefined functions that were called */
+    /* Check for declared-but-undefined functions that were called (not in -c / --obj / --mod) */
     int fi = 0;
-    while (fi < n_fn) {
-        if (fn_def[fi] == 0 && fn_called[fi]) {
-            err_str(fn_cfile[fi]);
-            fprintf(stderr, ":%d: error: undefined reference to '", fn_cline[fi]);
-            err_str(fn_name[fi]);
-            fprintf(stderr, "'\n");
-            err_count++;
+    if (out_mode != 1) {
+        while (fi < n_fn) {
+            if (fn_def[fi] == 0 && fn_called[fi]) {
+                err_str(fn_cfile[fi]);
+                fprintf(stderr, ":%d: error: undefined reference to '", fn_cline[fi]);
+                err_str(fn_name[fi]);
+                fprintf(stderr, "'\n");
+                err_count++;
+            }
+            fi++;
         }
-        fi++;
     }
 
     if ((out_mode == 0 || out_mode == 2) && err_count == 0) {
@@ -14192,6 +14237,27 @@ int main(int argc, char **argv) {
                         first_ex = 0;
                     }
                     gi++;
+                }
+                printf("])\n");
+                printf("_IMPORTS=_frozenset([");
+                int first_im = 1;
+                fi = 0;
+                while (fi < n_fn) {
+                    if (fn_def[fi] == 0) {
+                        if (!first_im) putchar(',');
+                        putchar('\''); print_py_ident(fn_name[fi]); putchar('\'');
+                        first_im = 0;
+                    }
+                    fi++;
+                }
+                int ei = 0;
+                while (ei < n_ext) {
+                    if (ext_mod[ei] < 0 && find_glb(ext_name[ei]) < 0) {
+                        if (!first_im) putchar(',');
+                        putchar('\''); print_py_ident(ext_name[ei]); putchar('\'');
+                        first_im = 0;
+                    }
+                    ei++;
                 }
                 printf("])\n");
                 opt_compact = saved_c;
@@ -14245,6 +14311,27 @@ int main(int argc, char **argv) {
                         first_ex = 0;
                     }
                     gi++;
+                }
+                printf("])\n");
+                printf("_IMPORTS = _frozenset([");
+                int first_im = 1;
+                fi = 0;
+                while (fi < n_fn) {
+                    if (fn_def[fi] == 0) {
+                        if (!first_im) putchar(',');
+                        putchar('\''); print_py_ident(fn_name[fi]); putchar('\'');
+                        first_im = 0;
+                    }
+                    fi++;
+                }
+                int ei = 0;
+                while (ei < n_ext) {
+                    if (ext_mod[ei] < 0 && find_glb(ext_name[ei]) < 0) {
+                        if (!first_im) putchar(',');
+                        putchar('\''); print_py_ident(ext_name[ei]); putchar('\'');
+                        first_im = 0;
+                    }
+                    ei++;
                 }
                 printf("])\n");
             }
