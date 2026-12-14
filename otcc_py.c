@@ -351,6 +351,7 @@ int if_exp_cap;
 
 /* --- Modular Compilation State --- */
 int out_mode;      /* 0=standalone, 1=--mod (library), 2=--use-rt (main) */
+int opt_use_libpy; /* --use-libpy: dynamically import shared LibPy */
 int main_nparams;  /* 0 or 2 (argc, argv) */
 int in_hdr_mod;    /* -1 if compiling .c, else pool offset of module name for #include "mod.h" */
 int self_mod;      /* -1 or pool offset of current module name (--mod <name>) */
@@ -11137,6 +11138,8 @@ void prescan_float_usage() {
     }
 }
 
+void emit_libpy_libm();
+
 void emit_float_runtime() {
     if (opt_compact) printf("_ValueError,_OverflowError,_ZeroDivisionError = ValueError,OverflowError,ZeroDivisionError\n");
     printf("import math as _math\n");
@@ -11227,31 +11230,19 @@ void emit_float_runtime() {
     printf("    except _Z:\n");
     printf("        if a == 0.0 or a != a: return _N\n");
     printf("        return _cs(_I, _cs(1.0, a) * _cs(1.0, b))\n");
-    printf("def _sqrt(x):\n    try: return _math.sqrt(x)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _sin(x):\n    try: return _math.sin(x)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _cos(x):\n    try: return _math.cos(x)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _tan(x):\n    try: return _math.tan(x)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _asin(x):\n    try: return _math.asin(x)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _acos(x):\n    try: return _math.acos(x)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _atan(x): return _math.atan(x)\n");
-    printf("def _atan2(y, x): return _math.atan2(y, x)\n");
-    printf("def _sinh(x):\n    try: return _math.sinh(x)\n    except _OverflowError: return _math.copysign(_float_t('inf'), x)\n");
-    printf("def _cosh(x):\n    try: return _math.cosh(x)\n    except _OverflowError: return _float_t('inf')\n");
-    printf("def _tanh(x): return _math.tanh(x)\n");
-    printf("def _exp(x):\n    try: return _math.exp(x)\n    except _OverflowError: return _float_t('inf')\n");
-    printf("def _log(x):\n    try: return _math.log(x)\n    except _ValueError: return _float_t('-inf') if x == 0.0 else _float_t('nan')\n");
-    printf("def _log10(x):\n    try: return _math.log10(x)\n    except _ValueError: return _float_t('-inf') if x == 0.0 else _float_t('nan')\n");
-    printf("def _pow(x, y):\n    try: return _math.pow(x, y)\n    except _OverflowError: return _float_t('inf')\n    except _ValueError: return _float_t('inf') if x == 0.0 and y < 0.0 else _float_t('nan')\n");
-    printf("def _floor(x): return _float_t(x) if (_math.isnan(x) or _math.isinf(x)) else _float_t(_math.floor(x))\n");
-    printf("def _ceil(x): return _float_t(x) if (_math.isnan(x) or _math.isinf(x)) else _float_t(_math.ceil(x))\n");
-    printf("def _fabs(x): return _math.fabs(x)\n");
-    printf("def _fmod(x, y):\n    try: return _math.fmod(x, y)\n    except _ValueError: return _float_t('nan')\n");
-    printf("def _isnan(x): return 1 if _math.isnan(x) else 0\n");
-    printf("def _isinf(x): return 1 if _math.isinf(x) else 0\n");
+    if (opt_use_libpy) {
+        printf("from libpy import libm as _lm\n");
+        printf("_sqrt,_sin,_cos,_tan,_asin,_acos,_atan,_atan2 = _lm.sqrt,_lm.sin,_lm.cos,_lm.tan,_lm.asin,_lm.acos,_lm.atan,_lm.atan2\n");
+        printf("_sinh,_cosh,_tanh,_exp,_exp2,_log,_log10,_log2,_pow = _lm.sinh,_lm.cosh,_lm.tanh,_lm.exp,_lm.exp2,_lm.log,_lm.log10,_lm.log2,_lm.pow\n");
+        printf("_floor,_ceil,_trunc,_round,_fabs,_fmod,_cbrt,_hypot,_ldexp = _lm.floor,_lm.ceil,_lm.trunc,_lm.round,_lm.fabs,_lm.fmod,_lm.cbrt,_lm.hypot,_lm.ldexp\n");
+        printf("_fmin,_fmax,_isnan,_isinf,_isfinite,_signbit = _lm.fmin,_lm.fmax,_lm.isnan,_lm.isinf,_lm.isfinite,_lm.signbit\n");
+    } else {
+        emit_libpy_libm();
+    }
 }
 
 /* === BEGIN GENERATED CRT/STDIO === */
-/* Auto-generated from crt/stdio.py by tools/gen_otcc_stdio.py -- do not hand-edit. */
+/* Auto-generated from LibPy (stdio.py + libm.py) by tools/gen_otcc_libpy.py -- do not hand-edit. */
 void emit_crt_stdio_fmt() {
     printf("_CRT_FMT_CACHE_MAX = 512\n");
     printf("_CRT_FMT_CACHE = {}\n");
@@ -11589,6 +11580,311 @@ void emit_crt_stdio_fmt() {
     printf("    return p if _isinstance(p, _bytes) else _cstr(p).encode('latin1')\n");
     printf("def _fmt_c(fmt, args):\n");
     printf("    return _crt_format_c(fmt, args, _cstr_b)\n");
+}
+
+void emit_libpy_libm() {
+    printf("_abs = abs\n_getattr = getattr\n");
+    printf("_LM_EDOM = 33\n");
+    printf("_LM_ERANGE = 34\n");
+    printf("_LM_INF = _math.inf\n");
+    printf("_LM_NAN = _math.nan\n");
+    printf("_lm_copysign = _math.copysign\n");
+    printf("_lm_isinf = _math.isinf\n");
+    printf("_lm_isnan = _math.isnan\n");
+    printf("def _lm_is_odd_int(y):\n");
+    printf("    if y != y or _lm_isinf(y) or y != _math.trunc(y):\n");
+    printf("        return False\n");
+    printf("    if _abs(y) >= 9007199254740992.0:\n");
+    printf("        return False\n");
+    printf("    return _int(_abs(y)) & 1 == 1\n");
+    printf("def _lm_set_err(on_errno, code):\n");
+    printf("    if on_errno is not None:\n");
+    printf("        on_errno(code)\n");
+    printf("def _sin(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if _lm_isinf(xf):\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.sin(xf)\n");
+    printf("def _cos(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if _lm_isinf(xf):\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.cos(xf)\n");
+    printf("def _tan(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if _lm_isinf(xf):\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.tan(xf)\n");
+    printf("def _asin(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if xf < -1.0 or xf > 1.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.asin(xf)\n");
+    printf("def _acos(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if xf < -1.0 or xf > 1.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.acos(xf)\n");
+    printf("def _atan(x, on_errno=None):\n");
+    printf("    return _math.atan(_float_t(x))\n");
+    printf("def _atan2(y, x, on_errno=None):\n");
+    printf("    return _math.atan2(_float_t(y), _float_t(x))\n");
+    printf("def _sinh(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    try:\n");
+    printf("        return _math.sinh(xf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _lm_copysign(_LM_INF, xf)\n");
+    printf("def _cosh(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if _lm_isinf(xf):\n");
+    printf("        return _LM_INF\n");
+    printf("    try:\n");
+    printf("        return _math.cosh(xf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _LM_INF\n");
+    printf("def _tanh(x, on_errno=None):\n");
+    printf("    return _math.tanh(_float_t(x))\n");
+    printf("def _exp(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    try:\n");
+    printf("        return _math.exp(xf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _LM_INF\n");
+    printf("def _exp2(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    fn = _getattr(_math, 'exp2', None)\n");
+    printf("    try:\n");
+    printf("        return fn(xf) if fn is not None else _math.pow(2.0, xf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _LM_INF\n");
+    printf("def _expm1(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    try:\n");
+    printf("        return _math.expm1(xf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _LM_INF\n");
+    printf("def _log(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if xf == 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return -_LM_INF\n");
+    printf("    if xf < 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.log(xf)\n");
+    printf("def _log10(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if xf == 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return -_LM_INF\n");
+    printf("    if xf < 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.log10(xf)\n");
+    printf("def _log2(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf:\n");
+    printf("        return xf\n");
+    printf("    if xf == 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return -_LM_INF\n");
+    printf("    if xf < 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.log2(xf)\n");
+    printf("def _log1p(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    if xf == -1.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return -_LM_INF\n");
+    printf("    if xf < -1.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.log1p(xf)\n");
+    printf("def _pow(x, y, on_errno=None):\n");
+    printf("    af = _float_t(x)\n");
+    printf("    bf = _float_t(y)\n");
+    printf("    if bf == 0.0 or af == 1.0:\n");
+    printf("        return 1.0\n");
+    printf("    if af != af or bf != bf:\n");
+    printf("        return _LM_NAN\n");
+    printf("    if af == -1.0 and _lm_isinf(bf):\n");
+    printf("        return 1.0\n");
+    printf("    if af == 0.0 and bf < 0.0:\n");
+    printf("        if _lm_isinf(bf):\n");
+    printf("            return _LM_INF\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        if _lm_copysign(1.0, af) < 0.0 and _lm_is_odd_int(bf):\n");
+    printf("            return -_LM_INF\n");
+    printf("        return _LM_INF\n");
+    printf("    try:\n");
+    printf("        return _math.pow(af, bf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        if af < 0.0 and _lm_is_odd_int(bf):\n");
+    printf("            return -_LM_INF\n");
+    printf("        return _LM_INF\n");
+    printf("    except _ValueError:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("def _sqrt(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    if xf < 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.sqrt(xf)\n");
+    printf("def _cbrt(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    fn = _getattr(_math, 'cbrt', None)\n");
+    printf("    if fn is not None:\n");
+    printf("        return fn(xf)\n");
+    printf("    return _lm_copysign(_abs(xf) ** (1.0 / 3.0), xf)\n");
+    printf("def _hypot(x, y, on_errno=None):\n");
+    printf("    af = _float_t(x)\n");
+    printf("    bf = _float_t(y)\n");
+    printf("    if _lm_isinf(af) or _lm_isinf(bf):\n");
+    printf("        return _LM_INF\n");
+    printf("    if af != af or bf != bf:\n");
+    printf("        return _LM_NAN\n");
+    printf("    try:\n");
+    printf("        r = _math.hypot(af, bf)\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _LM_INF\n");
+    printf("    if _lm_isinf(r):\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("    return r\n");
+    printf("def _fabs(x, on_errno=None):\n");
+    printf("    return _math.fabs(_float_t(x))\n");
+    printf("def _copysign(x, y, on_errno=None):\n");
+    printf("    return _lm_copysign(_float_t(x), _float_t(y))\n");
+    printf("def _floor(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    return _float_t(_math.floor(xf))\n");
+    printf("def _ceil(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    r = _float_t(_math.ceil(xf))\n");
+    printf("    if r == 0.0 and xf < 0.0:\n");
+    printf("        return -0.0\n");
+    printf("    return r\n");
+    printf("def _trunc(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0 or (_abs(xf) >= 4503599627370496.0):\n");
+    printf("        return xf\n");
+    printf("    r = _float_t(_math.trunc(xf))\n");
+    printf("    if r == 0.0 and xf < 0.0:\n");
+    printf("        return -0.0\n");
+    printf("    return r\n");
+    printf("def _round(x, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0 or (_abs(xf) >= 4503599627370496.0):\n");
+    printf("        return xf\n");
+    printf("    if xf >= 0.0:\n");
+    printf("        return _float_t(_math.floor(xf + 0.5))\n");
+    printf("    r = _float_t(_math.ceil(xf - 0.5))\n");
+    printf("    return -0.0 if r == 0.0 else r\n");
+    printf("def _fmod(x, y, on_errno=None):\n");
+    printf("    af = _float_t(x)\n");
+    printf("    bf = _float_t(y)\n");
+    printf("    if af != af or bf != bf:\n");
+    printf("        return _LM_NAN\n");
+    printf("    if _lm_isinf(af) or bf == 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    if af == 0.0:\n");
+    printf("        return af\n");
+    printf("    return _math.fmod(af, bf)\n");
+    printf("def _remainder(x, y, on_errno=None):\n");
+    printf("    af = _float_t(x)\n");
+    printf("    bf = _float_t(y)\n");
+    printf("    if af != af or bf != bf:\n");
+    printf("        return _LM_NAN\n");
+    printf("    if _lm_isinf(af) or bf == 0.0:\n");
+    printf("        _lm_set_err(on_errno, _LM_EDOM)\n");
+    printf("        return _LM_NAN\n");
+    printf("    return _math.remainder(af, bf)\n");
+    printf("def _ldexp(x, exp_i, on_errno=None):\n");
+    printf("    xf = _float_t(x)\n");
+    printf("    if xf != xf or _lm_isinf(xf) or xf == 0.0:\n");
+    printf("        return xf\n");
+    printf("    try:\n");
+    printf("        return _math.ldexp(xf, _int(exp_i))\n");
+    printf("    except _OverflowError:\n");
+    printf("        _lm_set_err(on_errno, _LM_ERANGE)\n");
+    printf("        return _lm_copysign(_LM_INF, xf)\n");
+    printf("def _fmin(x, y, on_errno=None):\n");
+    printf("    a = _float_t(x)\n");
+    printf("    b = _float_t(y)\n");
+    printf("    if a != a:\n");
+    printf("        return b\n");
+    printf("    if b != b:\n");
+    printf("        return a\n");
+    printf("    if a == 0.0 and b == 0.0:\n");
+    printf("        return a if _lm_copysign(1.0, a) < 0.0 else b\n");
+    printf("    return a if a < b else b\n");
+    printf("def _fmax(x, y, on_errno=None):\n");
+    printf("    a = _float_t(x)\n");
+    printf("    b = _float_t(y)\n");
+    printf("    if a != a:\n");
+    printf("        return b\n");
+    printf("    if b != b:\n");
+    printf("        return a\n");
+    printf("    if a == 0.0 and b == 0.0:\n");
+    printf("        return a if _lm_copysign(1.0, a) > 0.0 else b\n");
+    printf("    return a if a > b else b\n");
+    printf("def _isnan(x):\n");
+    printf("    return 1 if _lm_isnan(_float_t(x)) else 0\n");
+    printf("def _isinf(x):\n");
+    printf("    return 1 if _lm_isinf(_float_t(x)) else 0\n");
+    printf("def _isfinite(x):\n");
+    printf("    return 1 if _math.isfinite(_float_t(x)) else 0\n");
+    printf("def _signbit(x):\n");
+    printf("    return 1 if _lm_copysign(1.0, _float_t(x)) < 0.0 else 0\n");
 }
 /* === END GENERATED CRT/STDIO === */
 
@@ -12606,7 +12902,13 @@ void emit_runtime() {
     printf("        _flush_out()\n");
     printf("    return b\n\n");
 
-    emit_crt_stdio_fmt();
+    if (opt_use_libpy) {
+        printf("from libpy.stdio import format_c as _crt_format_c\n");
+        printf("def _cstr_b(p): return p if _isinstance(p, _bytes) else _cstr(p).encode('latin1')\n");
+        printf("def _fmt_c(fmt, args): return _crt_format_c(fmt, args, _cstr_b)\n");
+    } else {
+        emit_crt_stdio_fmt();
+    }
 
     printf("def _printf(fmt, *args):\n");
     printf("    data = _fmt_c(fmt, args)\n");
@@ -13125,7 +13427,13 @@ int emit_compact_runtime() {
     if (u_fclose) printf("def ___fclose(f):_FILES[f].close();_FILES[f]=None\n");
     if (u_putchar) printf("def _putchar(c):\n b=c&255;_OUT.append(b)\n if(_LINEBUF==1 and b==10)or _len(_OUT)>=_OUTBS:_flush_out()\n return b\n");
     if (u_fmt_c) {
-        emit_crt_stdio_fmt();
+        if (opt_use_libpy) {
+            printf("from libpy.stdio import format_c as _crt_format_c\n");
+            printf("def _cstr_b(p): return p if _isinstance(p,_bytes) else _cstr(p).encode('latin1')\n");
+            printf("def _fmt_c(f,a): return _crt_format_c(f,a,_cstr_b)\n");
+        } else {
+            emit_crt_stdio_fmt();
+        }
     }
     if (u_printf) printf("def _printf(f,*a):\n d=_fmt_c(f,a);_OUT.extend(d)\n if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=_OUTBS:_flush_out()\n return _len(d)\n");
     if (u_fprintf) printf("def _fprintf(s,f,*a):\n d=_fmt_c(f,a)\n if s==2:_flush_out();_sys.stderr.buffer.write(d);_sys.stderr.buffer.flush()\n else:\n  _OUT.extend(d)\n  if(_LINEBUF==1 and 10 in d)or _len(_OUT)>=_OUTBS:_flush_out()\n return _len(d)\n");
@@ -13176,7 +13484,8 @@ void print_otcc_help(void) {
     printf("  -c                        Compile module without main (alias: --mod NAME)\n");
     printf("  --mod NAME                Compile named module without main\n");
     printf("  --emit-rt                 Emit shared otcc_rt.py runtime\n");
-    printf("  --use-rt                  Import shared otcc_rt.py runtime\n\n");
+    printf("  --use-rt                  Import shared otcc_rt.py runtime\n");
+    printf("  --use-libpy               Dynamically import shared LibPy runtime\n\n");
     printf("Info:\n");
     printf("  -h, --help                Show this help and exit\n");
     printf("  --version                 Show version and ABI triplet (any-cpython-any-f64)\n");
@@ -13511,6 +13820,8 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 opt_mem_reserve_mb = rv;
+            } else if (argv[ai][2] == 'u' && argv[ai][3] == 's' && argv[ai][4] == 'e' && argv[ai][5] == '-' && argv[ai][6] == 'l') {
+                opt_use_libpy = 1;
             } else if (argv[ai][2] == 'u') {
                 out_mode = 2;
             } else if (argv[ai][2] == 's' && argv[ai][3] == 'r') {
