@@ -20,6 +20,7 @@ Subcommands:
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 import json
 import os
@@ -305,6 +306,100 @@ def pack_mod(
     return obj
 
 
+_PAYLOAD_MARK = b"\n#PYELF1_PAYLOAD\n#"
+
+_EXEC_STUB = (
+    "#!/usr/bin/env python3\n"
+    "import base64 as _b, json as _j, os as _o, sys as _s, types as _t, zlib as _z\n"
+    "from pathlib import Path as _P\n"
+    "def _lp(p):\n"
+    " d=p.read_bytes()\n"
+    " m=b'\\n#PYELF1_PAYLOAD\\n#'\n"
+    " i=d.find(m)\n"
+    " if i>=0: d=_b.b64decode(d[i+len(m):])\n"
+    " if d.startswith(b'PYELF1Z\\n'): d=_z.decompress(d[8:])\n"
+    " return _j.loads(d.decode('utf-8'))\n"
+    "def _fs(sn,ds):\n"
+    " for d in ds:\n"
+    "  c=d/sn\n"
+    "  if c.is_file(): return c\n"
+    " _s.stderr.write(f'error while loading shared libraries: {sn}: cannot open shared object file: No such file or directory\\n')\n"
+    " _s.exit(127)\n"
+    "def _ml(o,dn):\n"
+    " fs=o['files']; pk=_t.ModuleType('libpy'); pk.__path__=[]; pk.__package__='libpy'; pk.__file__=f'<pyelf:{dn}:libpy/__init__.py>'; _s.modules['libpy']=pk\n"
+    " for sb in ('alloc','stdio','libc','libm','process'):\n"
+    "  fl=f'libpy.{sb}'\n"
+    "  if fl not in fs: continue\n"
+    "  md=_t.ModuleType(fl); md.__package__='libpy'; md.__file__=f'<pyelf:{dn}:libpy/{sb}.py>'; _s.modules[fl]=md\n"
+    "  exec(compile(fs[fl],md.__file__,'exec'),md.__dict__); setattr(pk,sb,md)\n"
+    " if 'libpy' in fs: exec(compile(fs['libpy'],pk.__file__,'exec'),pk.__dict__)\n"
+    " rm=None\n"
+    " if 'otcc_rt' in fs:\n"
+    "  rm=_t.ModuleType('otcc_rt'); rm.__file__=f'<pyelf:{dn}:otcc_rt.py>'; exec(compile(fs['otcc_rt'],rm.__file__,'exec'),rm.__dict__); _s.modules['otcc_rt']=rm\n"
+    " return rm\n"
+    "def _rm(o):\n"
+    " im,sn=[],set()\n"
+    " for sc in o['sections']:\n"
+    "  for x in sc.get('imports',()):\n"
+    "   if x not in sn: sn.add(x); im.append(x)\n"
+    " pt=(['\\n'.join(im)] if im else [])+['from otcc_rt import *']+[sc['body'] for sc in o['sections']]\n"
+    " pt.append(f'_EXPORTS = frozenset({sorted(o.get(\"exports\",{}).keys())!r})')\n"
+    " return '\\n'.join(pt)+'\\n'\n"
+    "def _main():\n"
+    " me=_P(__file__).resolve(); o=_lp(me); nd=o.get('needed',[])\n"
+    " ds=[]\n"
+    " for rp in o.get('rpath',()):\n"
+    "  r=_P(rp.replace('$ORIGIN',str(me.parent)).replace('${ORIGIN}',str(me.parent)))\n"
+    "  ds.append(r if r.is_absolute() else (me.parent/r).resolve())\n"
+    "  if not r.is_absolute(): ds.append(r)\n"
+    " for ev in ('PYELF_LIBRARY_PATH','LD_LIBRARY_PATH'):\n"
+    "  for e in _o.environ.get(ev,'').split(_o.pathsep):\n"
+    "   if e: ds.append(_P(e))\n"
+    " ds.append(me.parent); ds.append(_P.cwd())\n"
+    " rt=[x for x in o['sections'] if x['module']=='rt']; ap=[x for x in o['sections'] if x['module']!='rt']\n"
+    " ns={'__name__':'__main__','__file__':str(me)}\n"
+    " ri,sn=[],set()\n"
+    " for x in o.get('extra_imports',()):\n"
+    "  if x not in sn: sn.add(x); ri.append(x)\n"
+    " for sc in rt:\n"
+    "  for x in sc.get('imports',()):\n"
+    "   if x not in sn: sn.add(x); ri.append(x)\n"
+    " if rt:\n"
+    "  rc='\\n'.join((['\\n'.join(ri)] if ri else [])+[sc['body'] for sc in rt])\n"
+    "  exec(compile(rc,f'<pyelf:{me.name}:rt>','exec'),ns)\n"
+    "  if nd:\n"
+    "   rm=_t.ModuleType('otcc_rt'); rm.__file__=f'<pyelf:{me.name}:rt>'\n"
+    "   for k in o.get('rt_exports',()):\n"
+    "    if k in ns: rm.__dict__[k]=ns[k]\n"
+    "   _s.modules['otcc_rt']=rm\n"
+    " if nd:\n"
+    "  for dp in nd:\n"
+    "   sp=_fs(dp['soname'],ds); so=_lp(sp)\n"
+    "   if so.get('kind')=='libpy':\n"
+    "    rm=_ml(so,dp['soname'])\n"
+    "    if rm is not None and not o.get('raw_script'):\n"
+    "     for k in getattr(rm,'__all__',()): ns[k]=rm.__dict__[k]\n"
+    "    continue\n"
+    "   sm=_t.ModuleType(dp['mod']); sm.__file__=f'<pyelf:{dp[\"soname\"]}>'\n"
+    "   exec(compile(_rm(so),sm.__file__,'exec'),sm.__dict__); _s.modules[dp['mod']]=sm\n"
+    "   pf=o.get('sym_prefix','')\n"
+    "   if dp.get('syms'):\n"
+    "    for sy in dp['syms']:\n"
+    "     if not hasattr(sm,sy): _s.stderr.write(f'undefined symbol {sy!r} in {dp[\"soname\"]}\\n'); _s.exit(127)\n"
+    "     ns[pf+sy]=getattr(sm,sy)\n"
+    "   elif o.get('raw_script'):\n"
+    "    for sy in so.get('exports',{}):\n"
+    "     if hasattr(sm,sy): ns[pf+sy]=getattr(sm,sy)\n"
+    " ai,sn=[],set()\n"
+    " for sc in ap:\n"
+    "  for x in sc.get('imports',()):\n"
+    "   if x not in sn: sn.add(x); ai.append(x)\n"
+    " ac='\\n'.join((['\\n'.join(ai)] if ai else [])+[sc['body'] for sc in ap]+[o['entry']['code']])\n"
+    " exec(compile(ac,str(me),'exec'),ns)\n"
+    "_main()\n"
+    "raise SystemExit(0)\n"
+).encode("utf-8")
+
 def object_to_shared(obj: dict[str, Any], *, soname: str | None = None) -> dict[str, Any]:
     """Convert an ET_REL object PyELF to an ET_DYN shared PyELF."""
     sh = dict(obj)
@@ -313,15 +408,81 @@ def object_to_shared(obj: dict[str, Any], *, soname: str | None = None) -> dict[
     return sh
 
 
-def save_pyelf(obj: dict[str, Any], path: Path, *, compress: bool = False) -> int:
+def merge_objects_to_shared(
+    obj_list: list[dict[str, Any]],
+    *,
+    soname: str,
+    name: str | None = None,
+) -> dict[str, Any]:
+    """Merge 1 or more ET_REL objects into a single ET_DYN shared library."""
+    if len(obj_list) == 1:
+        return object_to_shared(obj_list[0], soname=soname)
+    exports: dict[str, str] = {}
+    sections: list[dict[str, Any]] = []
+    init_ids: list[str] = []
+    ext_links: list[dict[str, str]] = []
+    h = hashlib.sha256()
+    for obj in obj_list:
+        h.update(obj.get("sha256", "").encode("utf-8"))
+        for sym, gid in obj.get("exports", {}).items():
+            if sym in exports:
+                raise ValueError(f"Duplicate symbol '{sym}' while building shared library '{soname}'")
+            exports[sym] = gid
+        init_ids.extend(obj.get("init", ()))
+        for s in obj["sections"]:
+            sections.append(dict(s))
+    # Resolve intra-library ext_syms -> deps
+    for s in sections:
+        rem_ext: list[str] = []
+        deps = list(s.get("deps", ()))
+        for esym in s.get("ext_syms", ()):
+            if esym in exports:
+                if exports[esym] not in deps:
+                    deps.append(exports[esym])
+            else:
+                rem_ext.append(esym)
+                ext_links.append({"mod": "", "sym": esym})
+        s["deps"] = sorted(deps)
+        if rem_ext:
+            s["ext_syms"] = sorted(rem_ext)
+        else:
+            s.pop("ext_syms", None)
+    lib_name = name or (soname[3:-3] if soname.startswith("lib") and soname.endswith(".so") else Path(soname).stem)
+    return {
+        "magic": MAGIC,
+        "abi": ABI_VERSION,
+        "kind": "shared",
+        "name": lib_name,
+        "soname": soname,
+        "min_python": "3.8",
+        "sha256": h.hexdigest()[:16],
+        "exports": exports,
+        "ext_links": ext_links,
+        "init": init_ids,
+        "sections": sections,
+        "entry": None,
+    }
+
+
+def save_pyelf(obj: dict[str, Any], path: Path, *, compress: bool = False, executable: bool | None = None) -> int:
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    data = (ZLIB_HEADER + zlib.compress(raw, 9)) if compress else raw
-    path.write_bytes(data)
+    payload = (ZLIB_HEADER + zlib.compress(raw, 9)) if compress else raw
+    is_exec = (obj.get("kind") == "exec") if executable is None else executable
+    if is_exec:
+        data = _EXEC_STUB + _PAYLOAD_MARK + base64.b64encode(payload) + b"\n"
+        path.write_bytes(data)
+        path.chmod(0o755)
+    else:
+        data = payload
+        path.write_bytes(data)
     return len(data)
 
 
 def load_pyelf(path: Path) -> dict[str, Any]:
     data = path.read_bytes()
+    idx = data.find(_PAYLOAD_MARK)
+    if idx >= 0:
+        data = base64.b64decode(data[idx + len(_PAYLOAD_MARK):])
     raw = zlib.decompress(data[len(ZLIB_HEADER):]) if data.startswith(ZLIB_HEADER) else data
     obj = json.loads(raw.decode("utf-8"))
     if obj.get("magic") != MAGIC or obj.get("abi") != ABI_VERSION:
@@ -489,7 +650,7 @@ def link_objects(
 
     entry_code = (
         f"if __name__ == '__main__':\n"
-        f"    _run_main({entry_sym}, {1 if main_arity >= 2 else 0})\n"
+        f"    _run_main({entry_sym}, {2 if main_arity >= 2 else 0})\n"
     )
 
     all_secs = selected_rt_secs + selected_obj_secs
@@ -834,13 +995,17 @@ def exec_pyelf_obj(
         search_dirs: list[Path] = []
         base_dir = origin_dir or Path.cwd()
         for rp in obj.get("rpath", ()):
-            p = Path(rp)
+            rp_exp = rp.replace("$ORIGIN", str(base_dir)).replace("${ORIGIN}", str(base_dir))
+            p = Path(rp_exp)
             search_dirs.append(p if p.is_absolute() else (base_dir / p).resolve())
-        env_lp = os.environ.get("PYELF_LIBRARY_PATH", "")
-        if env_lp:
-            for item in env_lp.split(os.pathsep):
-                if item:
-                    search_dirs.append(Path(item))
+            if not p.is_absolute():
+                search_dirs.append(p)
+        for env_var in ("PYELF_LIBRARY_PATH", "LD_LIBRARY_PATH"):
+            env_lp = os.environ.get(env_var, "")
+            if env_lp:
+                for item in env_lp.split(os.pathsep):
+                    if item:
+                        search_dirs.append(Path(item))
         for d in extra_lib_dirs or ():
             search_dirs.append(d)
         if origin_dir is not None:

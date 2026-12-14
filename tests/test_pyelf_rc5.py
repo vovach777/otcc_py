@@ -238,8 +238,8 @@ int main(void) {
         print("11. hot-swap librc5ref.so without relinking rc5_dyn: OK")
 
         # 12. TCC-style -run (with .so and with direct .c)
-        assert run([sys.executable, str(CC), "-run", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"), f"-L{libdir}", "-lrc5ref"]) == ref_out
-        assert run([sys.executable, str(CC), "-run", "-I", str(RC5_DIR), str(RC5_DIR / "rc5_test.c"), str(RC5_DIR / "rc5ref.c")]) == ref_out
+        assert run([sys.executable, str(CC), "-I", str(RC5_DIR), f"-L{libdir}", "-lrc5ref", "-run", str(RC5_DIR / "rc5_test.c")]) == ref_out
+        assert run([sys.executable, str(CC), "-I", str(RC5_DIR), str(RC5_DIR / "rc5ref.c"), "-run", str(RC5_DIR / "rc5_test.c")]) == ref_out
         print("12. otcc_cc -run (with -L -l .so and direct .c): OK")
 
         # 13. -fsanitize=address with -shared + -L -l
