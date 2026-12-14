@@ -3142,21 +3142,10 @@ void e_rd_view(int base_e, int base_prec, int base_var, int base_aligned, int id
         ech(')'); e_s4(' ', '>', '>', ' '); e_int(sh); ech(']');
         return;
     }
-    if (base_var && (idx_e < 0 || step == sz)) {
-        e_vname(ch); ech('['); ecopy(base_e); e_s4(' ', '&', ' ', 0); e_int(mask);
-        ech(']'); ech('[');
-        if (idx_e < 0) {
-            ecopy(base_e); e_s4(' ', '>', '>', ' '); e_int(sh);
-        } else {
-            ech('('); ecopy(base_e); e_s4(' ', '>', '>', ' '); e_int(sh);
-            e_s4(')', ' ', '+', ' '); ecopy_p(idx_e, idx_prec, 10);
-        }
-        ech(']');
-        return;
-    }
-    ech('_'); ech('r'); ech(ch); ech('(');
+    (void)base_var;
+    ech('_'); ech('u'); ech(ch == 'F' ? 'd' : ch); e_s4('(', '_', 'M', ','); ech(' ');
     e_addr_add(base_e, base_prec, idx_e, idx_prec, step);
-    ech(')');
+    e_s4(')', '[', '0', ']');
 }
 
 void e_wr_addr(int addr_e, int val_e, int pk, int bt) {
@@ -3673,27 +3662,14 @@ void o_wr_view_stmt(int base_e, int base_prec, int base_var, int base_aligned, i
         if (need_mask64) o_str(") & 18446744073709551615");
         return;
     }
-    if (base_var && (idx_e < 0 || step == sz)) {
-        o_vname(wch); o_ch('['); print_ebuf(base_e); o_str(" & "); o_int(mask); o_str("][");
-        if (idx_e < 0) {
-            print_ebuf(base_e); o_str(" >> "); o_int(sh);
-        } else {
-            o_ch('('); print_ebuf(base_e); o_str(" >> "); o_int(sh); o_str(") + ");
-            if (idx_prec < 10) { o_ch('('); print_ebuf(idx_e); o_ch(')'); }
-            else print_ebuf(idx_e);
-        }
-        o_str("] = ");
-        if (need_mask64) o_ch('(');
-        if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
-        else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
-        if (need_mask64) o_str(") & 18446744073709551615");
-        return;
-    }
-    o_ch('_'); o_ch('w'); o_ch(ch); o_ch('(');
+    (void)base_var;
+    o_ch('_'); o_ch('p'); o_ch(wch == 'F' ? 'd' : wch); o_str("(_M, ");
     o_addr_add(base_e, base_prec, idx_e, idx_prec, step);
     o_str(", ");
+    if (need_mask64) o_ch('(');
     if (dpk != 0) { rhs = e_mat(rhs, rprec, rbt, rdir); print_ebuf(rhs); }
     else o_conv_to(rhs, rprec, rbt, rdir, rhr, rlo, rhi, ptr_bt(pk));
+    if (need_mask64) o_str(") & 18446744073709551615");
     o_ch(')');
 }
 
@@ -11219,10 +11195,10 @@ void emit_float_runtime() {
         printf("                _get_bv(bid, 'd', 8)[o >> 3] = v; return _float_t(v)\n");
         printf("    _mem_err(p, bid, o, 8, 1)\n");
     } else {
-        printf("def _rf(p): return _Vf[p & 3][p >> 2]\n");
-        printf("def _wf(p, v): _Vf[p & 3][p >> 2] = v; return _Vf[p & 3][p >> 2]\n");
-        printf("def _rF(p): return _Vd[p & 7][p >> 3]\n");
-        printf("def _wF(p, v): _Vd[p & 7][p >> 3] = v; return _float_t(v)\n");
+        printf("def _rf(p): return _uf(_M, p)[0]\n");
+        printf("def _wf(p, v): _pf(_M, p, v); return _uf(_M, p)[0]\n");
+        printf("def _rF(p): return _ud(_M, p)[0]\n");
+        printf("def _wF(p, v): _pd(_M, p, v); return _float_t(v)\n");
     }
     printf("def _mpre_f(r, w, a, d): return w(a, r(a) + d)\n");
     printf("def _fdiv(a, b, _Z=_ZeroDivisionError, _I=_INF, _N=_NAN, _cs=_copysign):\n");
@@ -12361,18 +12337,11 @@ void emit_runtime() {
         printf("def _build_views():\n");
         printf("    base = _memoryview(_M)\n");
         printf("    _VBASE[0] = base\n");
-        printf("    n = _len(_M)\n");
-        printf("    for lst, f, sz in ((_Vb,'b',1),(_VB,'B',1),(_Vh,'h',2),(_VH,'H',2),(_Vi,'i',4),(_VI,'I',4),(_Vq,'q',8),(_VQ,'Q',8),(_Vf,'f',4),(_Vd,'d',8)):\n");
+        printf("    for lst, f in ((_Vb,'b'),(_VB,'B'),(_Vh,'h'),(_VH,'H'),(_Vi,'i'),(_VI,'I'),(_Vq,'q'),(_VQ,'Q'),(_Vf,'f'),(_Vd,'d')):\n");
         printf("        lst.clear()\n");
-        printf("        k = 0\n");
-        printf("        while k < sz:\n");
-        printf("            end = k + ((n - k) // sz) * sz\n");
-        printf("            sl = base[k:end]\n");
-        printf("            _VSL.append(sl)\n");
-        printf("            cv = sl.cast(f)\n");
-        printf("            _VCS.append(cv)\n");
-        printf("            lst.append(cv)\n");
-        printf("            k += 1\n\n");
+        printf("        cv = base.cast(f)\n");
+        printf("        _VCS.append(cv)\n");
+        printf("        lst.append(cv)\n\n");
         printf("_build_views()\n\n");
 
         printf("def _grow(need):\n");
@@ -12399,9 +12368,10 @@ void emit_runtime() {
         printf("                _MEM_RES = r if r > 33554432 else 33554432\n");
         printf("            eff = av - (cur - 65536) if ('OTCC_MEMINFO' in _os.environ and av == _MEM_AV0[0]) else av\n");
         printf("            if eff - (nl - cur) < _MEM_RES:\n");
-        printf("                if eff - (need - cur) < _MEM_RES:\n");
+        printf("                need8 = (need + 7) & ~7\n");
+        printf("                if eff - (need8 - cur) < _MEM_RES:\n");
         printf("                    return 0\n");
-        printf("                nl = need\n");
+        printf("                nl = need8\n");
         printf("    _rel_views()\n");
         printf("    rem = nl - cur\n");
         printf("    while rem >= 262144:\n");
@@ -12416,18 +12386,18 @@ void emit_runtime() {
         printf("def _wb(p, v): _M[p] = v & 255; return v\n");
         printf("def _rB(p): return _M[p]\n");
         printf("def _wB(p, v): _M[p] = v & 255; return v\n");
-        printf("def _rh(p): return _Vh[p & 1][p >> 1]\n");
-        printf("def _wh(p, v): _VH[p & 1][p >> 1] = v & 65535; return v\n");
-        printf("def _rH(p): return _VH[p & 1][p >> 1]\n");
-        printf("def _wH(p, v): _VH[p & 1][p >> 1] = v & 65535; return v\n");
-        printf("def _ri(p): return _Vi[p & 3][p >> 2]\n");
-        printf("def _wi(p, v): _VI[p & 3][p >> 2] = v & 4294967295; return v\n");
-        printf("def _rI(p): return _VI[p & 3][p >> 2]\n");
-        printf("def _wI(p, v): _VI[p & 3][p >> 2] = v & 4294967295; return v\n");
-        printf("def _rq(p): return _Vq[p & 7][p >> 3]\n");
-        printf("def _wq(p, v): _VQ[p & 7][p >> 3] = v & 18446744073709551615; return v\n");
-        printf("def _rQ(p): return _VQ[p & 7][p >> 3]\n");
-        printf("def _wQ(p, v): _VQ[p & 7][p >> 3] = v & 18446744073709551615; return v\n\n");
+        printf("def _rh(p): return _uh(_M, p)[0]\n");
+        printf("def _wh(p, v): _pH(_M, p, v & 65535); return v\n");
+        printf("def _rH(p): return _uH(_M, p)[0]\n");
+        printf("def _wH(p, v): _pH(_M, p, v & 65535); return v\n");
+        printf("def _ri(p): return _ui(_M, p)[0]\n");
+        printf("def _wi(p, v): _pI(_M, p, v & 4294967295); return v\n");
+        printf("def _rI(p): return _uI(_M, p)[0]\n");
+        printf("def _wI(p, v): _pI(_M, p, v & 4294967295); return v\n");
+        printf("def _rq(p): return _uq(_M, p)[0]\n");
+        printf("def _wq(p, v): _pQ(_M, p, v & 18446744073709551615); return v\n");
+        printf("def _rQ(p): return _uQ(_M, p)[0]\n");
+        printf("def _wQ(p, v): _pQ(_M, p, v & 18446744073709551615); return v\n\n");
 
         if (has_heap) {
         printf("def _fbin(sz):\n");
@@ -13355,9 +13325,9 @@ int emit_compact_runtime() {
         int u_heap = u_malloc || u_calloc || u_free || u_realloc;
         printf("_HEAP_MAX=%d*1048576;_STK_SZ=%d*1048576;_STK_END=4096+_STK_SZ;_MEM_MAX=(_STK_END+_HEAP_MAX) if _HEAP_MAX else 0;_MEM_RES=%d;_MEM_NO=[0];_MEM_AV0=[-2];_M=_bytearray(65536);_Z256=_bytes(262144);_VBASE=[None];_VSL=[];_VCS=[];_Vb=[];_VB=[];_Vh=[];_VH=[];_Vi=[];_VI=[];_Vq=[];_VQ=[];_Vf=[];_Vd=[];_SP=[4096];_BRK=_STK_END;_STRS={}\n", opt_heap_mb, opt_stack_mb, opt_mem_reserve_mb >= 0 ? opt_mem_reserve_mb * 1048576 : -1);
         printf("def _rel_views():\n for mv in _VCS:mv.release()\n _VCS.clear()\n for mv in _VSL:mv.release()\n _VSL.clear()\n if _VBASE[0] is not None:_VBASE[0].release();_VBASE[0]=None\n");
-        printf("def _build_views():\n base=_memoryview(_M);_VBASE[0]=base;n=_len(_M)\n for lst,f,sz in ((_Vb,'b',1),(_VB,'B',1),(_Vh,'h',2),(_VH,'H',2),(_Vi,'i',4),(_VI,'I',4),(_Vq,'q',8),(_VQ,'Q',8),(_Vf,'f',4),(_Vd,'d',8)):\n  lst.clear();k=0\n  while k<sz:end=k+((n-k)//sz)*sz;sl=base[k:end];_VSL.append(sl);cv=sl.cast(f);_VCS.append(cv);lst.append(cv);k+=1\n_build_views()\n");
+        printf("def _build_views():\n base=_memoryview(_M);_VBASE[0]=base\n for lst,f in ((_Vb,'b'),(_VB,'B'),(_Vh,'h'),(_VH,'H'),(_Vi,'i'),(_VI,'I'),(_Vq,'q'),(_VQ,'Q'),(_Vf,'f'),(_Vd,'d')):\n  lst.clear();cv=base.cast(f);_VCS.append(cv);lst.append(cv)\n_build_views()\n");
         printf("def _mem_avail():\n p=_os.environ.get('OTCC_MEMINFO','/proc/meminfo')\n if not p:return -1\n try:\n  with _open(p,'r') as f:\n   for l in f:\n    if l.startswith('MemAvailable:'):return _int(l.split()[1])*1024\n except (_OSError,_ValueError,_IndexError):pass\n return -1\n");
-        printf("def _grow(nd):\n global _MEM_RES\n if _MEM_MAX and nd>_MEM_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n g=c+(c>>1);nl=(nd if nd>g else g);nl=(nl+65535)&~65535\n if _MEM_MAX and nl>_MEM_MAX:nl=_MEM_MAX\n if not _MEM_NO[0]:\n  av=_mem_avail()\n  if av<0:_MEM_NO[0]=1\n  else:\n   if _MEM_AV0[0]==-2:_MEM_AV0[0]=av\n   if _MEM_RES<0:r=av//10;_MEM_RES=r if r>33554432 else 33554432\n   ef=av-(c-65536) if ('OTCC_MEMINFO' in _os.environ and av==_MEM_AV0[0]) else av\n   if ef-(nl-c)<_MEM_RES:\n    if ef-(nd-c)<_MEM_RES:return 0\n    nl=nd\n _rel_views();r=nl-c\n while r>=262144:_M.extend(_Z256);r-=262144\n if r:_M.extend(_bytes(r))\n _build_views();return 1\n");
+        printf("def _grow(nd):\n global _MEM_RES\n if _MEM_MAX and nd>_MEM_MAX:return 0\n c=_len(_M)\n if nd<=c:return 1\n g=c+(c>>1);nl=(nd if nd>g else g);nl=(nl+65535)&~65535\n if _MEM_MAX and nl>_MEM_MAX:nl=_MEM_MAX\n if not _MEM_NO[0]:\n  av=_mem_avail()\n  if av<0:_MEM_NO[0]=1\n  else:\n   if _MEM_AV0[0]==-2:_MEM_AV0[0]=av\n   if _MEM_RES<0:r=av//10;_MEM_RES=r if r>33554432 else 33554432\n   ef=av-(c-65536) if ('OTCC_MEMINFO' in _os.environ and av==_MEM_AV0[0]) else av\n   if ef-(nl-c)<_MEM_RES:\n    nd8=(nd+7)&~7\n    if ef-(nd8-c)<_MEM_RES:return 0\n    nl=nd8\n _rel_views();r=nl-c\n while r>=262144:_M.extend(_Z256);r-=262144\n if r:_M.extend(_bytes(r))\n _build_views();return 1\n");
         if (u_heap) {
             printf("_FB={};_BM=0;_FS={};_FE={}\n");
             printf("def _fbin(sz):\n if sz<256:return(sz>>4)-2\n fl=sz.bit_length()-1;return 14+((fl-8)<<3)+((sz>>(fl-3))&7)\n");
@@ -13371,18 +13341,18 @@ int emit_compact_runtime() {
         printf("def _wb(p,v):_M[p]=v&255;return v\n");
         printf("def _rB(p):return _M[p]\n");
         printf("def _wB(p,v):_M[p]=v&255;return v\n");
-        printf("def _rh(p):return _Vh[p&1][p>>1]\n");
-        printf("def _wh(p,v):_VH[p&1][p>>1]=v&65535;return v\n");
-        printf("def _rH(p):return _VH[p&1][p>>1]\n");
-        printf("def _wH(p,v):_VH[p&1][p>>1]=v&65535;return v\n");
-        printf("def _ri(p):return _Vi[p&3][p>>2]\n");
-        printf("def _wi(p,v):_VI[p&3][p>>2]=v&4294967295;return v\n");
-        printf("def _rI(p):return _VI[p&3][p>>2]\n");
-        printf("def _wI(p,v):_VI[p&3][p>>2]=v&4294967295;return v\n");
-        printf("def _rq(p):return _Vq[p&7][p>>3]\n");
-        printf("def _wq(p,v):_VQ[p&7][p>>3]=v&18446744073709551615;return v\n");
-        printf("def _rQ(p):return _VQ[p&7][p>>3]\n");
-        printf("def _wQ(p,v):_VQ[p&7][p>>3]=v&18446744073709551615;return v\n");
+        printf("def _rh(p):return _uh(_M,p)[0]\n");
+        printf("def _wh(p,v):_pH(_M,p,v&65535);return v\n");
+        printf("def _rH(p):return _uH(_M,p)[0]\n");
+        printf("def _wH(p,v):_pH(_M,p,v&65535);return v\n");
+        printf("def _ri(p):return _ui(_M,p)[0]\n");
+        printf("def _wi(p,v):_pI(_M,p,v&4294967295);return v\n");
+        printf("def _rI(p):return _uI(_M,p)[0]\n");
+        printf("def _wI(p,v):_pI(_M,p,v&4294967295);return v\n");
+        printf("def _rq(p):return _uq(_M,p)[0]\n");
+        printf("def _wq(p,v):_pQ(_M,p,v&18446744073709551615);return v\n");
+        printf("def _rQ(p):return _uQ(_M,p)[0]\n");
+        printf("def _wQ(p,v):_pQ(_M,p,v&18446744073709551615);return v\n");
     }
     if (u_stdout) printf("stdout=1\n");
     if (u_stderr) printf("stderr=2\n");
