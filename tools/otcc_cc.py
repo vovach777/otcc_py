@@ -2,6 +2,7 @@
 """TCC-compatible compiler/linker/runner driver for otcc_py + PyELF.
 
 Supports standard tcc/gcc flags:
+  -S                 Compile .c -> readable Python source (.py, or stdout with -o -)
   -c                 Compile .c -> PYELF1 relocatable object (.o, ET_REL)
   -shared            Build PYELF1 shared library (.so, ET_DYN) from .c or .o
   -o FILE            Output file (.o, .so, .py standalone, or PYELF1 executable)
@@ -90,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         print(__doc__.strip())
         return 0
 
+    emit_asm = False
     compile_only = False
     shared = False
     static = False
@@ -114,6 +116,8 @@ def main(argv: list[str] | None = None) -> int:
         if a == "--":
             run_args = args[i + 1:]
             break
+        elif a == "-S":
+            emit_asm = True; i += 1
         elif a == "-c":
             compile_only = True; i += 1
         elif a == "-shared":
@@ -169,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
             trap = True; i += 1
         elif a in ("-fPIC", "-fpic", "-Wall", "-Wextra", "-w", "-g") or a.startswith("-O") or a.startswith("-std="):
             i += 1
+        elif a == "-":
+            inputs.append(Path("-")); i += 1
         elif a.startswith("-"):
             raise SystemExit(f"otcc_cc: unknown option '{a}'")
         else:
@@ -190,6 +196,27 @@ def main(argv: list[str] | None = None) -> int:
         otcc_flags.append("--trap")
 
     rt_flags = ["--asan"] if asan else []
+
+    # Mode 0: -S (emit readable Python "assembly")
+    if emit_asm:
+        if len(inputs) > 1 and out_path is not None:
+            raise SystemExit("otcc_cc: cannot specify -o with -S and multiple files")
+        for inp in inputs:
+            if str(inp) == "-":
+                c_bytes = sys.stdin.buffer.read()
+                mod_name = "stdin"
+                default_dst = Path("-")
+            else:
+                c_bytes = inp.read_bytes()
+                mod_name = inp.stem
+                default_dst = inp.with_suffix(".py")
+            py_src = _run_otcc(["--mod", mod_name] + otcc_flags, stdin_bytes=c_bytes)
+            dst = out_path or default_dst
+            if str(dst) == "-":
+                sys.stdout.write(py_src)
+            else:
+                dst.write_text(py_src, encoding="utf-8")
+        return 0
 
     # Mode 1: -c (compile only -> .o ET_REL)
     if compile_only:

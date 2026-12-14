@@ -251,6 +251,15 @@ int main(void) {
         assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_asan)], env=iso_env) == ref_out
         print("13. otcc_cc -fsanitize=address + -shared .so (0 ASan/LSan errors): OK")
 
+
+        # 14. TCC/GCC-style -S (readable Python "assembly" to file and stdout -o -)
+        s_out = run([sys.executable, str(CC), "-S", str(RC5_DIR / "rc5ref.c"), "-o", "-"])
+        assert "def RC5_ENCRYPT(pt, ct):" in s_out and "_LMAP =" in s_out
+        s_file = tcc_dir / "rc5ref_s.py"
+        run([sys.executable, str(CC), "-S", str(RC5_DIR / "rc5ref.c"), "-o", str(s_file)])
+        assert s_file.read_text(encoding="utf-8") == s_out
+        print("14. otcc_cc -S (readable Python output + -o -): OK")
+
     print("ALL PYELF RC5 TESTS PASSED!")
 
 
