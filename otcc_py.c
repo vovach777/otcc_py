@@ -13813,9 +13813,6 @@ int main(int argc, char **argv) {
                 return 0;
             } else if (argv[ai][2] == 'r' && argv[ai][3] == 'u' && argv[ai][4] == 'n' && argv[ai][5] == 0) {
                 opt_run = 1;
-            } else if (argv[ai][2] == 'o' && argv[ai][3] == 'b' && argv[ai][4] == 'j' && argv[ai][5] == 0) {
-                out_mode = 1;
-                obj_mode = 1;
             } else if (argv[ai][2] == 'm' && argv[ai][3] == 'o') {
                 out_mode = 1;
                 if (ai + 1 < argc) { ai++; arg_mod_idx = ai; }
@@ -13937,6 +13934,7 @@ int main(int argc, char **argv) {
                 return 0;
             } else if (opt == 'c' && argv[ai][2] == 0) {
                 out_mode = 1;
+                obj_mode = 1;
             } else if (opt == 'E' && argv[ai][2] == 0) {
                 fprintf(stderr, "otcc_py: error: -E (preprocess-only) is not supported in single-pass otcc_py\n");
                 return 1;
