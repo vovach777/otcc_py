@@ -262,7 +262,8 @@ int main(void) {
 
 
         # 15. Unified LibPy (libpy.so) + otcc_py --use-libpy + cross-compiler PCC -> otcc_py .so
-        libpy_dir = ROOT.parent / "cpyast" / "libpy"
+        import libpy as _libpy_pkg
+        libpy_dir = Path(_libpy_pkg.__file__).resolve().parent
         if libpy_dir.is_dir():
             libpy_so = libdir / "libpy.so"
             run([sys.executable, str(PYELF), "pack-libpy", str(libpy_dir), "-z", "-o", str(libpy_so)])
@@ -276,7 +277,9 @@ int main(void) {
             assert run([sys.executable, "-I", str(PYELF), "exec", str(rc5_otcc_lp)], env=iso_env, cwd=tcc_dir) == ref_out
             print(f"15. unified libpy.so ({libpy_so.stat().st_size}B) + otcc_py --use-libpy (rc5_otcc_libpy={rc5_otcc_lp.stat().st_size}B): OK")
 
-            pcc_cc0 = ROOT.parent / "pcc" / "cc" / "ccom" / "python-unknown-linux-cc0.exe"
+            pcc_cc0 = ROOT.parent / "pcc" / "cc" / "ccom" / "python-unknown-linux-cc0"
+            if not pcc_cc0.is_file():
+                pcc_cc0 = ROOT.parent / "pcc" / "cc" / "ccom" / "python-unknown-linux-cc0.exe"
             pcc_gen = ROOT.parent / "pcc" / "cc2.python.exe"
             if pcc_cc0.is_file() and pcc_gen.is_file() and shutil.which("gcc"):
                 c_src = (RC5_DIR / "rc5_test.c").read_text(encoding="utf-8")
